@@ -348,7 +348,9 @@ export function widthResult(row, read) {
 }
 export const OWED = 'pictures pass, actions owed';
 /** A width whose picture, text and links pass and whose actions were not used with the code of now: no pass, and no failed round. Pure. */
-export const owe = (r) => ({ ...r, pass: false, owed: true, reasons: [OWED] });
+export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons: [why] });
+/** Where the live page's own were never recorded: there is nothing to compare with, the pictures are judged all the same. */
+export const UNRECORDED = `${OWED}: the live page's are not recorded`;
 /** The same width once they were used. Pure. */
 export function withActions({ owed, ...r }, actions) { const reasons = actionReasons(actions); return { ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }; }
 export const UNJUDGED = 'not judged yet: its check is running or was stopped, run check again';
@@ -427,12 +429,14 @@ function tellChecks(key = null, why = null, done = false) {
   const f = readJson(freezeFile()) || {}; const running = { ...f.running, [process.pid]: Date.now() }; const failed = { ...f.failed };
   if (done) delete running[process.pid]; if (key) { if (why) failed[key] = why; else delete failed[key]; } const held = Object.entries(f.held || {}).filter(([, pid]) => running[pid]); writeJson(freezeFile(), { running, failed, ...(held.length ? { held: Object.fromEntries(held) } : {}) });
 }
-/** Why a page cannot be judged yet: its live side is not here at one of the widths. null = it is. */
+/** The widths at which the live page's pictures are here and its actions are not: it is judged without them and cannot pass. */
+const unrecorded = (o, slug) => (o.stage === 'prototype' ? [] : o.widths.filter((w) => ACTION_WIDTHS.includes(w) && referenceOf(o, slug, w) && !liveActions(o, slug, w)));
+/** Why a page cannot be judged yet: its live pictures are not here at one of the widths. null = they are. */
 function notFrozen(o, slug) {
-  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const ws = o.widths.filter((w) => !referenceOf(o, slug, w)); const acts = ws.length || o.stage === 'prototype' ? [] : o.widths.filter((w) => ACTION_WIDTHS.includes(w) && !liveActions(o, slug, w)); if (!ws.length && !acts.length) return null;
-  const { running, failed } = says; const bad = [...ws, ...acts].find((w) => failed[`${slug} ${w}`]);
+  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const ws = o.widths.filter((w) => !referenceOf(o, slug, w)); if (!ws.length) return null;
+  const { running, failed } = says; const bad = ws.find((w) => failed[`${slug} ${w}`]);
   if (bad) return `its live page was not captured at ${bad} px: ${failed[`${slug} ${bad}`]}${running ? '' : '. Start check-once.mjs freeze again'}`;
-  return running ? 'its live pictures are still being captured' : ws.length ? 'no live pictures yet: start check-once.mjs freeze' : NO_ACTIONS;
+  return running ? 'its live pictures are still being captured' : 'no live pictures yet: start check-once.mjs freeze';
 }
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
@@ -473,7 +477,7 @@ async function freeze(o) {
   const told = new Set();
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
-  /** → false when the page stopped advancing: it is taken once more, alone. `again` = that time. */
+  /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
   const frozen = async ({ p, w }, again = false) => {
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
     const archetype = join(GATES, `${p.slug}-${w}`);
@@ -488,19 +492,19 @@ async function freeze(o) {
     }
     const noActions = r.code === 0 && acts && !actionRecord(join(dir, 'actions'));
     if (!again && (r.code === 124 || (noActions && /actions not recorded: STUCK/.test(said)))) {
-      log(o, 'capture stuck', { slug: p.slug, width: w, actions: !!noActions }); say(p, w, `NOT captured yet: ${noActions ? 'its pictures are there, its menus and actions are not' : 'the live page stopped advancing'}. It is taken once more by itself, alone; until then the page is not judged, do not wait for it`); return false;
+      log(o, 'capture stuck', { slug: p.slug, width: w, actions: !!noActions }); say(p, w, `NOT captured yet: ${noActions ? 'its pictures are there, its menus and actions are not' : 'the live page stopped advancing'}. It is taken once more by itself, alone${noActions ? '; its pictures can be judged' : '; until then the page is not judged, do not wait for it'}`); return noActions ? 'actions' : 'pictures';
     }
-    if (noActions) { bad += 1; const why = (said.match(/actions not recorded: .*/) || ['no reason given'])[0]; tellChecks(`${p.slug} ${w}`, why); say(p, w, `its actions are not recorded, start freeze again, until then it cannot pass: ${why}`); } else if (r.code === 0) {
+    if (noActions) { bad += 1; const why = (said.match(/actions not recorded: .*/) || ['no reason given'])[0]; tellChecks(`${p.slug} ${w}`, why); say(p, w, `its actions are not recorded, its pictures can be judged, but it cannot pass before you start freeze again and they are: ${why}`); } else if (r.code === 0) {
       tellChecks(`${p.slug} ${w}`); if (had) reused += 1; const x = acts && actionRecord(join(dir, 'actions')); if (x) { notUsed += x.late; forms += x.forms.length; }
       for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
-    return true;
+    return null;
   };
   const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { try { await sameState(o, p, take, stays); } finally { hold(p.slug, false); } } };
   for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
-    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (done) => { if (!done) { slow.push(j); return; } await taken(j.p); readyNow(j.p); }); }); // two at once: the live site is visited slowly
-    for (const j of slow) { await frozen(j, true); await taken(j.p); readyNow(j.p); }
+    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
+    for (const j of slow) { await frozen(j, true); if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
   }
   tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
@@ -934,10 +938,10 @@ async function checkNow(o) {
   /**
    * Must the actions of this page × width be used again? 'still' = no: all they are made of is what it was. 'owed' = only shared styles (styles/)
    * changed since a use without a fault: the last check repeats it. 'now' = all else: its document, a fragment, a script, a block's own style, the
-   * host, a fault, time that ran out here only, no record.
+   * host, a fault, time that ran out here only, no record. 'none' = the live page's are not recorded: nothing to compare with.
    */
   const actsDue = async (slug, w, build, doc) => {
-    if (!wants(w)) return 'still'; const r = actionRecord(ourActions(o, slug, w)); if (!r || !doc || !r.made || r.made.build !== build || r.made.doc !== doc || (r.late && !(liveActions(o, slug, w) || {}).first?.late)) return 'now';
+    if (!wants(w)) return 'still'; if (!liveActions(o, slug, w)) return 'none'; const r = actionRecord(ourActions(o, slug, w)); if (!r || !doc || !r.made || r.made.build !== build || r.made.doc !== doc || (r.late && !(liveActions(o, slug, w) || {}).first?.late)) return 'now';
     const menu = r.header.same ? menusOf(o, r, w).record : null; if (r.header.same && !(menu && menu.made)) return 'now'; // the menus it shares count too, as far as both load the same files
     const changed = [...Object.entries(r.made.files), ...Object.entries(menu ? menu.made.files : {}).filter(([f]) => f in r.made.files)].filter(([f, d]) => sum(f) !== d).map(([f]) => f);
     if (!changed.length) return 'still'; if (!changed.every((f) => f.startsWith('styles/'))) return 'now';
@@ -992,7 +996,7 @@ async function checkNow(o) {
         await pool(over, 3, async (a) => {
           const build = buildOf(a.page); const files = late.get(new URL(build).origin) || new Map(); const failed = Object.fromEntries(Object.entries(a.widths).filter(([, r]) => !r.pass && !r.owed)); const reads = {};
           for (const w of Object.keys(failed)) {
-            const acts = (failed[w].actions || {}).problems; const state = acts && acts.length && wants(w) ? await actsDue(a.slug, Number(w), build, docOf(build)) : null; // used only where they are what failed
+            const acts = (failed[w].actions || {}).problems; const state = acts && acts.length && wants(w) && liveActions(o, a.slug, Number(w)) ? await actsDue(a.slug, Number(w), build, docOf(build)) : null; // used only where they are what failed
             const live = liveSide(o, a.slug, w); const read = live ? await load(b, build, Number(w), [], state && state !== 'still' ? use(a.slug, Number(w)) : null) : { error: 'no live snapshot' };
             reads[w] = read.error ? read : (read.code || []).some((f) => files.has(f)) ? { error: 'the host does not serve the code that is here yet' } : { ...textRead(live, read, allow[a.slug]), ...(state ? { actions: await actionsOf(a.slug, Number(w), null) } : {}) };
             a.why = stillFailing({ [w]: failed[w] }, reads); if (a.why) return;
@@ -1147,7 +1151,7 @@ async function checkNow(o) {
         const a = await actionsOf(slug, w, (old || {}).actions); if (a.error && early && !seen[w].ok) read.notes = [...(read.notes || []), a.error]; else read.actions = a; // an error uses no round: this width failed without its actions already
       }
       const ref = referenceOf(o, slug, w);
-      const result = () => { const r = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) }; return wants(w) && !compared && r.pass ? owe(r) : r; }; let now = result();
+      const result = () => { const r = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) }; return wants(w) && !compared && r.pass ? owe(r, acts.get(`${slug} ${w}`) === 'none' ? UNRECORDED : OWED) : r; }; let now = result();
       if (ref && ref.pending && lookAgain(old) && lookAgain(now)) { // it failed before, and still does: not without a second look
         if (!again) { wait.push(w); page.widths[w] = { ...now, look: old.look, fails: old.fails || 0 }; continue; }
         if (read && !read.reference) { read.reference = NO_LOOK; now = result(); }
@@ -1160,7 +1164,7 @@ async function checkNow(o) {
     page.rounds = roundsOf(prev) + Number(!owes && Object.values(page.widths).some((r) => r.pct != null) && !(prev.inputs && prev.inputs === page.inputs));
     page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
-    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? OWED : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
+    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, left: chosen.size - pages.length }); if (back) console.log(back);
     if (Date.now() - written > 20000) summarize();
     return wait;
@@ -1207,6 +1211,7 @@ async function checkNow(o) {
       const p = chosen.get(slug) || at.get(slug); const x = files.find((f) => f.slug === slug) || {}; const ws = Object.values(x.widths || {}); const why = (t) => stillOpen.push(`${slug} (${t})`);
       if (!p) { if (urls.has(slug)) why('not built yet'); continue; }
       if (ws.some((r) => (r.fails || 0) >= ROUNDS)) { if (!x.again) repairs.push(`${slug} (set aside: its --again, once, is still to come)`); continue; } const missing = notFrozen(o, slug); if (missing) { if (!/not captured/.test(missing) || freezeSays().running) why('no live pictures yet'); continue; }
+      if (unrecorded(o, slug).length) { if (freezeSays().running) why('its live actions are still being recorded'); continue; }
       if (x.pending) { why('not judged yet'); continue; } if (o.widths.some((w) => !(x.widths || {})[w])) { why('not judged yet'); continue; } if (!ws.every((r) => r.pass || r.owed)) { why('fails'); continue; }
       const local = entries(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); const build = buildOf(p); const doc = docOf(build);
       const judgedNow = now && pages.some((r) => r.slug === slug) && x.inputs === gateAll.digest(Object.entries(now).sort());
@@ -1234,7 +1239,7 @@ async function checkNow(o) {
   }
   // 7. the detailed probes, on what was flagged. The verdicts are written already
   summarize();
-  const uses = [...used.values()].filter((u) => u.ok).length; const flagged = pages.filter((r) => !r.pass && !r.owed); const owing = pages.filter((r) => r.owed); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
+  const uses = [...used.values()].filter((u) => u.ok).length; const flagged = pages.filter((r) => !r.pass && !r.owed); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
   await pool(picks, o.browsers, async (d) => {
     const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.presence`; rmSync(tmp, { force: true });
@@ -1249,7 +1254,8 @@ async function checkNow(o) {
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
-  if (owing.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(owing.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
+  if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
+  const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${pages.length - flagged.length - owing.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
   const later = o.stage !== 'prototype' && dueAgain(pages.length - flagged.length - owing.length, pages.length); if (later) console.log(later); sayClosed();
   if (older.size) console.log(`not checked with the code of now: ${some([...older])}. They passed before it changed: when these pages pass, one check without --only, before you finish`);

@@ -111,7 +111,8 @@ source often serves a smaller rendition to small screens, and the platform serve
 when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured. A check leaves out
 a page without live pictures and says why: neither passed nor failed. When it ends, it names the pages whose pictures came
 meanwhile: check those next, do not wait for the capture of the others. A page that stopped advancing for 90 s is taken once more by itself; `NOW` says which
-page and width is missing. A page whose menus and actions are not recorded cannot pass: start `freeze` again, it takes only what is missing.
+page and width is missing. Where only its menus and actions are
+missing, its pictures are judged, and it cannot pass: start `freeze` again, it takes only what is missing.
 `freeze` also compares the widths of a page: what the live page shows on some loads only (a share count) is loaded again, twice
 at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
 

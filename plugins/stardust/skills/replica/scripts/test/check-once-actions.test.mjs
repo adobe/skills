@@ -51,7 +51,7 @@ f.put('content/shop.html', '<main><div>shop, edited</div></main>'); const n3 = u
 
 const dir = join(f.cwd, G, 'all-1440/shop'); const bytes = () => ['baseline.png', 'baseline.json', 'live-snapshot.json'].map((x) => readFileSync(join(dir, x)).toString('base64')); const was = bytes();
 rmSync(join(dir, 'actions'), { recursive: true }); const without = await f.run('--only', 'shop');
-await check('a reference from before actions were recorded judges no page, and says what to do', () => { assert.equal(without.code, 2, without.out); assert.match(without.out, /the live page's actions are not recorded: run check-once\.mjs freeze/); });
+await check('a reference from before actions were recorded judges the pictures only, passes no page, and says what to do', () => { assert.equal(without.code, 2, without.out); assert.match(without.out, /cannot pass yet, the live page's menus and actions are not recorded: [^\n]*Start check-once\.mjs freeze again/); });
 const before = f.loads.live; const again = await f.freeze();
 await check('freeze then records them in one load and leaves the reference as it is', () => { assert.equal(again.code, 0, again.out); assert.match(again.out, /3 already there, the actions of 1 recorded now/); assert.equal(f.loads.live, before + 1); assert.deepEqual(bytes(), was); });
 const whole = await f.run(); await check('and the page passes', () => assert.equal(whole.code, 0, whole.out));
