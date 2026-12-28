@@ -76,7 +76,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 | For | Script |
 |---|---|
-| Capture pages: text, HTML, screenshots, and the URLs of images and fonts (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
+| Capture pages: text, HTML, screenshots, and the URLs of images, fonts and linked style sheets (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
 | Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |

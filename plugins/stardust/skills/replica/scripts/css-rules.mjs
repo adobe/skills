@@ -26,14 +26,20 @@
  * (bad regex, unknown flag, or a value flag — --media, --decl, --max — followed
  * by nothing or by another --flag: the flag is named, never swallowed).
  *
- * Also importable: parseCss(text) → [{ selector, body, media[], offset }].
+ * <file> may be a saved page (.html): then its <style> tags are read, and what a
+ * saved page does not hold is named on stderr: the style sheets it links, and
+ * <style> tags a script filled without text. A rule not found there may be in one of
+ * those: a "no match" is then no answer.
+ *
+ * Also importable: parseCss(text) → [{ selector, body, media[], offset }];
+ * pageCss(html) → { css, linked: [url], scripted } (css: offsets as in the page).
  */
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const HELP = 'Usage: node css-rules.mjs <file.css> "<selector regex>" [--media <regex> | --no-media] [--decl <regex>] [--max <n>] [--count]';
+const HELP = 'Usage: node css-rules.mjs <file.css | saved page.html> "<selector regex>" [--media <regex> | --no-media] [--decl <regex>] [--max <n>] [--count]';
 const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'layer', 'container', 'document', 'scope']);
 
 export function parseCss(text) {
@@ -102,6 +108,25 @@ export function splitDeclarations(body) {
   return out.map((d) => d.replace(/\s+/g, ' ').replace(/^([^:]+):\s*/, '$1: '));
 }
 
+/** The CSS a saved page holds, everything else blanked so that offsets and lines stay; `linked` = the sheets it only points to, `scripted` = <style> tags that a script fills without text. */
+export function pageCss(html) {
+  const blank = (t) => t.replace(/[^\n]/g, ' '); let css = ''; let at = 0; let scripted = 0;
+  const bare = html.replace(/<!--[\s\S]*?-->|<(script|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, blank);
+  for (const m of bare.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) {
+    const from = m.index + m[0].indexOf('>') + 1; css += blank(html.slice(at, from)) + m[2]; at = from + m[2].length; if (!m[2].trim()) scripted += 1;
+  }
+  const attr = (tag, name) => (new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag) || []).slice(1).find((x) => x !== undefined) || '';
+  const linked = [...new Set([...bare.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]).filter((t) => /(^|\s)stylesheet(\s|$)/i.test(attr(t, 'rel'))).map((t) => attr(t, 'href').replace(/&amp;/g, '&')).filter(Boolean))];
+  return { css: css + blank(html.slice(at)), linked, scripted };
+}
+const LINKED_MAX = 12;
+/** What a saved page does not hold, in words, or null. */
+function missingCss({ linked, scripted }) {
+  const l = []; if (linked.length) l.push(`${linked.length} linked style sheet(s) are not in it: download and read them too\n  ${linked.slice(0, LINKED_MAX).join('\n  ')}${linked.length > LINKED_MAX ? `\n  and ${linked.length - LINKED_MAX} more` : ''}`);
+  if (scripted) l.push(`${scripted} <style> tag(s) are empty here: a script may have put rules there that only the open page has (document.styleSheets)`);
+  return l.length ? `css-rules: this is a saved page. ${l.join('\n')}` : null;
+}
+
 const cut = (s, max = 80) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 export function formatRule(rule, lineOf, declRe) {
@@ -146,6 +171,7 @@ function cli(argv) {
     if (!file || !pattern) throw new Error(`need <file.css> and a selector regex\n${HELP}`);
     const selRe = re(pattern, 'selector');
     let text; try { text = readFileSync(file, 'utf8'); } catch (e) { console.error(`css-rules: cannot read ${file}: ${e.message}`); return 1; }
+    const page = /\.html?$/i.test(file) || /^\s*<(!doctype|html)\b/i.test(text) ? pageCss(text) : null; if (page) { text = page.css; const miss = missingCss(page); if (miss) console.error(miss); }
     const all = parseCss(text);
     const matches = all.filter((r) => selRe.test(r.selector)
       && (!noMedia || r.media.length === 0)

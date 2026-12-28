@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // skills/replica/scripts/test/inspect.test.mjs — the four inspection helpers' contracts:
 // section.mjs (outline, one section, fences ignored, caps), css-rules.mjs (nested @media,
-// raw at-rules, strings/comments/data URIs, filters, minified offsets), json-query.mjs (shape,
+// raw at-rules, strings/comments/data URIs, filters, minified offsets, saved pages), json-query.mjs (shape,
 // table, --match/--fields/--keys/--path, caps, --tsv whole values, the truncation footer),
 // html-slice.mjs (nesting, attribute stripping,
 // svg/script removal, --text, --all, void tags). Run: node <this file>.
@@ -201,6 +201,13 @@ check('section: --level / --max-lines without a value, or followed by another --
     assert.equal(r.code, 125, args.join(' ')); assert.match(r.err, new RegExp(`^section: ${flag} needs a value`)); assert.equal(r.out, '');
   }
   assert.equal(run('section.mjs', md, 'setup', '--level', '3', '--all').code, 0, 'a real value still parses');
+});
+check('css-rules: a saved page: its <style> tags are read, the sheets it only links and the tags a script fills are named, a complete page says nothing', () => {
+  const page = (head) => `<!doctype html><html><head>\n${head}\n<style media="all">\n.card { color: red }\n</style></head><body><script>const x = ".card { left: 0 }<style>.no{}</style>";</script></body></html>`; const f = join(dir, 'saved.html');
+  writeFileSync(f, page('<link href="/a.css?v=1&amp;w=2" rel="stylesheet"><link rel=stylesheet href=/b.css><link rel="preload" as="style" href="/c.css">\n<style data-x></style>')); let r = run('css-rules.mjs', f, 'card');
+  assert.equal(r.code, 0); assert.match(r.out, /1 of 1 rules match/); assert.match(r.out, /^L5 \.card$/m); assert.match(r.err, /2 linked style sheet\(s\) are not in it[^\n]*\n {2}\/a\.css\?v=1&w=2\n {2}\/b\.css\n1 <style> tag\(s\) are empty/); assert.doesNotMatch(r.err, /c\.css/);
+  r = run('css-rules.mjs', f, 'nothing'); assert.equal(r.code, 2); assert.match(r.err, /2 linked style sheet\(s\)[\s\S]*no rule of 1 matches/);
+  writeFileSync(f, page('')); r = run('css-rules.mjs', f, 'card'); assert.equal(r.code, 0); assert.equal(r.err, '');
 });
 check('css-rules: --media / --decl / --max without a value, or followed by another --flag, exit 125 naming the flag', () => {
   for (const [flag, ...tail] of [['--media'], ['--decl'], ['--max'], ['--media', '--no-media'], ['--decl', '--count'], ['--max', '--media', '1024']]) {
