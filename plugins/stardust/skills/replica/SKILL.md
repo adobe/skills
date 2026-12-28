@@ -69,8 +69,10 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   place.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
-  it again. The platform serves an image 2000 px wide, or 750 below a 600 px viewport; where the source
-  serves other sizes, use `createOptimizedPicture` from `aem.js`.
+  it again. The platform serves an image 2000 px wide, or 750 below a 600 px viewport: never ask for less. Where the
+  source shows its own file (`nat` in `live-snapshot.json`) at a third of its width or smaller, and at 100 px or wider,
+  750 looks softer than the source: ask for 2000 at every width, `createOptimizedPicture(src, alt, false, [{ width:
+  '2000' }])` from `aem.js` (it loads lazily). Not for the first large picture of a page.
 - The social picture is the `Image` row of the page's metadata. The original names one (`og.image` in the captured page):
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
