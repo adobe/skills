@@ -73,7 +73,8 @@ them together, then one check.
 **A flagged page:**
 
 1. Read the output line: it names the width, the missing strings, the element that sticks out, or the offset steps and
-   worst bands (`gates/check/detail/<slug>-<width>.json`).
+   worst bands (`gates/check/detail/<slug>-<width>.json`). Where the picture differs, look at
+   `gates/all-<width>/<slug>/failing.jpg`: the rows that differ most, live | ours | difference.
 2. Fix every cause it names, at all widths, in one edit. An offset step near the top explains the bands below it. The
    same cause on several pages of a template is one block fix.
 3. Only when the cause is still unknown, run ONE instrument for that width: `check-once.mjs detail <slug> --width <px>`

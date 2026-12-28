@@ -137,10 +137,11 @@
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-restricted-syntax, brace-style, object-curly-newline, max-len */
 // pngjs and pixelmatch load inside main(): the aligner below is pure and its test imports this module without them.
 import { readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'fs';
-import { dirname } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { readPng, writePng } from './png-fast.mjs';
 import { runCapped, DEADLINE_EXIT } from './run-capped.mjs';
+import { FILE as FAILING, dropRows, keepRows } from './failing-rows.mjs';
 
 const HELP = `pixel-compare — pixelmatch two stitched full-page PNGs with per-band breakdown
 
@@ -177,6 +178,8 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
                       not used → the unaligned rule. JSON: offsets { bound, totalShift, pass }, reason
   --json-out <file>   also write the --json summary to <file> (text stays on stdout)
   --no-pass-picture   write no diff picture where nothing fails: under the bar, no spots, height within 1 %
+  --failing-rows      where the comparison fails, keep the rows that differ most as one small picture beside the
+                      diff: failing.jpg, live | ours | difference (JSON: failing); a pass removes it
   --timeout <s>       hard deadline, exit 124 when hit (default 120; 0 disables)
   --help              this text
 
@@ -186,7 +189,7 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true, failingRows: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -196,6 +199,7 @@ function parseArgs(argv) {
     else if (a === '--tint') { opts.tint = Number(rest[i += 1]); if (!(opts.tint > 0)) { console.error(`bad --tint "${rest[i]}" — expected a colour distance above 0\n\n${HELP}`); process.exit(1); } }
     else if (a === '--spots') { opts.spots = true; }
     else if (a === '--no-pass-picture') { opts.passPicture = false; }
+    else if (a === '--failing-rows') { opts.failingRows = true; }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--worker') { opts.worker = true; }
@@ -831,13 +835,15 @@ async function main() {
   // Auxiliary number (never the verdict — header): --text-boxes text-only %.
   const text = opts.textBoxes ? textBoxPct(draw(), readTextBoxes(opts.textBoxes), w, h, masked) : null;
   const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
-  const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  let failing = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
   // the pictures, for whoever looks for the cause. --no-pass-picture: gate-all deletes those of a page that passes, so they are not drawn
   if (opts.passPicture || !pass || (inked && inked.length) || Math.abs(heightDelta) > 0.01 * a.height) {
     const save = async (file, height, data, base) => writeFileSync(file, await writePng(PNG, { width: w, height, data: finishPicture(data, base, w, height) }));
-    await save(opts.out, h, draw().data, ca.data);
-    if (aligned && aligned.used) { for (const [to, at, bytes] of under) bytes.copy(to, at); await save(aligned.diff, a.height, cand.draw(), fa.data); }
+    const plain = draw().data; await save(opts.out, h, plain, ca.data); let shown = plain;
+    if (aligned && aligned.used) { for (const [to, at, bytes] of under) bytes.copy(to, at); shown = cand.draw(); await save(aligned.diff, a.height, shown, fa.data); }
+    if (opts.failingRows && !pass) failing = keepRows(join(dirname(opts.out), FAILING), { live: fa.data, ours: aligned && aligned.used ? cand.moved : fb.data, diff: shown, w, bands: aligned && aligned.used ? cand.bands : bands, limit: opts.threshold });
   } else for (const f of [opts.out, alignedPathOf(stem)]) rmSync(f, { force: true });
+  if (opts.failingRows && pass) dropRows(join(dirname(opts.out), FAILING));
   if (opts.jsonOut) writeFileSync(opts.jsonOut, `${summary()}\n`);
   if (opts.json) {
     console.log(summary());

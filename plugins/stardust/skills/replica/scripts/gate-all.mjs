@@ -1541,7 +1541,7 @@ async function main() {
     if (masks.length) args.push('--mask', masks.join(','));
     if (opts.tint) args.push('--tint', String(opts.tint));
     if (opts.spots) args.push('--spots');
-    if (opts.compareQueue && !opts.clip && !opts.content) args.push('--no-pass-picture'); // settle deletes it with the page's pass
+    if (opts.compareQueue && !opts.clip && !opts.content) args.push('--no-pass-picture', '--failing-rows'); // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)
     if (existsSync(join(d, 'text-boxes.json'))) args.push('--text-boxes', join(d, 'text-boxes.json'));
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }

@@ -28,7 +28,7 @@ if (playwrightOk && existsSync(ROOT_MODULES)) {
   cpSync(join(RESKIN, 'scripts'), join(scripts, 'reskin'), { recursive: true, filter: (src) => src !== join(RESKIN, 'scripts', 'test') });
   cpSync(join(SKILLS, 'diff', 'scripts'), join(scripts, 'diff'), { recursive: true });
   mkdirSync(join(scripts, 'replica'), { recursive: true });
-  for (const f of ['pixel-compare.mjs', 'png-fast.mjs', 'run-capped.mjs', 'run-bg.mjs']) cpSync(join(SKILLS, 'replica', 'scripts', f), join(scripts, 'replica', f));
+  for (const f of ['pixel-compare.mjs', 'failing-rows.mjs', 'png-fast.mjs', 'run-capped.mjs', 'run-bg.mjs']) cpSync(join(SKILLS, 'replica', 'scripts', f), join(scripts, 'replica', f));
   cpSync(join(SKILLS, 'stardust', 'scripts'), join(scripts, 'stardust'), { recursive: true, filter: (src) => src !== join(SKILLS, 'stardust', 'scripts', 'test') });
   symlinkSync(ROOT_MODULES, join(p.root, 'node_modules'));
 

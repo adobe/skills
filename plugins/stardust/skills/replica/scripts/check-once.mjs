@@ -27,6 +27,7 @@ import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNo
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone } from './capture-clock.mjs';
+import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
@@ -1129,7 +1130,7 @@ async function checkNow(o) {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now();
     const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
-    writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
+    writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
   summarize(); const pages = [];
   stopped = () => { summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
@@ -1523,7 +1524,7 @@ async function recheck(o) {
   drop();
   if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it${((r.actions || {}).problems || []).length ? '. Its actions count where both looks at the live page say the same' : ''}`); return 2; }
   // the pictures taken from the old reference go; check measures the page again
-  const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(t, n), { force: true });
+  const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png', FAILING]) rmSync(join(t, n), { force: true });
   console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', state: `the live page loads in more than one layout (heights ${a.heights.join(', ')}): the one the build has is the reference now`, mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
   return 0;
 }

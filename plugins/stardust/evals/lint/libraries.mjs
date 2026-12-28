@@ -27,6 +27,7 @@ export const LIBRARIES = {
   'replica/scripts/capture-clock.mjs': 'library: the time a page is opened with, imported by stitch-shot, gate-all and check-once; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
+  'replica/scripts/failing-rows.mjs': 'library: the rows of a page that fail kept as one small picture, imported by pixel-compare and check-once; no CLI',
   'replica/scripts/page-states.mjs': 'library: what a live page shows on some loads only, from its snapshots, imported by check-once; no CLI',
   'replica/scripts/png-fast.mjs': 'library: full-page PNGs read and written fast, imported by pixel-compare and stitch-shot; no CLI',
   'replica/scripts/run-queue.mjs': 'library: one queue for every browser of a run + the machine log, imported by check-once; no CLI',

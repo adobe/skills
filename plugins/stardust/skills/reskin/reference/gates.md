@@ -43,7 +43,8 @@ siblings of `../reskin/`.
 - `skills/stardust/scripts/` → `stardust/` (`browser.mjs`, `live-session.mjs`; `figma-donor.mjs stamp`,
   `stream-render --register` and the canon bridge write through `state.mjs`).
 - `skills/diff/scripts/` → `diff/`, all of it (`figma-gate` and `deployed-gate` measure through `measure-live.mjs`).
-- `skills/replica/scripts/` → `replica/`: `pixel-compare.mjs`, `png-fast.mjs`, `run-capped.mjs`, `run-bg.mjs`, `stitch-shot.mjs`,
+- `skills/replica/scripts/` → `replica/`: `pixel-compare.mjs`, `failing-rows.mjs`, `png-fast.mjs`, `run-capped.mjs`, `run-bg.mjs`,
+  `stitch-shot.mjs`, `capture-clock.mjs`,
   `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
   `stitch-shot`, `chrome-parity` and `cap-probe` need `stardust/browser.mjs`).
 - `skills/deploy/scripts/` → `deploy/`: `eds-path.mjs`, `qa-gate.mjs` (finds `replica/cap-probe.mjs`),
