@@ -3,7 +3,7 @@
  * stitch-shot.mjs: an entrance that starts when its part comes into view is in the picture at its end, for a live page and for ours (--still):
  * not at its first frame, cut off by its box or not there at all. What never ends, what the page holds itself and an autoplay stay as they are.
  * And no part is in its
- * mouse-over state, wherever the mouse is parked. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
+ * mouse-over state, wherever the mouse is parked; and a sticky card that crosses the edge between two pieces is whole, once. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
  */
 import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http'; import { createRequire } from 'node:module'; import { tmpdir } from 'node:os'; import { dirname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ const page = `<!doctype html><title>x</title><style>body{margin:0}.gap:hover,.ga
 .up.in{animation:up .6s both}.fade.in{animation:fade .6s .3s both}.none.in{animation:up .6s}.half.in{animation:up .6s both paused}.turn{animation:turn 1s steps(2,jump-none) infinite}.bar{height:9px;animation:up 60s linear}
 @keyframes up{from{transform:translate3d(0,100%,0)}to{transform:none}}@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes turn{from{opacity:1}to{opacity:.5}}</style>
 ${box('a', 'up see')}${box('b', 'fade see')}${box('c', 'none see')}${box('d', 'half see')}${box('e', 'turn')}<div style="height:900px"></div><i class="bar" style="display:block"></i>
+<div style="height:191px"></div><div style="height:1800px"><div id="s" style="position:sticky;top:48px;height:400px;background:#00f"></div></div>
 <script>const o=new IntersectionObserver((l)=>l.forEach((e)=>e.target.firstElementChild.classList.toggle('in',e.isIntersecting)));document.querySelectorAll('.box').forEach((e)=>{if(e.firstElementChild.matches('.see'))o.observe(e)});
 document.querySelectorAll('.gap').forEach((e)=>{e.onmouseenter=()=>e.classList.add('js');e.onmouseleave=()=>e.classList.remove('js')});document.documentElement.addEventListener('mouseleave',()=>{document.title='left'});document.addEventListener('animationend',(e)=>{if(e.target.classList.contains('bar'))document.body.style.background='#00f'});</script>`;
 const srv = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(page); }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const dir = mkdtempSync(join(tmpdir(), 'entrance-')); let failed = 0;
@@ -28,6 +29,7 @@ for (const [side, args] of [['a live page', []], ['a page of ours', ['--still', 
   check(`${side}: one the page holds at its start stays there; an endless one is stopped, not removed`, () => { assert.equal(red(r.img, 3), 0); assert.ok(red(r.img, 4) === 100 || red(r.img, 4) === 0); });
   check(`${side}: no autoplay goes on: the bar that ends it did not`, () => { const i = (500 * r.img.width + 300) * 4; assert.deepEqual([...r.img.data.subarray(i, i + 3)], [255, 255, 255]); });
   check(`${side}: nothing is in its mouse-over state`, () => { let n = 0; for (let i = 0; i < r.img.data.length; i += 4) if (r.img.data[i] < 50 && r.img.data[i + 1] > 200 && r.img.data[i + 2] < 50) n += 1; assert.equal(n, 0); });
+  check(`${side}: a sticky card across the edge of two pieces (y 6100 to 6500) is whole, at its own place, once`, () => { const blue = []; for (let y = 0; y < r.img.height; y += 1) { const i = (y * r.img.width + 50) * 4; if (r.img.data[i + 2] > 200 && r.img.data[i] < 30 && r.img.data[i + 1] < 30) blue.push(y); } assert.deepEqual([blue.length, blue[0], blue.at(-1)], [400, 6100, 6499]); });
   check(`${side}: the record says how many`, () => assert.ok(r.record.entrances >= 3, JSON.stringify(r.record.entrances)));
 }
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot entrance: ${failed} check(s) failed` : '\nstitch-shot entrance: all checks passed'); process.exit(failed ? 1 : 0);

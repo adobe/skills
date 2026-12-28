@@ -483,7 +483,7 @@ export function timersOutcome(state, min) {
 export const timersLine = (t) => `timers held: ${t.held} of ≥ ${t.hold} ms (${t.intervals} interval(s), ${t.chains} timeout chain link(s)${t.delays.length ? `; delays ${t.delays.join(', ')} ms` : ''})${t.chains ? ' — a timeout chain is held after its first tick: that region shows the state after one advance' : ''}`;
 
 // ── The animation / transition freeze ─────────────────────────────────────────────────────────
-export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important;pointer-events:none!important;}html{scroll-behavior:auto!important}';
+export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important;pointer-events:none!important;}[data-sd-own-place]{position:relative!important;inset:auto!important;isolation:isolate}html{scroll-behavior:auto!important}';
 // Runs IN THE PAGE: the freeze as a constructed stylesheet adopted by the document. No element is inserted, so a
 // Content-Security-Policy style-src without 'unsafe-inline' has nothing to reject (and reports no violation), and
 // the page's mutation observers see nothing. → the number of rules adopted (0 = not applied).
@@ -896,7 +896,9 @@ export const isBackdrop = (layer, vw, vh) => {
 // the rule the tests check is the rule that runs): tags the outermost fixed / sticky elements not tagged yet — at chunk
 // 1 every one at scroll 0; later a header a scroll class made fixed, a widget injected since — then applies the rule
 // to every tagged layer: opacity 0 (layout never moves), the page's own inline opacity and its priority kept aside and
-// restored. Tagging is idempotent (data-sd-layer). → the layers tagged in this pass.
+// restored. Tagging is idempotent (data-sd-layer). A stuck sticky element whose own place reaches into this piece — a
+// card that crosses the edge between two pieces — is drawn at its own place instead (data-sd-own-place, FREEZE_CSS):
+// hidden, the rest of it was a white box. → the layers tagged in this pass.
 function layerPass(chunkIndex, action, backdropOf) {
   const vw = window.innerWidth; const vh = window.innerHeight;
   const docTop = (el) => Math.round(el.getBoundingClientRect().top + window.scrollY);
@@ -927,11 +929,16 @@ function layerPass(chunkIndex, action, backdropOf) {
     return backdropOf({ x: r.left, y: r.top, w: r.width, h: r.height, z: parseInt(cs.zIndex, 10) }, vw, vh);
   };
   for (const el of document.querySelectorAll('[data-sd-layer]')) {
+    el.removeAttribute('data-sd-own-place'); // judged as the page has it
     const cs = getComputedStyle(el);
     const kind = cs.position;
     const sticky = kind === 'sticky';
     const backdrop = el.getAttribute('data-sd-layer') === 'backdrop' || backdropNow(el, cs);
-    const hide = action({ kind, top0: sticky ? inFlowTop(el) : null, backdrop }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
+    const top0 = sticky ? inFlowTop(el) : null;
+    const stuck = action({ kind, top0, backdrop }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
+    const own = stuck && sticky && top0 < window.scrollY + vh && top0 + el.getBoundingClientRect().height > window.scrollY + 1;
+    if (own) el.setAttribute('data-sd-own-place', '');
+    const hide = stuck && !own;
     const hidden = el.hasAttribute('data-sd-opacity');
     if (hide && !hidden) {
       el.setAttribute('data-sd-opacity', el.style.getPropertyValue('opacity')); el.setAttribute('data-sd-opacity-priority', el.style.getPropertyPriority('opacity'));
