@@ -41,6 +41,10 @@ try {
     put('styles/styles.css', `${CSS}.table td{padding:4px}\n`); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw exactly what passed/, r.out); assert.match(r.out, /\(2 page loads, 0 reused\)/); assert.deepEqual(at('plain', 'quote'), was);
     r = await run(page, ...two); assert.match(r.out, /\(0 page loads, 2 reused\)/, r.out);
   });
+  await check('a record from a check that read the pages another way is no pass: that page is judged again, the other is not', async () => {
+    const f = join(cwd, 'stardust/replica/gates/check/pages/plain.json'); const x = JSON.parse(readFileSync(f, 'utf8')); assert.match(x.widths[768].look, /-held-2000$/); x.widths[768].look = x.widths[768].look.replace(/-held-2000$/, ''); writeFileSync(f, JSON.stringify(x));
+    r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /\(1 page loads, 1 reused\)/, r.out); assert.match(record('plain').look, /-held-2000$/); was = at('plain', 'quote');
+  });
   await check('a rule that touches one page, by one shade: that one is photographed again, the other is not', async () => {
     put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /1 of 2 page × width draw/, r.out); const now = at('plain', 'quote'); assert.equal(now[0], was[0]); assert.notEqual(now[1], was[1]); was = now;
   });
@@ -64,6 +68,7 @@ try {
     try {
       put('styles/styles.css', `${CSS}.quote{color:#c00}\n`); const [good, stale, newer] = [await readPage(front, b, `${page.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null, ['styles/styles.css'])];
       assert.ok(good.look, JSON.stringify(good)); assert.deepEqual(good.code, ['styles/styles.css']); assert.notEqual(stale.look, good.look, 'the old file draws something else'); assert.equal(newer.look, good.look);
+      assert.equal((await readPage(front, b, `${page.host}/quote`, 360, null, [], undefined, (p) => p.evaluate(() => window.__sdTimerHold.min))).used, 2000, 'what repeats slowly stands still in every read');
     } finally { process.chdir(home); put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); }
   });
   await check('a check that is stopped keeps every page it judged; the others pass nowhere until the same command did the rest', async () => {

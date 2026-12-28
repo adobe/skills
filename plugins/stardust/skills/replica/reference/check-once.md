@@ -147,6 +147,8 @@ with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.j
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
 own): the check cannot tell what it does. Use each one on the live page and on ours, repair ours where it does less, and
 say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them.
+What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
+by CSS alone, goes on: beside it "does something" can be wrong for a control that does nothing, and no line says so.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.

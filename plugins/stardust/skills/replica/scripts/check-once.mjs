@@ -584,11 +584,16 @@ export function lookInPage(refused = []) {
   add(refused.join()); add(`${document.documentElement.scrollWidth} ${document.documentElement.scrollHeight}`);
   return canvas ? null : `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
+/** What repeats every two seconds or more stands still while our page is read and used, as in its picture and on the live side (stitch-shot installTimerHold). */
+const READ_HOLD_MS = 2000;
+/** How our page is read: a record that was made another way is no record of a pass. */
+const READ_WAY = `held-${READ_HOLD_MS}`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
 export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   try {
-    if (use) await ctx.addInitScript({ content: watchScript(false) });
+    const { timerHoldScript } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
+    await ctx.addInitScript({ content: `${use ? watchScript(false) : ''}${timerHoldScript(READ_HOLD_MS)}` });
     const page = await newPage(ctx); const refused = new Set(); const parts = new Set(); const own = new URL(url).host;
     const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
     const code = new Set(); const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
@@ -770,7 +775,7 @@ const docFile = (url) => join('content', `${decodeURIComponent(new URL(url).path
 function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the page's own document. The delivery records copy it, and a copy is no change
   const isInput = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
   const r = ((prev || {}).widths || {})[w]; const file = join(tableDir(o, w), p.slug, 'pixel.json'); const px = readJson(file); const d = px && px.capturesDropped;
-  if (!r || !(r.pass || r.owed) || !d || !d.key || d.at !== r.measuredAt || d.key.build !== prev.build) return null;
+  if (!r || !(r.pass || r.owed) || !d || !d.key || d.at !== r.measuredAt || d.key.build !== prev.build || readOtherwise(r)) return null;
   const key = { ...Object.fromEntries(Object.entries(d.key).filter(([k]) => !isInput(k))), build, ...now };
   return { same: gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort()), p, w, file, px, key, build, look: r.look, rewritten: r.doc && doc ? r.doc !== doc : d.key['page content'] !== now['page content'] };
 }
@@ -785,7 +790,7 @@ export function changedSince(rows, { gateAll, coverage = null, stage = 'publishe
     const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return true;
     const doc = gateAll.digest(readFileSync(f, 'utf8')); const [now, needed] = [a, b].map((i) => { const { 'page content': _, ...code } = gateAll.inputEntries(i); return code; });
     return Object.entries(x.widths || {}).some(([w, r]) => {
-      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt) return true;
+      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt || readOtherwise(r)) return true;
       const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); return was.some(([k, v]) => now[k] !== v) || Object.keys(needed).some((k) => !(k in d.key));
     });
   }).map((x) => x.slug);
@@ -945,7 +950,7 @@ async function checkNow(o) {
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const load = async (browser, url, w, newer, use = null) => {
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     return { ...r, look: full(r.look) };
   };

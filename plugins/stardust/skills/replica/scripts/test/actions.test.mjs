@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, changes, useActions } from '../actions-use.mjs';
+import { timerHoldScript } from '../stitch-shot.mjs';
 import { bothSay, compareActions, headerOnce, livesOwn, nameOf, pairs, sayAction, tellNotes, withHeader, withoutHeader, UNUSED } from '../actions-compare.mjs';
 
 const CSS = `body{margin:0;font:16px/24px sans-serif} header{height:80px;background:#eee;display:flex;gap:40px;padding-left:40px;align-items:center} ul{list-style:none;margin:0;padding:0}
@@ -65,6 +66,14 @@ const PAGES = {
   // a line that changes by itself; one button only sets that line, another opens something; one is dead on ours
   scenes: (f) => `<header><a href="/">Home</a></header><main><h1>Scenes</h1><p id="s">Scene 0</p><button id="n">Next scene</button><button id="m">More</button><p id="p" class="hide">More about it</p></main>
     <script>let n=0;const S=document.querySelector('#s');const go=()=>{n+=1;S.textContent='Scene '+n};setInterval(go,250);document.querySelector('#n').addEventListener('click',go);document.querySelector('#m').addEventListener('click',()=>{if(${f === 'dead'})return;document.querySelector('#p').classList.toggle('hide')})</script>`,
+  // a slider that turns by itself every three seconds, with arrows, beside ten buttons that do nothing at all
+  turner: () => `<header><a href="/">Home</a></header><main><h1>Turner</h1><p id="s">Slide 0</p><button>Next slide</button>${Array.from({ length: 10 }, (_, n) => `<p><button>Dead ${'abcdefghij'[n]}</button></p>`).join('')}</main>
+    <script>let n=0;const go=()=>{n=(n+1)%4;document.querySelector('#s').textContent='Slide '+n};setInterval(go,3000);document.querySelector('button').addEventListener('click',go)</script>`,
+  // features that work with a timer of two seconds or more after a click: messages that go away, a menu that closes by itself, a count that runs.
+  // `own`: the same built another way (a function for each message); `silent`: the second message never comes
+  brief: (f) => `<header><a href="/">Home</a></header><main><h1>Brief</h1><p><button id="a">Save</button> <button id="b">Copy</button> <button id="c" aria-expanded="false">Tools</button> <button id="d">Start</button></p><p id="ma" class="hide">It is saved</p><p id="mb" class="hide">It is copied</p><ul id="mc" class="hide"><li><a href="/ruler">Ruler</a></li><li><a href="/scale">Scale</a></li></ul><p id="md" class="hide">Seconds: 0</p></main>
+    <script>const $=(i)=>document.getElementById(i);${f === 'own' ? "$('a').onclick=()=>{$('ma').classList.remove('hide');setTimeout(()=>$('ma').classList.add('hide'),2500)};$('b').onclick=()=>{$('mb').classList.remove('hide');setTimeout(()=>{$('mb').classList.add('hide')},2500)};" : `const tell=(m)=>{m.classList.remove('hide');setTimeout(()=>m.classList.add('hide'),2500)};$('a').onclick=()=>tell($('ma'));$('b').onclick=()=>{${f === 'silent' ? '' : "tell($('mb'))"}};`}
+    $('c').onclick=()=>{const o=$('mc').classList.toggle('hide');$('c').setAttribute('aria-expanded',!o);if(!o)setTimeout(()=>{$('mc').classList.add('hide');$('c').setAttribute('aria-expanded','false')},3000)};let n=0;$('d').onclick=()=>{$('md').classList.remove('hide');setInterval(()=>{n+=2;$('md').textContent='Seconds: '+n},2000)}</script>`,
   // a list of choices that belongs to no form, a long one, and one whose button stands in a form while its list does not
   hours: (f) => `<header><a href="/">Home</a></header><main><h1>Hours</h1><p id="said">It is dusk</p><div><button id="b0" aria-expanded="false">Choose a time</button></div><div><button id="b1" aria-expanded="false">Choose a number</button></div><form action="/send?hours"><button type="button" id="b2" aria-expanded="false">Country</button></form>
     ${[['Dawn', 'Noon', 'Dusk', 'Night'], Array.from({ length: 12 }, (_, i) => `Number ${i}`), ['Austria', 'Belgium', 'Chile']].map((l, i) => `<div id="l${i}" role="listbox" class="hide">${l.map((t) => `<div role="option">${t}</div>`).join('')}</div>`).join('')}<div style="height:900px"></div></main>
@@ -83,7 +92,7 @@ let failed = 0; const check = async (what, fn) => { try { await fn(); console.lo
 const place = (href) => new URL(href, base).pathname;
 let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions (no browser: ${e.message.split('\n')[0]})`); process.exit(0); }
 const use = async (page, width, fault = '', options = {}) => {
-  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: watchScript(false) }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); const r = await useActions(p, { width, ...options }); await c.close(); return r;
+  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: `${watchScript(false)}${timerHoldScript(2000)}` }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); const r = await useActions(p, { width, ...options }); await c.close(); return r;
 };
 const all = (jobs) => { const q = jobs.map((j, i) => [j, i]); const out = []; return Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const [j, i] = q.shift(); out[i] = await j(); } })).then(() => out); }; // pages of one browser
 
@@ -140,6 +149,14 @@ await check('a header that slides back after the way down does not move by itsel
 await check('a control that changes only what also moves by itself: not checked, by name, and no silent pass; the others are judged as always', () => {
   const [, r, dead] = more; const at = (n) => r.controls.find((x) => x.text === n); assert.ok(r.restless.length && r.restless.every((x) => /^Scene \d/.test(x.t)), JSON.stringify(r.restless)); assert.ok(at('Next scene').did.unclear.every((x) => /^Scene/.test(x.t))); assert.ok(!at('More').did.none && !at('More').did.unclear);
   const n = compareActions(r, r, { place }); assert.deepEqual(n.problems, []); assert.match(tellNotes(n.notes).join('\n'), /^1 action\(s\) NOT CHECKED: [^\n]*"Next scene"$/); assert.match(actionsText(r), /\*\*Next scene\*\*[^\n]*NOT CLEAR/); assert.match(say(r, dead), /^action "More" does nothing: on the live page it shows More about it; here only what also moves by itself changed: /);
+});
+const slow = await all([['turner'], ['brief'], ['brief', 'own'], ['brief', 'silent']].map(([p, f]) => () => use(p, 1440, f)));
+await check('a slider that turns every three seconds stands still: its arrow has an effect, ten buttons that do nothing have none', () => {
+  const [r] = slow; assert.deepEqual(r.restless, []); assert.ok(!r.controls.find((x) => x.text === 'Next slide').did.none); const dead = r.controls.filter((x) => /^Dead/.test(x.text)); assert.equal(dead.length, 10); assert.ok(dead.every((x) => x.did.none && !x.did.unclear), JSON.stringify(dead.map((x) => x.did)));
+});
+await check('what works with a timer of two seconds or more after a click is judged as on the live page, also when it is built another way; a message that never comes is named', () => {
+  const [, r, own, silent] = slow; const shown = (n) => r.controls.find((x) => x.text === n).did.appeared.map((x) => x.t); assert.deepEqual(['Save', 'Copy', 'Tools', 'Start'].map(shown), [['It is saved'], ['It is copied'], ['Ruler', 'Scale'], ['Seconds: 0']]);
+  assert.equal(say(r, r), ''); assert.equal(say(r, own), ''); assert.equal(say(own, r), ''); assert.match(say(r, silent), /^action "Copy" does nothing: on the live page it shows It is copied[^\n]*$/);
 });
 await check('choices with no form around them are used, eight of a long list; a form\'s own list is not, also where it stands outside the form', () => {
   const [, , , a, b, dead] = more; const of = (r, n) => r.controls.find((x) => x.text === n).inside; assert.ok(of(a, 'Choose a time').every((x) => x.did && x.did.gone.length >= 4), JSON.stringify(of(a, 'Choose a time').map((x) => x.unused || x.did.gone.length)));
