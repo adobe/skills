@@ -1155,8 +1155,9 @@ async function check(o) {
   log(o, 'pictures');
 
   // 6. the last check. Owed actions are used when nothing else is open: every page of the list has its document, is judged with the code of now and
-  // passes without them (a page set aside, or one the live site did not give, holds nobody up). Also those of pages this check was not asked for
-  const stillOpen = []; let settled = 0;
+  // passes without them (one the live site did not give holds nobody up, nor one set aside for good: while its --again is still to come, shared code
+  // changes once more. The home page's do not wait for that). Also those of pages this check was not asked for
+  const stillOpen = []; const repairs = []; let settled = 0;
   const settle = async () => {
     const files = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter(Boolean); if (!files.some((p) => Object.values(p.widths || {}).some((r) => r.owed))) return;
     const everyone = pagesToCheck({ ...o, only: null }, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)) }); const at = new Map(everyone.pages.map((p) => [p.slug, p]));
@@ -1164,17 +1165,17 @@ async function check(o) {
     for (const slug of listed(o).keys()) {
       const p = chosen.get(slug) || at.get(slug); const x = files.find((f) => f.slug === slug) || {}; const ws = Object.values(x.widths || {}); const why = (t) => stillOpen.push(`${slug} (${t})`);
       if (!p) { if (urls.has(slug)) why('not built yet'); continue; }
-      if (ws.some((r) => (r.fails || 0) >= ROUNDS)) continue; const missing = notFrozen(o, slug); if (missing) { if (!/not captured/.test(missing) || freezeSays().running) why('no live pictures yet'); continue; }
+      if (ws.some((r) => (r.fails || 0) >= ROUNDS)) { if (!x.again) repairs.push(`${slug} (set aside: its --again, once, is still to come)`); continue; } const missing = notFrozen(o, slug); if (missing) { if (!/not captured/.test(missing) || freezeSays().running) why('no live pictures yet'); continue; }
       if (x.pending) { why('not judged yet'); continue; } if (o.widths.some((w) => !(x.widths || {})[w])) { why('not judged yet'); continue; } if (!ws.every((r) => r.pass || r.owed)) { why('fails'); continue; }
       const local = entries(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); const build = buildOf(p); const doc = docOf(build);
       const judgedNow = now && pages.some((r) => r.slug === slug) && x.inputs === gateAll.digest(Object.entries(now).sort());
       if (!now || !(judgedNow || o.widths.every((w) => (recordOf(o, { p, w, prev: x, now, build, gateAll, doc }) || {}).same))) { why('changed since it was judged'); continue; }
       const owed = o.widths.filter((w) => x.widths[w].owed); if (owed.length) todo.push({ slug, p, x, owed });
     }
-    if (stillOpen.length || !todo.length) return;
+    if (repairs.length && !stillOpen.length) todo.splice(0, todo.length, ...todo.filter((t) => isHome(t.p))); stillOpen.push(...repairs); if (stillOpen.length > repairs.length || !todo.length) return;
     const follows = (slug) => Number(todo.find((t) => t.slug === slug).owed.some((w) => (liveActions(o, slug, w) || {}).first?.header.same)); todo.sort((a, b) => follows(a.slug) - follows(b.slug)); // the page its menus are used on goes first
     for (const [i, t] of todo.entries()) { chosen.set(t.slug, t.p); turn.set(t.slug, i); for (const w of t.owed) expect(t.slug, w); writeJson(pageFile(t.slug), { ...t.x, pending: String(t.owed[0]), by: process.pid }); }
-    console.log(`nothing else is open: the owed actions of ${todo.length} page(s) are used now`); await askHosts(todo.map((t) => t.slug));
+    console.log(repairs.length ? 'the owed actions of the home page are used now' : `nothing else is open: the owed actions of ${todo.length} page(s) are used now`); await askHosts(todo.map((t) => t.slug));
     await Promise.all(todo.map(async ({ slug, x, owed }) => {
       try { await Promise.all(owed.map((w) => menusFirst(slug, w))); await actNow(slug, owed); } finally { for (const w of owed) ended(slug, w); }
       const page = { ...x, widths: { ...x.widths }, at: new Date().toISOString() }; for (const w of owed) { const now = withActions(x.widths[w], await actionsOf(slug, w, null)); const { fails: was, ...r } = now; const fails = roundsUsed(x.widths[w], now); page.widths[w] = fails ? { ...r, fails } : r; }
