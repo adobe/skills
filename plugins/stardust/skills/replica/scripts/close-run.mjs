@@ -8,7 +8,7 @@
  * record-delivery.mjs and blocks-check.mjs run each time. dynamics-check.mjs runs only when its report is not about the documents, code, list of
  * checks and hosts that are here now. No page and no feature passes through this command: what failed stays failed.
  *
- * One of five answers, on the last line, with the numbers:
+ * One of six answers, on the last line, with the numbers:
  *   done              exit 0   nothing is left
  *   owner_needed      exit 3   only the owner can go on: EVERY open line of every page and feature has a cause this script has confirmed:
  *                       refused here       a service the source uses refuses our address (dynamics-check's OWNER), and the page differs only in that
@@ -19,6 +19,8 @@
  *                       (`node <test> <origin>`, exit 0) proves that it works, and no check type fits. It stays failed
  *   look_once         exit 5   nothing is left but an outside service that takes this machine for a robot, on the source's page too, asked in the same
  *                       session (dynamics-check's LOOK ONCE): nobody's fault, a person presses play once. Beside the two answers above it is only counted
+ *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
+ *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working
  * "Differs only there": both pictures of the check are compared again with that place covered, by the same rule. They have to be here: check the page
  * again when they are not. Exit 1: an error.
@@ -97,8 +99,8 @@ export function explain(r, causes, compare) {
 }
 
 /** The word for the run. Pure. */
-export function answer({ open = [], owner = [], blind = [], person = [] }) { return open.length ? 'open' : blind.length ? 'check_cannot_see' : owner.length ? 'owner_needed' : person.length ? 'look_once' : 'done'; }
-export const EXIT = { done: 0, open: 2, owner_needed: 3, check_cannot_see: 4, look_once: 5 };
+export function answer({ open = [], owner = [], blind = [], person = [], used = false }) { return open.length ? (used ? 'rounds_used' : 'open') : blind.length ? 'check_cannot_see' : owner.length ? 'owner_needed' : person.length ? 'look_once' : 'done'; }
+export const EXIT = { done: 0, open: 2, owner_needed: 3, check_cannot_see: 4, look_once: 5, rounds_used: 6 };
 
 /** The check's own comparison with the places covered in both pictures. */
 async function comparer(dir, threshold) {
@@ -121,10 +123,10 @@ async function gone(url, ask = fetch) {
 
 /** The pages that failed: → { open: [text], owner: [{ page, text, todo }] }. */
 export async function pagesLeft({ rows, services, threshold, proved }) {
-  const open = []; const owner = []; const proof = {}; const asked = new Map(); const isGone = (u) => { if (!asked.has(u)) asked.set(u, gone(u)); return asked.get(u); };
+  const open = []; const owner = []; const proof = {}; const slugs = new Set(); const asked = new Map(); const isGone = (u) => { if (!asked.has(u)) asked.set(u, gone(u)); return asked.get(u); };
   for (const row of rows.filter((r) => !r.pass)) {
     const html = readTextOf(`stardust/current/pages/${row.slug}.html`); const widths = Object.entries(row.widths || {}).filter(([, r]) => !r.pass); const seen = new Map();
-    if (!widths.length) open.push(`${row.path}: ${(row.reasons || [])[0] || 'failed'}`);
+    if (!widths.length) { open.push(`${row.path}: ${(row.reasons || [])[0] || 'failed'}`); slugs.add(row.slug); }
     for (const [w, r] of widths) {
       const dir = [join(GATES, `all-${w}`, row.slug), join(GATES, `${row.slug}-${w}`)].find((d) => existsSync(join(d, 'live-snapshot.json'))); const look = dir && readJson(join(dir, 'live-snapshot.json')); const causes = [];
       for (const s of services.filter((x) => x.page === row.path)) { const places = look ? placesOfService(look, s.address) : []; const films = (readJson(join(dir || '', 'baseline.json'), {}).films || []).filter((f) => f.area && places.some((b) => f.area[0] >= b.x - AROUND && f.area[1] >= b.y - AROUND && f.area[0] < b.x + b.w && f.area[1] < b.y + b.h)).map((f) => { try { return new URL(f.src).pathname.split('/').pop(); } catch { return f.src; } }); causes.push({ kind: 'refused', address: s.address, places, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
@@ -132,11 +134,11 @@ export async function pagesLeft({ rows, services, threshold, proved }) {
       const compare = dir && causes.some((c) => c.places.length) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.flatMap((c) => c.places);
       if (places.length) { const key = JSON.stringify([r.look, r.doc, r.reasons, places]); const at = `${row.slug} ${w}`; told = await compare(places); if (typeof told === 'string' && proved[at] === key) told = true; if (told === true) proof[at] = key; } // the pictures do not outlive the machine, their verdict does
       const x = explain(r, causes, () => told);
-      for (const l of x.open) open.push(`${row.path} at ${w}: ${l}`); for (const c of x.used) seen.set(c.why, { todo: c.todo, widths: [...(seen.get(c.why)?.widths || []), w] });
+      for (const l of x.open) { open.push(`${row.path} at ${w}: ${l}`); slugs.add(row.slug); } for (const c of x.used) seen.set(c.why, { todo: c.todo, widths: [...(seen.get(c.why)?.widths || []), w] });
     }
     for (const [why, { todo, widths: at }] of seen) owner.push({ page: row.path, text: `${row.path} at ${at.join(', ')}: ${why}`, todo });
   }
-  return { open, owner, proof };
+  return { open, owner, proof, slugs: [...slugs] };
 }
 function readTextOf(f) { try { return readFileSync(f, 'utf8'); } catch { return ''; } }
 
@@ -174,10 +176,11 @@ export async function closeRun(argv, tools = TOOLS) {
   const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
   const f = featuresLeft(report.results, parity.features || [], works); const services = report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow })));
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
-  open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind, person: f.person });
+  const { nothingLeft } = await import('./check-once.mjs'); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
+  const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind, person: f.person, used });
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of f.blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
   const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${f.blind.length}, look_once ${f.person.length}`;
-  if (EXIT[word] > 2) { const first = [...f.blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
+  if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...f.blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
   writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, owner, cannotSee: f.blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }

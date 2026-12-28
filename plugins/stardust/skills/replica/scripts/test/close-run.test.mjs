@@ -88,6 +88,12 @@ await check('look_once: a service that refuses every machine is no failed featur
   const film = { feature: 'finder', id: 'other', type: 'video-plays', pass: false, person: true, detail: 'takes this machine for a robot, on the source too' }; assert.equal(await run([], [...good, film]), 5, said.join('\n')); assert.match(last(), /^close-run: look_once · .*owner 0, check_cannot_see 0, look_once 1$/); assert.match(said.join('\n'), /"event":"blocked","detail":"look_once: finder/);
   assert.equal(await run([page('a', 'gone.png', { 360: [] })], [...good, film]), 3); assert.match(last(), /owner 1, .*look_once 1$/); assert.equal(await run([], [film, { ...good[0], pass: false }]), 2);
 });
+await check('rounds_used: only when every page that fails has every check used, and nothing else is open', async () => {
+  const row = page('a', 'gone.png', { 1440: [ELSEWHERE] }); const record = (more) => put('stardust/replica/gates/check/pages/a.json', { slug: 'a', again: true, late: true, widths: { 1440: { pass: false, fails: 3 }, 2560: { pass: true } }, ...more });
+  record(); assert.equal(await run([row], good), 6, said.join('\n')); assert.match(said.join('\n'), /"event":"blocked","detail":"rounds_used: \/a at 1440: something/); assert.match(last(), /^close-run: rounds_used/);
+  assert.equal(await run([row], [{ ...good[0], pass: false }]), 2, 'a feature is open'); process.env.LEFT = 'failed: 1 — /a|not live: 1 — /z'; assert.equal(await run([row], good), 2, 'a page is not live'); process.env.LEFT = 'failed: 1 — /a';
+  record({ late: undefined }); assert.equal(await run([row], good), 2, 'its late check is still to come'); rmSync('stardust/replica/gates/check/pages/a.json'); assert.equal(await run([row], good), 2, 'no record');
+});
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);
 });
