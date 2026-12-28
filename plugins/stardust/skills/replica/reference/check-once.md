@@ -71,7 +71,8 @@ them together, then one check.
    adjusting it: when the others pass, rebuild the block that causes it from the source's own boxes and rules
    (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once. When you find the cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
-   more by the whole gate. The output says what still stands in the way. That check is its last.
+   more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
+   another page is in work, and the output names it: fix all of them first, then check without `--only`.
 
 **The live page is captured once, and looked at again where a page fails a second time.** `check` does that by itself,
 after it has measured your fix: a page that is right now costs the live site nothing. Only when a difference looks like

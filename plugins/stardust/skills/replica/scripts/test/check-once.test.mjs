@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -202,6 +202,11 @@ check('pageRow: the worst width decides, in the shape the rollout ledger reads',
   assert.deepEqual(page({ 360: bad, 768: bad }).reasons, ['360, 768: overflow +30px']);
   assert.equal(page({}).pass, false);
   assert.deepEqual(page({ 360: good, 1440: good }).unchecked, [768, 1024, 2560], 'the widths nobody looked at are named');
+});
+check('stillInWork: failed with rounds left and changed since, or ready and never judged; never one that nobody changed, that is out of rounds, or that could not be read', () => {
+  const fails = (more = {}) => ({ inputs: 'a', widths: { 360: { pass: true, pct: 0.1 }, 768: { pass: false, pct: 3, fails: 1, ...more } } }); const at = (record, x = {}) => stillInWork({ record, inputs: 'b', ready: true, busy: false, ...x });
+  assert.match(at(fails()), /failed, changed since/); assert.equal(at(fails(), { inputs: 'a' }), null); assert.equal(at(fails(), { inputs: null }), null); assert.equal(at(fails({ fails: 3 })), null); assert.equal(at(fails({ pct: null, error: 'x' })), null); assert.equal(at(fails({ owed: true })), null); assert.equal(at(fails({ pass: true })), null);
+  assert.match(at(null), /not judged yet/); assert.equal(at(null, { ready: false }), null); assert.match(at({ ...fails(), pending: '360' }), /not judged yet/); assert.match(at(fails({ pass: true }), { busy: true }), /another check/);
 });
 check('dueAgain: said once most pages pass, never for one page', () => {
   assert.match(dueAgain(3, 3), /makes the 3 pages that pass due again: collect all such changes first/); assert.match(dueAgain(16, 19), /the 16 pages/); assert.equal(dueAgain(5, 19), null); assert.equal(dueAgain(2, 4), null); assert.equal(dueAgain(1, 1), null);

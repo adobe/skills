@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * check-once.mjs: a page that is out of rounds and was fixed after its last one gets exactly one more check; without a fix it gets none.
+ * check-once.mjs: a page that is out of rounds and was fixed after its last one gets exactly one more check; without a fix it gets none,
+ * and neither this one nor --again is spent while another page is in work.
  * Real Chrome, local servers. Run: node check-once-late.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -9,8 +10,8 @@ import { siteFixture } from './lib/check-fixture.mjs';
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box;background:#e8eef7}.wide{white-space:nowrap;width:max-content}\n';
 // the live page scrolls sideways to its long line; the build cuts it off. The other page is too high: only its picture shows that
 let high = 300; const long = 'This line is much too long for a small screen, and a visitor of the live page swipes to the end of it to read the rest of what it says about this';
-const t = await siteFixture('check-once-late', { slugs: ['cut', 'high'], css: CSS, body: (p, side) => `<main><section><p${p === 'cut' ? ` class="wide">${long}` : '>A page with one part too many'}</p></section>${p === 'high' && side === 'build' ? `<section style="height:${high}px"></section>` : ''}</main>` });
-if (!t) process.exit(0);
+const t = await siteFixture('check-once-late', { slugs: ['cut', 'high', 'calm'], css: CSS, body: (p, side) => `<main><section><p${p === 'cut' ? ` class="wide">${long}` : '>A page with one part too many, or none'}</p></section>${p === 'high' && side === 'build' ? `<section style="height:${high}px"></section>` : ''}</main>` });
+if (!t) process.exit(0); t.put('blocks/card/card.css', '.card { color: red; }\n'); // without blocks/ nothing says what a page is made of
 const CUT = 'body.build main{overflow-x:clip}'; const code = (more) => t.put('styles/styles.css', `${CSS}${more}\n`); let r; const last = /failed after its last round, not measured: list it first in the report: /;
 await t.check('both pages use up their rounds, --again included', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out);
@@ -22,6 +23,13 @@ await t.check('nothing changed: no extra check', async () => {
 });
 await t.check('a change that leaves the cause: no extra check, and it is not used up', async () => {
   code(`${CUT}p{letter-spacing:0.05px}`); r = await t.run('--only', 'cut'); assert.equal(r.code, 2, r.out); assert.match(r.out, /cut 360: text cut off/); assert.equal(t.file('cut').late, undefined); assert.equal(t.record('cut').fails, 3);
+});
+await t.check('the cause is fixed while another page is in work: the last check is kept, --again too, and it says for whom', async () => {
+  const fix = 'body.build p.wide{width:auto;overflow-x:auto}'; const calm = (px) => `body.build.calm section{height:${px}px}`; const kept = /keeps its last check until no other page is in work, because they share code: cut(, high)?\n {2}in work: calm \(failed, changed since\)\. Check (without --only|again) when they pass/;
+  code(`${CUT}${calm(600)}`); r = await t.run('--only', 'calm'); assert.equal(t.record('calm').fails, 1, r.out);
+  code(`${fix}${calm(620)}`); r = await t.run(); assert.match(r.out, kept); assert.doesNotMatch(r.out, /list it first in the report/); assert.equal(t.file('cut').late, undefined); assert.equal(t.record('cut').fails, 3); assert.equal(t.record('calm').fails, 2, r.out);
+  code(`${fix}${calm(500)}`); r = await t.run('--only', 'cut'); assert.match(r.out, kept); assert.equal(t.file('cut').late, undefined, 'the other page was changed and not judged yet');
+  code(`${CUT}${calm(500)}`); r = await t.run('--only', 'calm'); assert.equal(t.record('calm').pass, true, r.out);
 });
 await t.check('the cause is fixed: judged once more, by the whole gate, and it passes', async () => {
   code('body.build p.wide{width:auto;overflow-x:auto}'); r = await t.run('--only', 'cut'); assert.equal(r.code, 0, r.out); assert.match(r.out, /cut: fixed after its last round, checked once more/); assert.doesNotMatch(r.out, /nothing left/, 'the other page still has a check'); assert.match(r.out, /1 of 1 page/); const x = t.record('cut'); assert.equal(x.pass, true); assert.ok(x.pct !== null && x.pixelPass, JSON.stringify(x)); assert.equal(t.steps('picture').at(-1).reused, undefined, 'photographed'); assert.equal(t.file('cut').late, true);

@@ -89,6 +89,7 @@ A page that passed is loaded again when its code, content or host changed. Its p
   what passed: every box, style, text, image and font. Its actions are used once it passes without them at every width, and again
   when its document, a fragment, a script, a block's style or the host changed. When only styles/ changed since a use without a fault they
   are owed: no pass, no round. The check that finds every page of the list built and nothing failing uses all owed ones. A page that failed ${ROUNDS} rounds is set aside until --again.
+  --again, and the one check of a page fixed after it, wait until no other page is in work: failed with rounds left and changed since, or not judged yet.
 Writes: ${GATES}/check/{log.jsonl,pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
 
@@ -837,10 +838,18 @@ async function check(o) {
   if (sel.left.length) console.log(`not checked: ${[...new Set(sel.left.map((x) => x.why))].map((why) => `${some(sel.left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`);
   const chosen = new Map(sel.pages.map((p) => [p.slug, p]));
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
-  // a page that failed too often waits, so that the others go on; `--again` gives it one last round
+  // a page that failed too often waits, so that the others go on; `--again` gives it one last round. Not before they are done: code they share still changes
+  const spent = (p) => !!p && Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS); const inWork = [];
+  if (o.stage !== 'prototype' && [...chosen.keys()].some((slug) => spent(readJson(join(out, 'pages', `${slug}.json`))))) {
+    const local = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) });
+    for (const p of pagesOf({ ...o, only: null }, gateAll).pages) {
+      const record = readJson(join(out, 'pages', `${p.slug}.json`)); const made = local(p); const inputs = made.unresolved.length || !made.content ? null : gateAll.digest(Object.entries(gateAll.inputEntries(made)).sort());
+      const why = stillInWork({ record, inputs, ready: existsSync(docFile(buildOf(p))) && !notFrozen(o, p.slug), busy: !!record && !!record.pending && !!record.by && record.by !== process.pid && alive(record.by) }); if (why) inWork.push(`${p.slug} (${why})`);
+    }
+  }
   const aside = []; for (const slug of chosen.keys()) {
-    const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!p || !Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS)) continue;
-    if (o.again && !p.again) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths });
+    const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!spent(p)) continue;
+    if (o.again && !p.again && !inWork.length) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths });
   }
   for (const a of aside) chosen.delete(a.slug);
   // a page whose live side is not here yet is neither passed nor failed: capturing it is the freeze's work
@@ -916,7 +925,7 @@ async function check(o) {
   }), true);
 
   // a page that was fixed after its last round gets one more check, once
-  const late = new Map(); const over = aside.filter((a) => a.last && !a.late);
+  const late = new Map(); const over = inWork.length ? [] : aside.filter((a) => a.last && !a.late);
   if (over.length) {
     await browse(o, null, async () => {
       const b = await front.openBrowser({ mode: 'chrome' }); const allow = readJson(join(out, 'text-allow.json'), {});
@@ -940,7 +949,8 @@ async function check(o) {
   }
   const closed = () => nothingLeft([...listed(o).keys()].map((slug) => readJson(pageFile(slug)))); const sayClosed = () => { const l = o.stage !== 'prototype' && closed(); if (l) console.log(`${closedText(l)}${o.only ? '. Changed something since the last check of all pages? Then that one once more, without --only' : ''}`); };
   const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
-  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last), 'failed after its last round, not measured: list it first in the report');
+  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last && (a.late || !inWork.length)), 'failed after its last round, not measured: list it first in the report');
+  const keep = inWork.length ? aside.filter((a) => (a.last ? !a.late : o.again)) : []; say1(keep, 'keeps its last check until no other page is in work, because they share code'); if (keep.length) { console.log(`  in work: ${some(inWork)}. Check ${o.only ? 'without --only' : 'again'} when they pass${o.again ? ', with --again' : ''}`); log(o, 'last checks kept', { pages: keep.map((a) => a.slug), for: inWork }); }
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
@@ -1209,6 +1219,17 @@ export function roundsUsed(old, now) {
 export function nothingLeft(pages) {
   const over = (p) => p.again && p.late && Object.values(p.widths).some((r) => !r.pass && (r.fails || 0) >= ROUNDS); const passed = (p) => Object.values(p.widths).every((r) => r.pass);
   if (!pages.every((p) => p && !p.pending && Object.keys(p.widths || {}).length && (passed(p) || over(p)))) return null; const open = pages.filter(over).map((p) => p.slug); return open.length ? open : null;
+}
+/**
+ * Is this page in work, so that the last check of another one would be spent too early? It failed with rounds left and was changed since, was never
+ * judged though it is ready (document and live pictures are here), or another check judges it now. → why, or null. Not one that is out of rounds,
+ * that could only not be read, or that nobody changed since it failed: a check judges what changed, so no page waits for ever. Pure.
+ */
+export function stillInWork({ record, inputs, ready, busy }) {
+  if (busy) return 'another check judges it now'; const rows = Object.values((record || {}).widths || {});
+  if (!rows.length || record.pending) return ready ? 'not judged yet' : null;
+  if (rows.some((r) => (r.fails || 0) >= ROUNDS) || !rows.some((r) => !r.pass && !r.owed && r.pct != null)) return null;
+  return inputs && inputs !== record.inputs ? 'failed, changed since' : null;
 }
 const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
