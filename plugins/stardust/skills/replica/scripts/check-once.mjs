@@ -333,8 +333,8 @@ const actionReasons = (a) => (a.error ? [a.error] : [...a.problems.slice(0, 6).m
  * too long, or a browser that died: it is taken once more, alone. An answer of the host (404, 500) is the page's own. → why, or null. Pure.
  */
 export function lostPicture(said) {
-  const m = /TIMEOUT$|Timeout \d+ ?ms exceeded|has been closed|Target closed|Target crashed|Page crashed|Failed to launch|ENOMEM|EAGAIN|ENOSPC|exit (?:null|SIG\w+|137|139)\b/i.exec(said || '');
-  if (!m) return null; return /timeout/i.test(m[0]) ? 'its picture was not done in time' : 'its browser died';
+  const text = said || ''; if (/TIMEOUT$|Timeout \d+ ?ms exceeded/i.test(text)) return 'its picture was not done in time'; // asked first: a capture ended for its time says `exit null: … TIMEOUT`
+  return /has been closed|Target closed|Target crashed|Page crashed|Failed to launch|ENOMEM|EAGAIN|ENOSPC|exit (?:null|SIG\w+|137|139)\b/i.test(text) ? 'its browser died' : null;
 }
 /**
  * A lost picture uses no round, once. Lost in the next check too, with nothing of the page changed (`same`), it is the page's own: a failure that uses a

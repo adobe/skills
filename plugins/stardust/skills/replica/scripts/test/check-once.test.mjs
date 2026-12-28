@@ -122,6 +122,7 @@ check('roundsUsed: a failed check of a changed page, not an error or an unchange
 });
 check('lostPicture: the machine lost it, not an answer of the host; such a width is no pass and, the first time, no round and no failure of the page', () => {
   for (const x of ['[gate-all] TIMEOUT', 'page.goto: Timeout 45000ms exceeded.', 'page.screenshot: Target page, context or browser has been closed', 'page.evaluate: Target crashed', 'exit null', 'spawn EAGAIN']) assert.ok(lostPicture(x), x);
+  assert.match(lostPicture('stitch exit null: [gate-all] TIMEOUT'), /not done in time/); assert.match(lostPicture('stitch exit null: '), /browser died/);
   for (const x of [null, undefined, '', 'HTTP 404', 'origin blocked: Access Denied', 'exit 1', 'http://x.test/timeout-guide answers 500']) assert.equal(lostPicture(x), null, String(x));
   const r = widthResult({ error: 'not judged: its picture was not done in time', pct: null, lost: 'its picture was not done in time' }, read); assert.equal(r.pass, false); assert.ok(r.lost); assert.equal(lookAgain(r), false); assert.equal(roundsUsed({ pass: false, fails: 2, look: 'x' }, r), 2); assert.equal(roundsUsed(null, r), 0);
   // the next check, the page unchanged: a round like any other, each time; changed: the count starts again
