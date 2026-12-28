@@ -90,6 +90,7 @@ A page that passed is loaded again when its code, content or host changed. Its p
   when its document, a fragment, a script, a block's style or the host changed. When only styles/ changed since a page passed they
   are owed: no pass, no round. The check that finds every page of the list built and nothing failing uses all owed ones. A page that failed ${ROUNDS} rounds is set aside until --again.
   --again, and the one check of a page fixed after it, wait until no other page is in work: failed with rounds left and changed since, or not judged yet.
+  Only the home page gets its --again as soon as it was changed since it failed.
 Writes: ${GATES}/check/{log.jsonl,pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
 
@@ -847,18 +848,20 @@ async function check(o) {
   if (sel.left.length) console.log(`not checked: ${[...new Set(sel.left.map((x) => x.why))].map((why) => `${some(sel.left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`);
   const chosen = new Map(sel.pages.map((p) => [p.slug, p]));
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
-  // a page that failed too often waits, so that the others go on; `--again` gives it one last round. Not before they are done: code they share still changes
+  // a page that failed too often waits, so that the others go on; `--again` gives it one last round. Not before they are done: code they share still
+  // changes. Only the home page, which carries most of that code, gets it as soon as it was changed
+  const site = homeOf(readJson(o.state)); const isHome = (p) => pathOf(buildOf(p)) === '/' || pathOf(p.url) === site; const madeOf = new Map();
   const spent = (p) => !!p && Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS); const inWork = [];
   if (o.stage !== 'prototype' && [...chosen.keys()].some((slug) => spent(readJson(join(out, 'pages', `${slug}.json`))))) {
     const local = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) });
     for (const p of pagesOf({ ...o, only: null }, gateAll).pages) {
-      const record = readJson(join(out, 'pages', `${p.slug}.json`)); const made = local(p); const inputs = made.unresolved.length || !made.content ? null : gateAll.digest(Object.entries(gateAll.inputEntries(made)).sort());
+      const record = readJson(join(out, 'pages', `${p.slug}.json`)); const made = local(p); const inputs = made.unresolved.length || !made.content ? null : gateAll.digest(Object.entries(gateAll.inputEntries(made)).sort()); madeOf.set(p.slug, inputs);
       const why = stillInWork({ record, inputs, ready: existsSync(docFile(buildOf(p))) && !notFrozen(o, p.slug), busy: !!record && !!record.pending && !!record.by && record.by !== process.pid && alive(record.by) }); if (why) inWork.push(`${p.slug} (${why})`);
     }
   }
   const aside = []; for (const slug of chosen.keys()) {
-    const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!spent(p)) continue;
-    if (o.again && !p.again && !inWork.length) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths });
+    const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!spent(p)) continue; const home = inWork.length > 0 && isHome(chosen.get(slug)); const changed = !!madeOf.get(slug) && madeOf.get(slug) !== p.inputs;
+    if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: 'is not changed since it failed: repair its cause first, its --again is not used up' } : {}) });
   }
   for (const a of aside) chosen.delete(a.slug);
   // a page whose live side is not here yet is neither passed nor failed: capturing it is the freeze's work
@@ -959,8 +962,8 @@ async function check(o) {
   }
   const closed = () => nothingLeft([...listed(o).keys()].map((slug) => readJson(pageFile(slug)))); const sayClosed = () => { const l = o.stage !== 'prototype' && closed(); if (l) console.log(`${closedText(l)}${o.only ? '. Changed something since the last check of all pages? Then that one once more, without --only' : ''}`); };
   const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
-  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last && (a.late || !inWork.length)), 'failed after its last round, not measured: list it first in the report');
-  const keep = inWork.length ? aside.filter((a) => (a.last ? !a.late : o.again)) : []; say1(keep, 'keeps its last check until no other page is in work, because they share code'); if (keep.length) { console.log(`  in work: ${some(inWork)}. Check ${o.only ? 'without --only' : 'again'} when they pass${o.again ? ', with --again' : ''}`); log(o, 'last checks kept', { pages: keep.map((a) => a.slug), for: inWork }); }
+  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it, then --again, once: the home page at once, any other when the others pass)`); say1(aside.filter((a) => a.last && (a.late || !inWork.length)), 'failed after its last round, not measured: list it first in the report');
+  const keep = inWork.length ? aside.filter((a) => (a.last ? !a.late : o.again && !a.why)) : []; say1(keep, 'keeps its last check until no other page is in work, because they share code'); if (keep.length) { console.log(`  in work: ${some(inWork)}. Check ${o.only ? 'without --only' : 'again'} when they pass${o.again ? ', with --again' : ''}`); log(o, 'last checks kept', { pages: keep.map((a) => a.slug), for: inWork }); }
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
@@ -1112,8 +1115,7 @@ async function check(o) {
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
-  const site = homeOf(readJson(o.state));
-  const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind, late: again } = waiting(p.slug); return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind, failed: Object.values(x.widths || {}).some((r) => !r.pass && !r.owed), at: x.at || '', opens: first.first.includes(p.slug), late: again }; }));
+  const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind, late: again } = waiting(p.slug); return { slug: p.slug, home: isHome(p), kind, failed: Object.values(x.widths || {}).some((r) => !r.pass && !r.owed), at: x.at || '', opens: first.first.includes(p.slug), late: again }; }));
   order.forEach((slug, i) => turn.set(slug, i));
   const judgeAll = async (slug) => {
     const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));

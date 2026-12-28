@@ -70,7 +70,8 @@ them together, then one check.
    page that passed.
 4. Check again. After three failed rounds at a width the script sets the page aside and goes on with the others. Stop
    adjusting it: when the others pass, rebuild the block that causes it from the source's own boxes and rules
-   (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once. When you find the cause after
+   (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once. **The home page does not wait
+   for the others**: rebuild and check it that way as soon as you know its cause. When you find the cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
    more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
    another page is in work, and the output names it: fix all of them first, then check without `--only`.
