@@ -1123,7 +1123,7 @@ async function checkNow(o) {
     const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
     const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.late ? { late: true } : {}), ...(sums.has(slug) ? { inputs: sums.get(slug) } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
     const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
-    const reuse = (w) => { const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && (old.pass || old.owed) && at && old.measuredAt === at && prev.build === build; };
+    const reuse = (w) => { const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && (old.pass || old.owed) && !readOtherwise(old) && at && old.measuredAt === at && prev.build === build; };
     for (const w of o.widths) {
       const td = join(tableDir(o, w), slug); const wrong = notLive(readJson(join(td, 'origin.json')), w, o.pass.includes('--blocked'));
       if (wrong) { rows[w] = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
