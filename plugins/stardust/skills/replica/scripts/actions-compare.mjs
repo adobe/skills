@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 5; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 6; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -15,6 +15,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', gone: 'no longer there', header: 'same header as an earlier page' };
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
+const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
 const LOOKS_MAX = 10; // % of an open area that may differ before it is noted
 const words = (t) => String(t || '').toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** What a visitor would call it: the words on it, or what it says of itself where it bears only a sign. */
@@ -62,6 +63,7 @@ export function pairs(L, B) {
   return { got, extra: B.filter((_, j) => !taken.has(j)) };
 }
 
+const BESIDE = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]; // one px beside is the same picture
 /** The opened area of both sides, laid on each other: how many of its pixels differ, in per cent; null = nothing to compare. read(side, control) → PNG or null; match = pixelmatch. */
 export function openedArea(l, b, { read, match }) {
   const d = l.did; if (!d.box || !b.did.box || !d.picture || !b.did.picture) return null; const A = read('live', l); const B = read('build', b); if (!A || !B) return null;
@@ -70,14 +72,33 @@ export function openedArea(l, b, { read, match }) {
   if (w < 8 || h < 8) return null;
   const cut = (img, x, y) => { const o = Buffer.alloc(w * h * 4); for (let i = 0; i < h; i += 1) img.data.copy(o, i * w * 4, ((y + i) * img.width + x) * 4, ((y + i) * img.width + x + w) * 4); return o; };
   const one = cut(A, x0, y0); let best = Infinity;
-  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { // one px beside is the same picture
+  for (const [dx, dy] of BESIDE) {
     const x = x0 + dx; const y = y0 + shift + dy; if (x < 0 || x + w > B.width || y < 0 || y + h > B.height) continue;
     best = Math.min(best, match(one, cut(B, x, y), null, w, h, { threshold: 0.1 })); if (best / (w * h) < 0.003) break;
   }
   return Number.isFinite(best) ? Number(((100 * best) / (w * h)).toFixed(2)) : null;
 }
+/**
+ * The words of the opened area alone, in both pictures: per cent of the pixels of their boxes (both sides' boxes together) that differ; null = not to be
+ * told. A box can begin beside its words (padding here, a margin there), the page behind a menu shows, and a page can have scrolled under what stands
+ * still in the window: so at the place seen from the control, or at the same place of the window. Pure.
+ */
+export function drawnWords(l, b, { read, match }) {
+  if (!l.did.picture || !b.did.picture) return null; const A = read('live', l); const B = read('build', b); if (!A || !B) return null;
+  const w = Math.min(A.width, B.width); let least = null; const boxes = (c) => c.did.appeared.filter((r) => r.k === 'text').map((r) => ({ x: r.x, y: r.y - c.did.picture.y, r: r.x + r.w, b: r.y - c.did.picture.y + r.h }));
+  for (const shift of new Set([Math.round(now(b) - b.did.picture.y - (now(l) - l.did.picture.y)), 0])) {
+    const y0 = Math.max(0, -shift); const h = Math.min(A.height, B.height - shift) - y0; if (h < 8) continue; // eslint-disable-line no-continue
+    const at = new Uint8Array(w * h); let all = 0; const of = [...boxes(l), ...boxes(b).map((r) => ({ ...r, y: r.y - shift, b: r.b - shift }))];
+    for (const r of of) { all += (r.r - r.x) * (r.b - r.y); for (let y = Math.max(0, r.y - y0); y < Math.min(h, r.b - y0); y += 1) at.fill(1, y * w + Math.min(w, Math.max(0, r.x)), y * w + Math.min(w, Math.max(0, r.r))); }
+    const n = at.reduce((x, v) => x + v, 0); if (n < all / 4) continue; // eslint-disable-line no-continue -- half of the words are outside the pictures (each is in the sum twice)
+    const cut = (img, right, down) => { const o = Buffer.alloc(w * h * 4, 255); for (let i = 0; i < at.length; i += 1) if (at[i]) { const x = (i % w) + right; const y = Math.floor(i / w) + y0 + down; if (x >= 0 && x < img.width && y >= 0 && y < img.height) img.data.copy(o, i * 4, (y * img.width + x) * 4, (y * img.width + x) * 4 + 4); } return o; };
+    const one = cut(A, 0, 0); for (const [dx, dy] of BESIDE) { const pct = (100 * match(one, cut(B, dx, shift + dy), null, w, h, { threshold: 0.1 })) / n; if (least === null || pct < least) least = pct; if (least < 0.3) return Number(least.toFixed(2)); }
+  }
+  return least === null ? null : Number(least.toFixed(2));
+}
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
+const pageOf = (c) => (c.dir || '').split(/[\\/]/).at(-2); // menus used on another page have that page behind them
 const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return r.length ? { left: Math.min(...r.map((x) => x.x)), top: Math.min(...r.map((x) => x.y)), right: Math.max(...r.map((x) => x.x + x.w)), bottom: Math.max(...r.map((x) => x.y + x.h)) } : null; };
 
 /**
@@ -96,17 +117,17 @@ export function compareActions(live, build, { place, eyes = null }) {
   }
   const sliderOf = (l) => sliders.find((s) => s.of.includes(l) && s.of.some((x) => x.did && !x.did.none));
 
-  /** What an action shows, on both sides. `pct` = how much of the opened area differs. */
-  const opened = (l, b, say, pct) => { // the last argument of say = what a second look at the live page is held against (bothSay)
+  /** What an action shows, on both sides. */
+  const opened = (l, b, say) => { // the last argument of say = what a second look at the live page is held against (bothSay)
     const d = l.did; const e = b.did;
     // a word that was there before as well says nothing
     const less = (p, q, r, s) => { const n = new Set(lost(r, s)); return lost(p, q).filter((w) => n.has(w)); };
     const missing = less(bag(d.appeared), bag(e.appeared), net(d.appeared, d.gone), net(e.appeared, e.gone)); const more = less(bag(e.appeared), bag(d.appeared), net(e.appeared, e.gone), net(d.appeared, d.gone));
     if (missing.length) say('words missing', some(missing, 14), { of: missing, instead: more.length }); if (more.length) say('words too many', some(more, 14), { of: more, instead: missing.length });
     const here = addresses(e.appeared, B); const there = addresses(d.appeared, L); const gone = [...there].filter((x) => !here.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...here].filter((x) => !there.has(x)).length });
-    const p = textBox(d.appeared); const q = textBox(e.appeared); if (!p || !q || missing.length || more.length || (pct !== null && pct <= 1)) return;
+    const p = textBox(d.appeared); const q = textBox(e.appeared); if (!p || !q || missing.length || more.length) return;
     const away = (k) => { const v = q[k] - p[k]; return k === 'top' || k === 'bottom' ? Math.min(Math.abs(v), Math.abs(v - (now(b) - now(l)))) : Math.abs(v); }; // in height: on the page, or from its control
-    const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (off.some((k) => k !== 'right')) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
+    const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
@@ -136,7 +157,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
     if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
     const hides = CLOSE.test(nameOf(l)); const pct = eyes && d.appeared.length ? openedArea(l, b, eyes) : null;
-    if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say, pct);
+    if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say);
     else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
       if (!e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
       // one level up: how much was open below depends on what was used before. What counts is the level it stands on, as it was when it opened (`over`)
@@ -147,7 +168,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
     if (!hides && !(typeof l.there === 'string' && b.to) && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
     if (l.closed && b.closed === false) say('does not close');
-    if (pct > LOOKS_MAX && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
+    if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
   const level = (Ls, Bs, way, near, over) => {
