@@ -127,7 +127,7 @@ check('json-query: root shape, --path object/array/scalar, missing path exits 2 
 });
 check('json-query: table with default fields, --match (dotted, negated), --fields (dotted), --max footer', () => {
   const r = run('json-query.mjs', json, '--path', 'elements');
-  assert.equal(r.code, 0, r.err); assert.match(r.out, /showing 4 rows × 3 fields; other keys: _rect$/m); // from the first item; `--keys` is the union assert.match(r.out, /^#\s+_tag\s+_class\s+_text/m); assert.match(r.out, /^1\s+div\s+cmp-teaser\s+Adventures/m);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /showing 4 rows × 3 fields; other keys: _rect$/m); /* from the first item; `--keys` is the union */ assert.match(r.out, /^#\s+_tag\s+_class\s+_text/m); assert.match(r.out, /^1\s+div\s+cmp-teaser\s+Adventures/m);
   const m = run('json-query.mjs', json, '--path', 'elements', '--match', '_class=(^| )cmp-teaser( |$)', '--fields', '_rect.y,_rect.h,_class');
   assert.match(m.out, /2 of 4 match/); assert.match(m.out, /^0\s+200\s+600\s+cmp-teaser$/m); assert.match(m.out, /^1\s+800\s+300\s+cmp-teaser cmp-teaser--dark/m);
   assert.match(run('json-query.mjs', json, '--path', 'elements', '--match', '_tag!=div', '--fields', '_tag').out, /2 of 4 match[\s\S]*header[\s\S]*footer/);
@@ -174,7 +174,7 @@ check('html-slice: selector forms, depth-aware end tag, void elements', () => {
 check('html-slice: cleaning keeps structural attributes only, drops script/comment, collapses svg', () => {
   const out = clean(findElements(HTML, parseSelector('header'))[0].html);
   assert.match(out, /<header class="site-header" id="top">/); assert.doesNotMatch(out, /data-cmp-is|data-track|width="10"/);
-  assert.doesNotMatch(out, /window\.x|<!--/); assert.match(out, /<svg\/>/); assert.match(out, /<a class="lnk" href="\/a.html">A<\/a>/); // kept attributes come out in --keep-attrs order assert.match(out, /<img src="\/logo.png" alt="Logo">/);
+  assert.doesNotMatch(out, /window\.x|<!--/); assert.match(out, /<svg\/>/); assert.match(out, /<a class="lnk" href="\/a.html">A<\/a>/); /* kept attributes come out in --keep-attrs order */ assert.match(out, /<img src="\/logo.png" alt="Logo">/);
   assert.ok(out.split('\n').length >= 4, 'block elements start new lines');
 });
 check('html-slice: --outline shows how a part is built: nesting to a depth, neighbours of the same kind in one line', () => {

@@ -24,7 +24,7 @@ if (!t) process.exit(0);
 t.put('blocks/card/card.css', '.card { color: red; }\n'); let r;
 
 await t.check('slow is not stuck; what stopped is named at once, taken again, and complete in the end', async () => {
-  const from = Date.now(); r = await t.freeze(); assert.equal(r.code, 2, r.out); // `never` assert.ok(Date.now() - from > STUCK * 1000);
+  const from = Date.now(); r = await t.freeze(); assert.equal(r.code, 2, r.out); /* `never` */ assert.ok(Date.now() - from > STUCK * 1000);
   const took = t.steps('capture').find((x) => x.slug === 'slow').took; assert.ok(took > STUCK, `the slow page took ${took} s, more than the limit for a page that stopped`); assert.doesNotMatch(r.out, /freeze slow/);
   assert.match(r.out, /^NOW: freeze halts 360: NOT captured yet: the live page stopped advancing/m); assert.match(r.out, /^NOW: freeze menu 360: NOT captured yet: its pictures are there, its menus and actions are not/m);
   assert.deepEqual(t.steps('capture stuck').map((x) => [x.slug, x.actions]).sort(), [['halts', false], ['menu', true], ['never', true]]);
