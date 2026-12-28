@@ -35,6 +35,7 @@ export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers 
 const AGAIN_MAX = 2; // more live loads of a page × width whose picture contradicts the other widths
 export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page as the reference of one page × width
 export const MORE_LOOKS = 3; // further looks at a live page whose height differs from the build's
+export const EVERYWHERE = 3; // not where the height is wrong at so many widths: a layout that comes by chance comes at one
 export const FITTED_MAX = 20; // px: a width range this narrow around a gate width is a rule for the check, not for visitors
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 const FREEZE_BEAT_MS = 900000; // a freeze that finished no capture for this long is not running
@@ -1350,8 +1351,10 @@ async function recheck(o) {
     } else if (log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { drop(); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
   }
   // Some live pages load in one of two layouts, at one width only (rows 30 px tighter, by chance): two looks that agree do not rule that
-  // out. When the height is what fails, up to MORE_LOOKS more; one that has the build's height is a page visitors get.
-  if (d.action === 'same' && r.heightDelta != null && Math.abs(r.heightDelta) > HEIGHT_TOL * base.height) {
+  // out. When the height is what fails, up to MORE_LOOKS more; one that has the build's height is a page visitors get. Not where it is wrong at
+  // EVERYWHERE widths or more: that is the build, and each width had its second look
+  const wrong = (row, b) => row.heightDelta != null && !!b && Math.abs(row.heightDelta) > HEIGHT_TOL * b.height; const everywhere = Object.entries(page.widths).filter(([k, x]) => wrong(x, (referenceOf(o, o.slug, k) || {}).base)).length >= EVERYWHERE;
+  if (d.action === 'same' && wrong(r, base) && !everywhere) {
     const built = base.height - r.heightDelta; // heightDelta = live - build
     for (let i = 0; i < MORE_LOOKS && d.action === 'same'; i += 1) {
       await capture(now); const h = (readJson(join(now, 'baseline.json')) || {}).height; a.heights.push(h);

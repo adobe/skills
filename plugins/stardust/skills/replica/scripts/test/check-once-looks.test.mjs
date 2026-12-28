@@ -8,14 +8,14 @@ import { siteFixture } from './lib/check-fixture.mjs';
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:1200px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
 const part = (h) => (h ? `<section style="height:${h}px;background:#f7ede8"></section>` : '');
-const extra = { build: { fixed: 60, wrong: 60, moved: 60 }, live: {} }; // px that each side is too high
-const t = await siteFixture('check-once-looks', { slugs: ['fixed', 'wrong', 'moved'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p></section>${part(extra[side][p])}</main>` });
+const extra = { build: { fixed: 60, wrong: 60, moved: 60, tall: 0 }, live: {} }; // px that each side is too high
+const t = await siteFixture('check-once-looks', { slugs: ['fixed', 'wrong', 'moved', 'tall'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p></section>${part(extra[side][p])}</main>` });
 if (!t) process.exit(0);
 let r; const looks = (slug) => t.steps('second look').filter((x) => x.slug === slug).length;
 const S = 'stardust/state.json'; const C = 'stardust/rollout/coverage/pages.json';
 await t.check('nothing is recorded as delivered: every page whose document is here is checked, and the output says so', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out); const was = t.get(C); t.put(C, '{"pages":[]}');
-  r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /3 of 3 page\(s\) are not recorded as delivered and are checked too, their documents are here: fixed, wrong, moved/); assert.match(r.out, /0 of 3 page\(s\) pass/); t.put(C, was);
+  r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /4 of 4 page\(s\) are not recorded as delivered and are checked too, their documents are here: fixed, wrong, moved, tall/); assert.match(r.out, /1 of 4 page\(s\) pass/); t.put(C, was);
   assert.equal(t.steps('second look').length, 0); for (const p of ['fixed', 'wrong', 'moved']) assert.equal(t.record(p).fails, 1);
 });
 await t.check('nothing to check: one line says why, exit 1', async () => {
@@ -31,5 +31,9 @@ await t.check('changed and still wrong: looked at again as before (four times fo
 });
 await t.check('still another page than the frozen one, because the live page changed: the new one is the reference, and it passes in the same check', async () => {
   extra.live.moved = 60; const shots = t.steps('picture').filter((x) => x.slug === 'moved').length; r = await t.run('--only', 'moved'); assert.equal(r.code, 0, r.out); assert.equal(looks('moved'), 2, r.out); assert.match(r.out, /moved 360: the live page has changed: it is the reference now/); assert.equal(t.record('moved').pass, true); assert.equal(t.steps('picture').filter((x) => x.slug === 'moved').length, shots + 2, 'measured, looked at, measured against the new one');
+});
+await t.check('too high at three widths: that is no layout by chance, so one second look a width and no more', async () => {
+  const wide = ['--widths', '360,768,1440']; r = await t.freeze(...wide, '--only', 'tall'); assert.equal(r.code, 0, r.out); for (const px of [60, 90]) { extra.build.tall = px; r = await t.run('--only', 'tall', ...wide); assert.equal(r.code, 2, r.out); }
+  assert.deepEqual(t.steps('second look').filter((x) => x.slug === 'tall').map((x) => x.width).sort((a, b) => a - b), [360, 768, 1440]); assert.ok(Object.values(t.file('tall').widths).every((x) => !x.pass && x.fails === 2), r.out);
 });
 t.end();
