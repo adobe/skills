@@ -46,4 +46,14 @@ await t.check('a site that names another host on every page: two loads for the w
   const u = await site('check-once-other-host-all', ['one', 'two'], { one: () => true, two: () => true }); // t.end() ends its servers with the process
   try { r = await u.freeze('--max-browsers', '1'); assert.equal(r.code, 0, r.out); assert.deepEqual(u.n, { one: 5, two: 3 }); assert.doesNotMatch(r.out, /another host/); } finally { rmSync(u.cwd, { recursive: true, force: true }); }
 });
+await t.check('both reasons at one width share its two loads; a page that stays another host\'s is not asked for its elements', async () => {
+  const n = {}; const odd = { both: [2, 4, 5, 6], stays: [2, 4, 5, 6, 7] }; const sister = { both: [2], stays: [2, 4, 5, 6, 7] }; // the loads that lack the note, and those of the other host: load 2 is the one at 768
+  const u = await siteFixture('check-once-other-host-both', { slugs: ['own', 'both', 'stays'], css: CSS, width: '360,768,1024',
+    head: (p, side, host) => { if (side === 'live') n[p] = (n[p] || 0) + 1; return `<meta property="og:url" content="http://${side === 'live' && (sister[p] || []).includes(n[p]) ? SISTER : host}/${p}">`; },
+    body: (p, side) => `<main><h1>Page ${p}</h1><p>All rights reserved</p>${side === 'live' && (odd[p] || []).includes(n[p]) ? '' : '<p class="note">Open all day</p>'}</main>` });
+  try {
+    r = await u.freeze('--max-browsers', '1'); const l = JSON.parse(u.get(`${G}/check/frozen-again.json`)); const of = (s) => l.filter((x) => x.slug === s).map((x) => [x.width, x.host ? 'host' : 'element', x.taken, x.loads]);
+    assert.deepEqual(of('both'), [[768, 'host', true, 1], [768, 'element', false, 1]], JSON.stringify(l)); assert.equal(n.both, 5); assert.deepEqual(of('stays'), [[768, 'host', false, 2]]); assert.equal(n.stays, 5); assert.equal(n.own, 3);
+  } finally { rmSync(u.cwd, { recursive: true, force: true }); }
+});
 t.end();

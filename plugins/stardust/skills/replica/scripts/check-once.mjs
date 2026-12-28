@@ -515,21 +515,23 @@ async function ownHost(o, p, capture, site) {
 /**
  * All widths of a page are frozen: where one shows an element the others do not, or lacks one they have, it is loaded again, AGAIN_MAX times at most, and
  * taken when it shows what most widths show and is the first one in everything else. Before anything was judged only. An element that stayed
- * at two pages is there at some widths on purpose (`stays`: { name: Set of pages }): nobody asks for it again.
+ * at two pages is there at some widths on purpose (`stays`: { name: Set of pages }): nobody asks for it again. AGAIN_MAX holds for both reasons
+ * together (ownHost first), and a page that stays another host's is not asked at all.
  */
 async function sameState(o, p, capture, stays) {
   const done = readJson(againFile(), []); if (o.stage === 'prototype' || o.widths.length < 3 || done.some((x) => x.slug === p.slug && !x.host) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
+  const hosts = done.filter((x) => x.host && x.slug === p.slug); if (hosts.some((x) => x.own && !x.taken)) return; const before = Object.fromEntries(hosts.map((x) => [x.width, x.loads]));
   const refs = Object.fromEntries(o.widths.map((w) => [w, referenceOf(o, p.slug, w)])); if (!Object.values(refs).every((x) => x && x.pending)) return;
   const read = (d) => elementsOf((readJson(join(d, 'live-snapshot.json')) || {}).dom); const pages = Object.fromEntries(o.widths.map((w) => [w, read(refs[w].dir)])); if (!Object.values(pages).every((x) => x.size)) return;
   for (const [width, all] of Object.entries(minority(comesAndGoes(pages)))) {
-    const w = Number(width); const asked = all.filter((x) => !stays[nameOf(x.at)] || stays[nameOf(x.at)].size < 2 || stays[nameOf(x.at)].has(p.slug)); if (!asked.length) continue; const { dir } = refs[w]; const aside = join(dir, 'again'); let taken = false; let other = false; let loads = 0;
+    const w = Number(width); const asked = all.filter((x) => !stays[nameOf(x.at)] || stays[nameOf(x.at)].size < 2 || stays[nameOf(x.at)].has(p.slug)); const had = before[w] || 0; if (!asked.length || had >= AGAIN_MAX) continue; const { dir } = refs[w]; const aside = join(dir, 'again'); let taken = false; let other = false; let loads = had;
     while (!taken && loads < AGAIN_MAX) {
       loads += 1; rmSync(aside, { recursive: true, force: true }); const r = await capture(p, w, aside, { again: loads }); if (r.code !== 0 || (ACTION_WIDTHS.includes(w) && !actionRecord(join(aside, 'actions')))) continue;
       const x = newLoad(pages[w], read(aside), asked); if (x === 'other') other = true; if (x !== 'taken') continue; taken = true;
       adopt(aside, dir, w);
     }
     rmSync(aside, { recursive: true, force: true }); if (!taken && !other) for (const n of new Set(asked.map((x) => nameOf(x.at)))) (stays[n] = stays[n] || new Set()).add(p.slug);
-    writeJson(againFile(), [...readJson(againFile(), []), { slug: p.slug, width: w, elements: asked.map((x) => ({ name: nameOf(x.at), show: x.show })), taken, ...(!taken && other ? { other } : {}), loads }]);
+    writeJson(againFile(), [...readJson(againFile(), []), { slug: p.slug, width: w, elements: asked.map((x) => ({ name: nameOf(x.at), show: x.show })), taken, ...(!taken && other ? { other } : {}), loads: loads - had }]);
   }
 }
 
