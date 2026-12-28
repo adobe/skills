@@ -27,6 +27,7 @@ await t.check('slow is not stuck; what stopped is named at once, taken again, an
   const from = Date.now(); r = await t.freeze(); assert.equal(r.code, 2, r.out); /* `never` */ assert.ok(Date.now() - from > STUCK * 1000);
   const took = t.steps('capture').find((x) => x.slug === 'slow').took; assert.ok(took > STUCK, `the slow page took ${took} s, more than the limit for a page that stopped`); assert.doesNotMatch(r.out, /freeze slow/);
   assert.match(r.out, /^NOW: freeze halts 360: NOT captured yet: the live page stopped advancing/m); assert.match(r.out, /^NOW: freeze menu 360: NOT captured yet: its pictures are there, its menus and actions are not/m);
+  assert.equal(t.steps('start')[0].stuck, STUCK, 'the limit it ran with is in the log');
   assert.deepEqual(t.steps('capture stuck').map((x) => [x.slug, x.actions]).sort(), [['halts', false], ['menu', true], ['never', true]]);
   for (const p of ['slow', 'halts', 'menu']) assert.ok(JSON.parse(t.get(`stardust/replica/gates/all-360/${p}/actions/record.json`)).at, p);
 });

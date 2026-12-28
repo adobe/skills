@@ -1564,7 +1564,7 @@ async function main() {
   }
   const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };
   process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
-  log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null });
+  log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null, stuck: (await import(pathToFileURL(join(HERE, 'reference.mjs')).href)).DEFAULTS.stuck }); // stuck: the seconds a capture may stand still
   if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
   try { const c = await { check, freeze, recheck, detail }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
 }
