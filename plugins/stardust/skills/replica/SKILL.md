@@ -43,8 +43,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
   `blocks-check.mjs` compares the build with it: run it after the first page of each type, and at the end.
 - **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
-  one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source and all the
-  words in it, copied by script. Before you upload it, compare it with the frozen picture, at each width where it differs:
+  one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source or, without
+  one, the words in it. Before you upload it, compare it with the frozen picture, at each width where it differs:
   `replica/crop-compare.mjs stardust/replica/gates/all-<width>/<slug>/baseline.png <file> --box <x,y,w,h> --threshold 1`.
   Above 1 % it is another state or place: take it again. What stays above goes in the report, with the reason. A drawing
   that answers a press or the pointer is code of your own. Never the source's markup: `blocks-check.mjs` finds it.

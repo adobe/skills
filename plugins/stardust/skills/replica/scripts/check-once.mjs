@@ -222,6 +222,21 @@ function inOrder(all, at, text) {
   return (at.get(w[0]) || []).some((i) => { let k = 1; for (let j = i + 1; k < w.length && j < i + span && j < all.length; j += 1) if (all[j] === w[k]) k += 1; return k === w.length; });
 }
 /**
+ * A drawing made of elements (role="img" with a name): the words in it are part of a picture, as they are for a screen reader. They are left out, and
+ * its name is asked for instead, as the alt text of a picture is. A link in it stays; with a heading, a paragraph or a field in it, it is content that is
+ * called a picture by mistake, and all of it stays. items = the snapshot's, dom = its copy of the page. Pure.
+ */
+export function pictured(items, dom) {
+  const ids = new Map(); const of = new Map(); const text = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.slice(3).map(text).join(' ') : '').replace(/\s+/g, ' ').trim();
+  (function find(n) { if (Array.isArray(n)) { if ((n[1] || {}).id) ids.set(n[1].id, n); n.slice(3).forEach(find); } }(dom));
+  const real = (n) => Array.isArray(n) && (/^(h[1-6]|p|button|input|select|textarea)$/.test(n[0]) || n.slice(3).some(real));
+  (function walk(n, inside) {
+    if (!Array.isArray(n)) return; const a = n[1] || {}; const name = a.role === 'img' && (text(a['aria-label'] || '') || text((a['aria-labelledby'] || '').split(/\s+/).map((x) => text(ids.get(x) || '')).join(' ')));
+    const at = inside || (name && !real(n) ? { name } : null); if (at) of.set(n[2], at); n.slice(3).forEach((k) => walk(k, at));
+  }(dom, null));
+  const told = new Set(); return (items || []).flatMap((i) => { const at = ['text', 'heading'].includes(i.kind) ? of.get(i.n) : null; if (!at) return [i]; if (i.state !== 'visible' || told.has(at)) return []; told.add(at); return [{ ...i, kind: 'image', text: at.name }]; });
+}
+/**
  * What the pixels cannot show: words that were changed, links that go elsewhere, images without their alt text, text that is cut off.
  * live = { full (every text and link in full), items (what is visible, with its box), url }, page = { text, links [{ text, href }], alts,
  * hidden [texts clipped past half], cuts [clip-probe's findings], url }. live.cuts = the same of the live page. → [{ kind: 'words' | 'link' | 'alt' | 'cut', text, live?, build? }]. Pure.
@@ -943,7 +958,7 @@ export function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, height: base.height };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, height: base.height };
   }
   return null;
 }

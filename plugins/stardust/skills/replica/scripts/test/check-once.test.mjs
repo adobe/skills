@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -24,6 +24,18 @@ check('parseArgs: five widths and 1 % by default; bad values are refused', () =>
   const o = parseArgs(['--only', 'a, b'], {}); assert.deepEqual(o.widths, WIDTHS); assert.deepEqual(WIDTHS, [360, 768, 1024, 1440, 2560]); assert.deepEqual([parseArgs(['recheck', 'a', '--width', '768'], {}).slug, parseArgs(['recheck', 'a', '--width', '768'], {}).width], ['a', 768]); assert.equal(o.threshold, 1); assert.deepEqual(o.only, ['a', 'b']);
   assert.equal(parseArgs(['freeze'], {}).cmd, 'freeze');
   for (const bad of [['--widths', 'x'], ['--nope'], ['--only'], ['recheck', 'a'], ['recheck', '--width', '360'], ['accept', 'a', '--width', '360', '--reason', 'x'], ['--reason', 'x'], ['--stage', 'live']]) assert.throws(() => parseArgs(bad, {}));
+});
+check('pictured: the words of a drawing made of elements are part of a picture; its name is asked for. Content called a picture by mistake is not', () => {
+  const at = (text, n, kind = 'text', state = 'visible') => ({ ...item(text, 40, kind, state), n }); const page = (text, alts = []) => ({ text: [text, ...alts].join('\n'), links: [], alts, url: 'https://b.example/' });
+  const card = (attrs, ...more) => ['body', null, 1, ['p', null, 2, 'Pay by card'], ['div', { role: 'img', ...attrs }, 3, ['div', null, 4, 'Card number'], ['span', null, 5, '4242'], ['a', { href: '/x' }, 6, 'shop.example'], ...more], ['b', { id: 'n' }, 9, 'A card form']];
+  const items = [at('Pay by card', 2), at('Card number', 4), at('4242', 5), at('shop.example', 6, 'link')]; const side = (dom) => ({ url: 'https://a.example/', items: pictured(items, dom), full: [] });
+  const all = (live, p) => [...missingText(live.items, p.text), ...contentProblems(live, p)].map((x) => `${x.kind} ${x.text}`);
+  for (const named of [{ 'aria-label': 'A card form' }, { 'aria-labelledby': 'n' }]) {
+    const live = side(card(named)); assert.deepEqual(all(live, page('Pay by card shop.example', ['A card form'])), []);
+    assert.deepEqual(all(live, page('Pay by card shop.example')), ['alt A card form']); assert.deepEqual(all(live, page('Pay by card', ['A card form'])), ['link shop.example']); assert.deepEqual(all(live, page('shop.example', ['A card form'])), ['text Pay by card']);
+  }
+  const p = page('Pay by card shop.example', ['A card form']); const both = ['text Card number', 'text 4242'];
+  assert.deepEqual(all(side(card({})), p), both); assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, ['h2', null, 7, 'x'])), p), both); assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, ['div', null, 7, ['input', null, 8]])), p), both);
 });
 check('whole: a superscript inside a text is given back, so a build that keeps it passes and one that drops it does not', () => {
   const dom = ['body', null, 1, ['ul', null, 2, ['li', null, 3, ['span', null, 4, 'Town hall: Monday 26', ['sup', null, 5, 'th'], ' March 2025']]], ['p', null, 6, 'Plain ', ['b', null, 7, 'text']]];
