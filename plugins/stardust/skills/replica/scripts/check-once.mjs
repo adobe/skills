@@ -890,7 +890,7 @@ async function check(o) {
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
-        if (!o.pass.includes('--no-dismiss')) await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], lateWindowMs: 0, settleMs: 100 });
+        if (!o.pass.includes('--no-dismiss')) await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], lateWindowMs: 0, settleMs: 100, saveState: false });
         const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }

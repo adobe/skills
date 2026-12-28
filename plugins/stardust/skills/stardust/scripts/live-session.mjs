@@ -1648,9 +1648,10 @@ export const CONSENT_CANDIDATES = [
  * class in a hidden preference panel); a click is credited only once that control is hidden or
  * detached, else the next candidate is tried (a second layer, a manager still initialising).
  * One union probe first, so a page with no consent control costs one round trip.
+ * `saveState: false`: the answer is not kept for the next browser, and nothing waits to write it (many pages of ours at once).
  * Returns the credited selector, or null.
  */
-export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { settleMs = 1500 } = {}) {
+export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { settleMs = 1500, saveState = true } = {}) {
   if (!(await page.locator(candidates.join(', ')).locator('visible=true').count().catch(() => 0))) return null;
   for (const sel of candidates) {
     try {
@@ -1660,7 +1661,7 @@ export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { set
       await btn.click({ timeout: 3000 });
       await btn.waitForElementState('hidden', { timeout: 3000 });
       await page.waitForTimeout(settleMs);
-      if (typeof page.url === 'function') await persistLiveStorageState(page, page.url(), { waitForRateLimit: true });
+      if (saveState && typeof page.url === 'function') await persistLiveStorageState(page, page.url(), { waitForRateLimit: true });
       return sel;
     } catch { /* candidate absent, or still showing after the click — try next */ }
   }
@@ -1697,12 +1698,12 @@ const MODAL_CLOSE_CANDIDATES = [
  *       appears ~5–9s after load), the sweep polls for late arrivals for up
  *       to `lateWindowMs` (default 6000) when nothing was dismissed yet.
  * `extra` selectors are site-specific dismissers, clicked first (each once).
- * `settleMs`: the wait after consent was accepted (a caller that waits for a calm page itself needs less).
+ * `settleMs`: the wait after consent was accepted (a caller that waits for a calm page itself needs less). `saveState`: acceptConsent's.
  * Parks the mouse afterwards (bottom-left — dead space on virtually every
  * layout) so no :hover-styled element under the cursor captures hovered.
  * Returns { extra: [...], consent: <sel|null>, marketing: [...] }.
  */
-export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500 } = {}) {
+export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true } = {}) {
   const dismissed = { extra: [], consent: null, marketing: [] };
 
   for (const sel of extra) {
@@ -1716,7 +1717,7 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
     } catch { /* candidate absent — try next */ }
   }
 
-  dismissed.consent = await acceptConsent(page, CONSENT_CANDIDATES, { settleMs });
+  dismissed.consent = await acceptConsent(page, CONSENT_CANDIDATES, { settleMs, saveState });
 
   // marketing/newsletter interstitials — close every modal container that
   // shows a visible close control. Gate on the CONTROL's visibility, not the
