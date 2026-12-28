@@ -3,7 +3,7 @@
  * dynamics-check.mjs — stardust:dynamics Phase 5: replay the dynamic parity
  * checks against the published origin. Read-only. Flows, not presence: a check
  * passes when the user-visible flow completes (a query returns a known answer, an
- * empty submission is refused and a filled one reaches the endpoint, a player
+ * empty submission is refused and a filled one is sent to the right address, a player
  * actually plays), never because a block rendered.
  *
  * Input: `stardust/dynamics/parity.json` (reference/parity-report.md) — per feature
@@ -24,7 +24,8 @@
  *   click-dialog   { path*, trigger*, headingIncludes?, minWidth? } click opens a dialog; heading / width asserted; Escape closes it
  *   click-changes  { path*, trigger*, watch*, expectIncludes?, minAdded?, width? } click the visible trigger; what `watch` shows
  *                  (its visible text, children, position and state) must differ afterwards: carousel, tabs, accordion,
- *                  filter, sort, load more, menu. minAdded: at least that many more visible children (load more)
+ *                  filter, sort, load more, menu. minAdded: at least that many more visible children (load more). Never a form's send
+ *                  button: that is form-flow's
  *   --require-operated   a feature marked done or interim whose checks only count or fetch (dom-count, fetch-json,
  *                  no-page-errors) FAILS: nobody used it
  *   new-entry      { path*, index*, within?, rows?, set? }         the list updates itself: one made-up entry is added to what `index`
@@ -42,7 +43,10 @@
  *                  set; no two results share title + text. A count mismatch FAILS — a recorded hands-off run's
  *                  typeahead returned 10 entries (two home pages under one title) where the source returned 3.
  *                  Exported as `compareSearchResults(results, check)` for the unit test and the qa check.
- *   form-flow      { path*, form?, submit*, fill*, statusSelector?, endpointPattern?, successIncludes? } empty submit refused, filled submit arrives
+ *   form-flow      { path*, form?, submit*, fill*, statusSelector?, endpointPattern?, successIncludes?, answer?, sends? } empty submit refused,
+ *                  filled submit sent to the right address. NOTHING LEAVES THE ORIGIN: from the first press on, a send to any other address is
+ *                  caught and gets a made-up answer (200 with `answer`, default {}), so the success text can be tested; it proves nothing about
+ *                  that service. sends: false = the form has no address yet: it must send nothing and show successIncludes ("not connected yet")
  *   video-plays    { path*, trigger?, iframeSelector?, videoSelector?, playbackHost?, reducedMotionPauses? }
  *                  PLAYBACK, not presence: a vendor iframe must issue a playback request to playbackHost with
  *                  status < 400; a native <video> (scrolled to ≥ ¼ visible) must be PLAYING — not paused,
@@ -68,6 +72,44 @@ import { join } from 'node:path';
 import { arg, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+/** Runs IN THE PAGE: does this control send what a visitor typed? A search or filter does not: it asks for a list. */
+export const sendsForm = (el) => {
+  const b = el.closest('button, input'); const f = b && b.form; if (!f || !['submit', 'image'].includes(b.type) || f.closest('[role=search], search')) return false;
+  return f.method === 'post' || [...f.elements].some((x) => x.localName === 'textarea' || (x.localName === 'input' && ['text', 'email', 'tel', 'url', 'number', 'password', 'date', 'file'].includes(x.type) && !/^(q|s|query|search.*|keywords?)$/i.test(x.name)));
+};
+
+/**
+ * No form leaves our own origin: once `on`, a request of any page, frame or window of `ctx` to another origin is caught when it is not a GET, when it
+ * opens a page, or when its address holds a filled value. It gets a made-up answer. sent = what was sent, [{ to, caught }]; caught and not in it:
+ * a visit counter's beacon, a frame that only loads.
+ */
+export async function lockSends(ctx, origin, { fill = {}, answer = {} } = {}) {
+  let on = false; const sent = []; const own = new URL(origin).origin; const values = Object.values(fill).map((v) => String(v).toLowerCase()).filter((v) => v.length > 3);
+  const holds = (t) => { let s = String(t || '').replace(/\+/g, ' '); try { s = decodeURIComponent(s); } catch { /* as it is */ } return values.some((v) => s.toLowerCase().includes(v)); };
+  await ctx.route('**/*', async (route) => {
+    const q = route.request(); const u = new URL(q.url()); const data = !['GET', 'HEAD', 'OPTIONS'].includes(q.method()); const typed = holds(u.search) || holds(q.postData());
+    if (!on || !/^http/.test(u.protocol)) return route.fallback();
+    if (u.origin === own) { if (data && ['xhr', 'fetch', 'document'].includes(q.resourceType())) sent.push({ to: u.href, caught: false }); return route.fallback(); }
+    if (!data && q.method() !== 'OPTIONS' && !q.isNavigationRequest() && !typed) return route.fallback();
+    let inFrame = false; try { inFrame = q.isNavigationRequest() && !!q.frame().parentFrame(); } catch { /* a new window */ }
+    if (q.method() !== 'OPTIONS' && (typed || ((data || !inFrame) && ['xhr', 'fetch', 'document'].includes(q.resourceType())))) sent.push({ to: u.href, caught: true });
+    if (q.isNavigationRequest()) return route.fulfill({ status: 204 }); // the page stays
+    const h = q.headers(); const cors = { 'access-control-allow-origin': h.origin || '*', 'access-control-allow-credentials': 'true', 'access-control-allow-methods': h['access-control-request-method'] || q.method(), 'access-control-allow-headers': h['access-control-request-headers'] || '*' };
+    return q.method() === 'OPTIONS' ? route.fulfill({ status: 204, headers: cors }) : route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: typeof answer === 'string' ? answer : JSON.stringify(answer) });
+  });
+  return { sent, on: () => { on = true; } };
+}
+
+/** The verdict of a form-flow check. sent = every send, the first emptyPosted of them by the empty press; says = the success text is there. Pure. */
+export function judgeForm({ emptyRefused, emptyStatus = '', sent, emptyPosted, says }, c = {}) {
+  const filled = sent.slice(emptyPosted); const caught = sent.find((x) => x.caught); const none = c.sends === false;
+  const arrived = c.endpointPattern ? filled.some((x) => new RegExp(c.endpointPattern).test(x.to)) : filled.length > 0; const right = none ? sent.length === 0 && !!c.successIncludes : arrived;
+  return {
+    pass: emptyRefused && right && says,
+    detail: `empty refused: ${emptyRefused}${emptyStatus ? ` ("${emptyStatus}")` : ''} · ${none ? `nothing sent: ${sent.length === 0}` : `filled sent: ${arrived}`}${sent.length ? ` (${sent.at(-1).to.slice(0, 80)})` : ''} · success copy: ${says}${none && !c.successIncludes ? ' · successIncludes is missing: what does the visitor read?' : ''}${caught ? ` · CAUGHT, NOT SENT: ${caught.to.slice(0, 80)}. Its answer was made up by this check, the service was not tried` : ''}`,
+  };
+}
 
 async function openPage(ctx, origin, path) {
   const page = await ctx.newPage();
@@ -309,7 +351,9 @@ const RUNNERS = {
       const before = await page.evaluate(readWatched, c.watch);
       await settle(600);
       const idle = await page.evaluate(readWatched, c.watch); // what moves without a click proves nothing
-      await page.locator(c.trigger).locator('visible=true').first().click({ timeout: 8000 });
+      const trigger = page.locator(c.trigger).locator('visible=true').first();
+      if (await trigger.evaluate(sendsForm, null, { timeout: 8000 })) return { pass: false, detail: `${c.trigger} sends a form: only form-flow presses it, it lets nothing out`, thirdParty };
+      await trigger.click({ timeout: 8000 });
       await settle(1500);
       const v = judgeChange(before, idle, await page.evaluate(readWatched, c.watch), c);
       return { ...v, thirdParty };
@@ -328,27 +372,27 @@ const RUNNERS = {
     const { pass, detail } = compareSearchResults(results, c);
     return { pass, detail, thirdParty };
   },
-  async 'form-flow'(c, { ctx, origin }) {
-    const { page, thirdParty } = await openPage(ctx, origin, c.path);
-    const scope = c.form || 'form';
-    const posts = []; page.on('request', (r) => { if (['POST', 'PUT'].includes(r.method()) && ['xhr', 'fetch', 'document'].includes(r.resourceType())) posts.push(r.url()); });
-    await page.click(`${scope} ${c.submit}`, { timeout: 8000 });
-    await settle(600);
-    const emptyStatus = await page.evaluate((s) => (document.querySelector(s)?.textContent || '').trim().slice(0, 80), c.statusSelector || `${scope} [class*="status" i], ${scope} [class*="error" i], ${scope} [aria-live]`);
-    const emptyPosted = posts.length;
-    const invalid = await page.evaluate((s) => !!document.querySelector(`${s} :invalid`), scope);
-    const emptyRefused = emptyPosted === 0 && (invalid || emptyStatus.length > 0);
-    for (const [name, value] of Object.entries(c.fill || {})) {
-      const sel = `${scope} [name="${name}"]`;
-      const kind = await page.evaluate((s) => { const el = document.querySelector(s); return el ? `${el.tagName.toLowerCase()}:${el.type || ''}` : ''; }, sel);
-      if (kind.startsWith('select')) await page.selectOption(sel, String(value)).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel).catch(() => {}); else await page.fill(sel, String(value)).catch(() => {});
-    }
-    await page.click(`${scope} ${c.submit}`, { timeout: 8000 });
-    await settle(2000);
-    const arrived = c.endpointPattern ? posts.some((u) => new RegExp(c.endpointPattern).test(u)) : posts.length > emptyPosted;
-    const success = c.successIncludes ? (await page.evaluate(() => document.body.innerText)).toLowerCase().includes(c.successIncludes.toLowerCase()) : true;
-    await page.close();
-    return { pass: emptyRefused && arrived && success, detail: `empty refused: ${emptyRefused}${emptyStatus ? ` ("${emptyStatus}")` : ''} · filled posted: ${arrived}${posts.length ? ` (${posts.slice(-1)[0].slice(0, 80)})` : ''} · success copy: ${success}`, thirdParty };
+  async 'form-flow'(c, { origin, fresh }) {
+    const ctx = await fresh(); const lock = await lockSends(ctx, origin, c); const sent = lock.sent;
+    try {
+      const { page, thirdParty } = await openPage(ctx, origin, c.path);
+      const scope = c.form || 'form'; const press = () => page.click(`${scope} ${c.submit}`, { timeout: 8000 });
+      lock.on(); await press();
+      await settle(600);
+      const emptyStatus = await page.evaluate((s) => (document.querySelector(s)?.textContent || '').trim().slice(0, 80), c.statusSelector || `${scope} [class*="status" i], ${scope} [class*="error" i], ${scope} [aria-live]`);
+      const emptyPosted = sent.length;
+      const invalid = await page.evaluate((s) => !!document.querySelector(`${s} :invalid`), scope);
+      const emptyRefused = emptyPosted === 0 && (invalid || emptyStatus.length > 0);
+      for (const [name, value] of Object.entries(c.fill || {})) {
+        const sel = `${scope} [name="${name}"]`;
+        const kind = await page.evaluate((s) => { const el = document.querySelector(s); return el ? `${el.tagName.toLowerCase()}:${el.type || ''}` : ''; }, sel);
+        if (kind.startsWith('select')) await page.selectOption(sel, String(value)).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel).catch(() => {}); else await page.fill(sel, String(value)).catch(() => {});
+      }
+      await press();
+      await settle(2000);
+      const text = (await page.evaluate(() => document.body.innerText)).toLowerCase();
+      return { ...judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()) }, c), thirdParty };
+    } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
   async 'video-plays'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
@@ -409,8 +453,8 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 export async function replay({ origin, parity, contract = null, authHeader = null, headed = false }) {
   const features = featuresOf(parity, contract);
   const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
-  await attachOriginAuth(ctx, origin, authHeader);
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); return c; };
+  const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = [];
   for (const f of features) {
     for (const c of f.checks || []) {
@@ -418,7 +462,7 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       const runner = RUNNERS[c.type];
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
-      else { try { r = await runner(c, { ctx, origin }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      else { try { r = await runner(c, { ctx, origin, fresh }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
       results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null });
       console.error(`[dynamics-check] ${r.pass ? 'PASS' : 'FAIL'} ${f.feature} · ${c.type} — ${r.detail}`);
     }

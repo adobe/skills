@@ -863,7 +863,7 @@ async function check(o) {
   }
   const aside = []; for (const slug of chosen.keys()) {
     const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!spent(p)) continue; const home = inWork.length > 0 && isHome(chosen.get(slug)); const changed = !!madeOf.get(slug) && madeOf.get(slug) !== p.inputs;
-    if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: 'is not changed since it failed: repair its cause first, its --again is not used up' } : {}) });
+    if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: `${madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed'}, its --again is not used up` } : {}) });
   }
   for (const a of aside) chosen.delete(a.slug);
   // a page whose live side is not here yet is neither passed nor failed: capturing it is the freeze's work

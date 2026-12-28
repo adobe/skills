@@ -14,7 +14,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated, notUpdated, withTestEntry } from '../dynamics-check.mjs';
+import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated, notUpdated, withTestEntry, judgeForm } from '../dynamics-check.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'dynamics-check.mjs');
@@ -195,6 +195,14 @@ check('withTestEntry: a copy of the newest row comes first, the original answer 
   assert.equal(withTestEntry({ a: { b: [{ url: '/x/', name: 'n' }] } }, { rows: 'a.b' }).a.b[0].url, '/x-stardust-test-entry');
   assert.equal(withTestEntry({ data: [] }), null); assert.equal(withTestEntry({ nothing: 1 }), null);
 });
+check('judgeForm: a caught send counts as sent and the detail says that nobody answered; without an address nothing may be sent', () => {
+  const all = { emptyRefused: true, sent: [{ to: 'https://forms.example/in?a=1', caught: true }], emptyPosted: 0, says: true };
+  const r = judgeForm(all, { endpointPattern: 'forms\\.example/in' }); assert.equal(r.pass, true); assert.match(r.detail, /CAUGHT, NOT SENT: https:\/\/forms\.example\/in\?a=1\. Its answer was made up by this check, the service was not tried/);
+  assert.equal(judgeForm(all, { endpointPattern: 'other' }).pass, false); assert.equal(judgeForm({ ...all, emptyPosted: 1 }).pass, false, 'only the empty press sent'); assert.equal(judgeForm({ ...all, says: false }).pass, false);
+  assert.doesNotMatch(judgeForm({ ...all, sent: [{ to: 'https://own/in', caught: false }] }).detail, /made up/);
+  const none = { ...all, sent: [] }; assert.equal(judgeForm(none).pass, false); assert.equal(judgeForm(none, { sends: false, successIncludes: 'not connected' }).pass, true); assert.equal(judgeForm(none, { sends: false }).pass, false); assert.equal(judgeForm(all, { sends: false, successIncludes: 'x' }).pass, false);
+});
+
 check('--help prints the header (naming expectCount) and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'dynamics-check-help-'));
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8', cwd });

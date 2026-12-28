@@ -49,5 +49,7 @@ generic handler; never replicate a payment or card capture on a sandbox (triage.
 
 ## 6. Verify (flow)
 
-On our own host only; the live form is never sent, not even empty. Empty submit → refused with the
-live wording; filled submit → reaches the endpoint (capture count or backend row); success copy shown; no page errors. `dynamics-check.mjs` type `form-flow`.
+Only `dynamics-check.mjs` type `form-flow` presses a send button, empty or filled, and on our own page only: never by
+hand, never on the live page. Empty submit → refused with the live wording; filled submit → sent to the right address;
+success copy shown; no page errors. A send to another host is caught and answered by the check: it never arrives, and a
+pass says nothing about that service. The final report names each form whose service was not tried, for the owner.

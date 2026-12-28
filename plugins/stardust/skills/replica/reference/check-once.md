@@ -54,7 +54,8 @@ prefer it when the cause is in the block.
 **What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the
 pointer, what starts by itself, films, forms (their size, their fields, the address they open) and dialogs, open and
 closed: go through all of it on one page of every type, at 1440 and 360, while checks still run. **On the live page a
-form is only looked at**: read its messages in its code, and press its send button, empty or filled, on ours only. Put
+form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button, empty or
+filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
 the faults in one list, fix them together with what the check found, publish once, check once: each late change to
 shared code makes every page that uses it due again. A fault you still find after that check is fixed too: again all of
 them together, then one check.
@@ -141,4 +142,4 @@ updates itself on the source and is typed here is `interim`, with what the owner
 
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
-that has no endpoint yet cannot pass `form-flow`: check its validation message with `click-changes`, mark it `interim`.
+that has no endpoint yet gets `form-flow` with `sends: false` and what it says then, and is marked `interim`.

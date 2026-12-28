@@ -109,7 +109,7 @@ and read the part you need.
   n, "verdict": "…" } } }`, updated as each type finishes. Commit after each; a new session continues from there.
 - `stardust/replica/report.md` at the end. First the pages that do not pass, with width, numbers and cause, or "none";
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
-  reason, and what the owner has to do.
+  reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do.
 
 **Done** means `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` all exit 0. Only then write `rollout
 I-dashboard end` and `replica handoff end`. If a page still fails after `check-once.md`'s steps, finish everything else,
