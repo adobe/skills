@@ -560,7 +560,8 @@ async function freeze(o) {
  * In the page: what a visitor sees of it, as text. innerText is no answer: of a link that is not displayed it gives the whole text, and it reads
  * what is see-through, folded shut or beside the page. Left out here, as on the live side (content-presence): what is not displayed or hidden,
  * opacity 0, a box closed to nothing, what stands beside the page where nobody can scroll to. Kept: text for screen readers, text cut by its box
- * (contentProblems tells that), open shadow roots, the choices of a list field.
+ * (contentProblems tells that), open shadow roots, the choices of a list field; a field that is see-through or moved away itself (the visitor uses
+ * the switch or list drawn for it), and the name of a picture that has no height yet because it has not arrived.
  * → { text, alts: names of pictures and controls, then the text of each link, button and cell, links: [{ text, href }], held: all text it has, hidden too }
  */
 export function shownInPage() {
@@ -568,15 +569,15 @@ export function shownInPage() {
   const forReaders = (e, cs, b) => (cs.clipPath && cs.clipPath !== 'none') || (cs.clip && cs.clip !== 'auto') || (b.width <= 1 && b.height <= 1 && cut(cs.overflowX));
   // up = what holds for the element around it: { reader, scroller, shut: the closed box it stands in }
   const read = (e, up) => {
-    if (/^(script|style|noscript|template|title|textarea)$/i.test(e.tagName)) return ''; const cs = getComputedStyle(e); const none = cs.display === 'contents';
-    if (cs.display === 'none' || Number(cs.opacity) === 0 || (!none && e.checkVisibility && !e.checkVisibility())) return '';
+    if (/^(script|style|noscript|template|title)$/i.test(e.tagName)) return ''; const cs = getComputedStyle(e); const none = cs.display === 'contents'; const field = /^(input|select|textarea)$/.test(e.localName);
+    if (cs.display === 'none' || (Number(cs.opacity) === 0 && !field) || (!none && e.checkVisibility && !e.checkVisibility())) return '';
     const b = e.getBoundingClientRect(); const reader = up.reader || (!none && forReaders(e, cs, b)); let { shut } = up;
     if (shut && (cs.position === 'fixed' || (cs.position === 'absolute' && !shut.contains(e.offsetParent)))) shut = null; // it stands outside the box that is closed
-    if (!none && !/^inline$/.test(cs.display) && (cut(cs.overflowX) || cut(cs.overflowY)) && ((e.clientWidth || b.width) <= 2 || (e.clientHeight || b.height) <= 2)) shut = e;
-    const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && (reader || (!shut && !beside));
+    if (!none && !field && !/^(img|video|iframe|canvas|svg|object|embed)$/.test(e.localName) && !/^inline$/.test(cs.display) && (cut(cs.overflowX) || cut(cs.overflowY)) && ((e.clientWidth || b.width) <= 2 || (e.clientHeight || b.height) <= 2)) shut = e;
+    const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && (reader || (!shut && (!beside || field)));
     const down = { reader, scroller: up.scroller || /scroll|auto/.test(cs.overflowX), shut }; let text = ''; let last = '';
     if (e.localName === 'br') return '\n'; if (e.localName === 'select') text = seen ? [...e.options].map((x) => x.text).join('\n') : '';
-    else for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) { const t = n.nodeType === 1 ? read(n, down) : n.nodeType === 3 && seen ? n.data : ''; if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(t)) touching.push(last, t); if (t) last = t; text += t; }
+    else if (e.localName !== 'textarea') for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) { const t = n.nodeType === 1 ? read(n, down) : n.nodeType === 3 && seen ? n.data : ''; if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(t)) touching.push(last, t); if (t) last = t; text += t; }
     const at = (k) => e.getAttribute(k); const names = [at('alt'), at('aria-label'), at('title'), e.localName === 'input' && /^(submit|button)$/.test(e.type) ? e.value : ''].filter(Boolean); if (seen && names.length) alts.push(names.join('\n'));
     // one by one too (`touching` as well): neighbours without a space between them read as one word ("AboutNews")
     if (text.trim() && /^(a|button|summary|label|li|th|td)$/.test(e.localName)) own.push(text);
