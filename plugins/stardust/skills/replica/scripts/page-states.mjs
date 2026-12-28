@@ -16,6 +16,14 @@ export function elementsOf(dom) {
   const body = Array.isArray(dom) && (dom[0] === 'body' ? dom : dom.slice(3).find((k) => Array.isArray(k) && k[0] === 'body')); if (body) visit(body, 'body');
   return all;
 }
+/**
+ * The host a page says it is made for (og:url), where that is another one than it was asked from: some sites keep the pages of several hosts in one cache
+ * and hand out another host's now and then, with its theme. null = its own, undefined = it does not say.
+ */
+export function otherHost(dom, url) {
+  const find = (n) => { if (!Array.isArray(n)) return null; const a = n[1] || {}; return n[0] === 'meta' && /^og:url$/i.test(a.property || a.name || '') && a.content ? a.content : n.slice(3).reduce((x, k) => x || find(k), null); };
+  const bare = (h) => h.replace(/^www\./, ''); try { const said = new URL(find(dom)).host; return bare(said) === bare(new URL(url).host) ? null : said; } catch { return undefined; }
+}
 const over = (at) => at.slice(0, at.lastIndexOf('>'));
 /** Its name for people, and for the same element on another page: "li.share-sum". */
 export const nameOf = (at) => at.slice(at.lastIndexOf('>') + 1).replace(/:\d+$/, '').replace(/\.$/, '');

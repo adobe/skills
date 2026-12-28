@@ -118,7 +118,9 @@ meanwhile: check those next, do not wait for the capture of the others. A page t
 page and width is missing. Where only its menus and actions are
 missing, its pictures are judged, and it cannot pass: start `freeze` again, it takes only what is missing.
 `freeze` also compares the widths of a page: what the live page shows on some loads only (a share count) is loaded again, twice
-at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
+at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report. Some sites answer now
+and then with the page they make for another host (its `og:url` names it), in that host's colours: loaded again, twice at most. Where it
+stays, that is the reference, and it is named: do not bend the page to it, list it for the owner.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it

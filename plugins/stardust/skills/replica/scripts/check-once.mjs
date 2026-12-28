@@ -22,7 +22,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
-import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
+import { comesAndGoes, elementsOf, minority, nameOf, newLoad, otherHost } from './page-states.mjs';
 import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript } from './actions-in-page.mjs';
@@ -68,7 +68,8 @@ check: exit 0 every page passes, 2 a page is flagged, left out or owes its actio
 freeze: capture the live side of every page of state.json at every width, one capture each, the home page and then the first page of every
   type before the others. The same load records what a visitor can use: actions/record.md beside the reference, with pictures. Start it in the background when the
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen. A width that shows a text the
-  other widths of the page do not, or lacks one, is loaded again, ${AGAIN_MAX} times at most (check/frozen-again.json), before the page is judged
+  other widths of the page do not, or lacks one, is loaded again, ${AGAIN_MAX} times at most (check/frozen-again.json), before the page is judged.
+  The same where a page of the live site says it is made for another host (its og:url)
 recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference;
   when they disagree a third capture decides. Its actions are recorded again only where one of ours fails. Without <slug>: every page × width that failed and has not had its second
   look. check does it by itself, after it has measured, where a page fails again: call it only when a difference looks like
@@ -489,14 +490,35 @@ function notFrozen(o, slug) {
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
 /** One line for people: which references were taken again, and which stay different. */
-export const againText = (l) => [['taken again, the live page shows this on some loads only', l.filter((x) => x.taken)], ['unlike the other widths, also after a new load', l.filter((x) => !x.taken)]].filter(([, x]) => x.length).map(([t, x]) => `live pictures ${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.elements.map((e) => `${e.name} ${e.show === y.taken ? 'there' : 'missing'}`).join(', ')}${y.other ? '; something else had changed too' : ''})`).join('; ')}`);
+export const againText = (all) => { const l = all.filter((x) => !x.host); const h = all.filter((x) => x.host && x.own); const list = (t, x) => (x.length ? [`${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.host})`).join(', ')}`] : []); return [...list('the live site answered with the page it makes for another host; taken again, its own is the reference', h.filter((x) => x.taken)), ...list('the live site answered with the page it makes for another host, after a new load too: that is the reference, colours of its theme may differ', h.filter((x) => !x.taken)), ...[['taken again, the live page shows this on some loads only', l.filter((x) => x.taken)], ['unlike the other widths, also after a new load', l.filter((x) => !x.taken)]].filter(([, x]) => x.length).map(([t, x]) => `live pictures ${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.elements.map((e) => `${e.name} ${e.show === y.taken ? 'there' : 'missing'}`).join(', ')}${y.other ? '; something else had changed too' : ''})`).join('; ')}`)]; };
+/** A new load is the reference of a page × width now. */
+const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(from, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
+/**
+ * A page the live site made for another host (otherHost) is loaded again, AGAIN_MAX times at most and never once it was judged. When it stays, its other widths
+ * are not tried: the cache holds it for a while. A site whose pages all name another host means it so: tried once, for one page, and not told (`own` = the
+ * site named its own host somewhere). site = { own, tried }.
+ */
+async function ownHost(o, p, capture, site) {
+  if (o.stage === 'prototype') return; const says = (d) => { const s = readJson(join(d, 'live-snapshot.json')); return s ? otherHost(s.dom, s.url) : undefined; }; const refs = o.widths.map((w) => [w, referenceOf(o, p.slug, w)]).filter(([, x]) => x); const found = refs.map(([w, x]) => [w, x.dir, says(x.dir)]);
+  const sawOwn = () => { if (site.own) return; site.own = true; const l = readJson(againFile(), []); if (l.some((x) => x.host)) writeJson(againFile(), l.map((x) => (x.host ? { ...x, own: true } : x))); }; if (found.some(([, , h]) => h === null)) sawOwn();
+  let kept = (site.tried && !site.own) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`)) || !refs.every(([, x]) => x.pending);
+  for (const [w, dir, host] of found) {
+    if (!host || readJson(againFile(), []).some((x) => x.host && x.slug === p.slug && x.width === w)) continue; const aside = join(dir, 'again'); let taken = false; let loads = 0;
+    while (!kept && !taken && loads < AGAIN_MAX) {
+      loads += 1; rmSync(aside, { recursive: true, force: true }); const r = await capture(p, w, aside, { again: loads });
+      if (r.code === 0 && says(aside) === null && (!ACTION_WIDTHS.includes(w) || actionRecord(join(aside, 'actions')))) { taken = true; adopt(aside, dir, w); sawOwn(); }
+    }
+    rmSync(aside, { recursive: true, force: true }); if (loads && !taken) { kept = true; site.tried = true; }
+    if (loads || site.own) log(o, 'other host', { slug: p.slug, width: w, host, taken, loads }); writeJson(againFile(), [...readJson(againFile(), []), { slug: p.slug, width: w, host, taken, loads, ...(site.own ? { own: true } : {}) }]);
+  }
+}
 /**
  * All widths of a page are frozen: where one shows an element the others do not, or lacks one they have, it is loaded again, AGAIN_MAX times at most, and
  * taken when it shows what most widths show and is the first one in everything else. Before anything was judged only. An element that stayed
  * at two pages is there at some widths on purpose (`stays`: { name: Set of pages }): nobody asks for it again.
  */
 async function sameState(o, p, capture, stays) {
-  const done = readJson(againFile(), []); if (o.stage === 'prototype' || o.widths.length < 3 || done.some((x) => x.slug === p.slug) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
+  const done = readJson(againFile(), []); if (o.stage === 'prototype' || o.widths.length < 3 || done.some((x) => x.slug === p.slug && !x.host) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
   const refs = Object.fromEntries(o.widths.map((w) => [w, referenceOf(o, p.slug, w)])); if (!Object.values(refs).every((x) => x && x.pending)) return;
   const read = (d) => elementsOf((readJson(join(d, 'live-snapshot.json')) || {}).dom); const pages = Object.fromEntries(o.widths.map((w) => [w, read(refs[w].dir)])); if (!Object.values(pages).every((x) => x.size)) return;
   for (const [width, all] of Object.entries(minority(comesAndGoes(pages)))) {
@@ -504,7 +526,7 @@ async function sameState(o, p, capture, stays) {
     while (!taken && loads < AGAIN_MAX) {
       loads += 1; rmSync(aside, { recursive: true, force: true }); const r = await capture(p, w, aside, { again: loads }); if (r.code !== 0 || (ACTION_WIDTHS.includes(w) && !actionRecord(join(aside, 'actions')))) continue;
       const x = newLoad(pages[w], read(aside), asked); if (x === 'other') other = true; if (x !== 'taken') continue; taken = true;
-      for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(aside, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(aside, 'actions'), join(dir, 'actions')); }
+      adopt(aside, dir, w);
     }
     rmSync(aside, { recursive: true, force: true }); if (!taken && !other) for (const n of new Set(asked.map((x) => nameOf(x.at)))) (stays[n] = stays[n] || new Set()).add(p.slug);
     writeJson(againFile(), [...readJson(againFile(), []), { slug: p.slug, width: w, elements: asked.map((x) => ({ name: nameOf(x.at), show: x.show })), taken, ...(!taken && other ? { other } : {}), loads }]);
@@ -521,7 +543,7 @@ async function freeze(o) {
   const readyNow = (p) => { if (!firsts.has(p.slug)) return; firsts.set(p.slug, firsts.get(p.slug) - 1); if (!firsts.get(p.slug)) open -= 1; if (!open) { open = -1; console.log(`NOW: the first page of every type has its live pictures. Check these as soon as they are built, the rest is captured meanwhile: --only ${[...firsts.keys()].join(',')}`); } };
   const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let notUsed = 0; let forms = 0; const menus = []; tellChecks();
   const take = (p, w, into, more = {}, known = false) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug] : [])])).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
-  const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
+  const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; const site = { own: false, tried: readJson(againFile(), []).some((x) => x.host && x.loads && !x.taken && !x.own) }; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
   const told = new Set();
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
@@ -548,7 +570,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { try { await sameState(o, p, take, stays); } finally { hold(p.slug, false); } } };
+  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { try { await ownHost(o, p, take, site); await sameState(o, p, take, stays); } finally { hold(p.slug, false); } } };
   for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
     await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
