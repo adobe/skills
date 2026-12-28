@@ -391,6 +391,11 @@ export function pageRow(page) {
     ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}), ...(bad.length && bad.every((r) => r.lost || r.owed) && !owed ? { lost: true } : {}),
     unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at };
 }
+const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/];
+/** What a person has to look at, for the output, which shows the first ones only: what can hide a dead button comes first. → lines */
+export function openNotes(pages) {
+  const all = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).map((n) => ({ rank: OPEN.findIndex((k) => k.test(n)), line: `${r.slug} — ${w}: ${n}` })))); return all.filter((x) => x.rank >= 0).sort((a, b) => a.rank - b.rank).map((x) => x.line);
+}
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -1310,7 +1315,7 @@ async function checkNow(o) {
   if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
-  const open = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).filter((n) => /NOT (CHECKED|TRIED)|BY NAME ONLY/.test(n)).map((n) => `${r.slug} — ${w}: ${n}`)));
+  const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);

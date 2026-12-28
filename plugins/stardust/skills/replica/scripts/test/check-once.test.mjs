@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -237,6 +237,11 @@ check('nothingLeft: only when every page passes or has used every check; a page 
 check('needsLook: one look for the picture, one with the actions when an action fails and no look had them', () => {
   const picture = { pixelPass: false }; const action = { actions: { problems: [{ what: 'x' }] } }; const header = { actions: { problems: [{ what: 'x', on: 'index' }] } }; const once = { pending: true, picturesOnly: false }; const half = { pending: false, picturesOnly: true }; const done = { pending: false, picturesOnly: false };
   assert.deepEqual([null, once, half, done].map((r) => needsLook(r, picture)), [false, true, false, false]); assert.deepEqual([once, half, done].map((r) => needsLook(r, action)), [true, true, false]); assert.equal(needsLook(half, header), false);
+});
+check('openNotes: what can hide a dead button comes before lists that were compared by name, whatever page it is on', () => {
+  const note = (what, detail, ...control) => ({ control, what, detail }); const page = (slug, ...notes) => ({ slug, widths: { 1440: { actions: { notes } } } });
+  const l = openNotes([page('a', note('compared by name', '', 'Menu', 'x')), page('b', note('not compared', 'not used on the live page: a choice with no form around it', 'Dusk')), page('c', note('not checked', 'on the live page only "1" changed', 'Next')), { slug: 'd', widths: { 768: {} } }]);
+  assert.deepEqual(l.map((x) => x.replace(/^(\w) — 1440: .*?(NOT CHECKED|NOT TRIED|BY NAME ONLY).*$/, '$1 $2')), ['c NOT CHECKED', 'b NOT TRIED', 'a BY NAME ONLY']);
 });
 check('pickDetails: worst first, every template before a second page of one', () => {
   const row = (slug, template, pct) => ({ slug, template, widths: { 360: { pass: false, pixelPass: false, pct, missing: [], overflow: 0 }, 768: { pass: true }, 1024: { pass: false, pixelPass: true, pct: 0, overflow: 90 } } });
