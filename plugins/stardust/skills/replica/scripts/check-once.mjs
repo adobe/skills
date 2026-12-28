@@ -87,7 +87,7 @@ Code: a page is judged only with the scripts and styles that are here. Where the
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
   has now, and any other is not judged.
 A page that passed is loaded again when its code, content or host changed. Its picture stands only when it draws exactly
-  what passed: every box, style, text, image and font. Its actions are used once it passes without them at every width, or fails a second time, and again
+  what passed: every box, style, text, image and font. Its actions are used once it passes without them at every width, or fails a second time (the home page: from its first check on), and again
   when its document, a fragment, a script, a block's style or the host changed. When only styles/ changed since a page passed they
   are owed: no pass, no round. The check that finds every page of the list built and nothing failing uses all owed ones. A page that failed ${ROUNDS} rounds is set aside until --again.
   --again, and the one check of a page fixed after it, wait until no other page is in work: failed with rounds left and changed since, or not judged yet.
@@ -1082,7 +1082,7 @@ async function check(o) {
     const seen = {}; const told = {}; const all = Promise.all(o.widths.map((w) => new Promise((ok) => { told[w] = () => { if (!seen[w]) seen[w] = see(w); ok(seen[w].ok); }; }))).then((l) => l.every(Boolean));
     for (const w of o.widths) if (!open.includes(w)) told[w]();
     const dueNow = (w) => acts.get(`${slug} ${w}`) === 'now' && !used.has(`${slug} ${w}`); const giveUp = () => { for (const w of o.widths) ended(slug, w); }; // nobody waits for its menus
-    const inLoad = o.widths.every((w) => (open.includes(w) ? rows[w].pass : seen[w].ok)) ? open.filter(dueNow) : []; if (!inLoad.length && open.length) giveUp();
+    const inLoad = o.widths.every((w) => (open.includes(w) ? rows[w].pass : seen[w].ok)) ? open.filter(dueNow) : []; const opening = isHome(chosen.get(slug)) && !Object.values(prev.widths || {}).some((r) => r.actions || r.fails > 0); if (!inLoad.length && open.length && !opening) giveUp();
     await Promise.all(inLoad.map((w) => menusFirst(slug, w)));
     if (open.length) await lane(() => browse(o, null, async () => {
       const b = await front.openBrowser({ mode: 'chrome' });
@@ -1093,14 +1093,15 @@ async function check(o) {
         });
       } finally { await b.close().catch(() => {}); }
     }), true);
-    // or where it failed before and still does: what its actions do wrong is on the list while it has rounds left
-    const failsAgain = !await all && Object.values(prev.widths || {}).some((r) => r.fails > 0); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
-    const rest = await all || failsAgain ? o.widths.filter((w) => dueNow(w) && (!failsAgain || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
+    // or where it failed before and still does: what its actions do wrong is on the list while it has rounds left. The home page's, with the menus, are
+    // on it from its first check on: their repair takes as long as that of the pictures
+    const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
+    const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
     const wait = [];
     for (const w of o.widths) {
       const old = prev.widths[w]; const { read, measuredAt } = seen[w]; const compared = wants(w) && (acts.get(`${slug} ${w}`) === 'still' || used.has(`${slug} ${w}`)); if (compared && !again && !used.has(`${slug} ${w}`)) actsKept += 1;
       if (compared && read && !read.error) {
-        const a = await actionsOf(slug, w, (old || {}).actions); if (a.error && failsAgain && !seen[w].ok) read.notes = [...(read.notes || []), a.error]; else read.actions = a; // an error uses no round: this width failed without its actions already
+        const a = await actionsOf(slug, w, (old || {}).actions); if (a.error && early && !seen[w].ok) read.notes = [...(read.notes || []), a.error]; else read.actions = a; // an error uses no round: this width failed without its actions already
       }
       const ref = referenceOf(o, slug, w);
       const result = () => { const r = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) }; return wants(w) && !compared && r.pass ? owe(r) : r; }; let now = result();

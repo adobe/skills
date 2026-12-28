@@ -131,11 +131,11 @@ bytes, or running time and shape), its place, its size and its fit. Where the li
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
 links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages
 share are used on the first one, and fail that page. A page's actions are used once its pictures and texts pass at every
-width, or when it fails a second time, so that you can repair both in one round, and again when its document, a fragment
-(menu, footer), a script, a block's own style or the host changed: a script can break without a pixel changing. When
-only `styles/` changed since the page passed, it is `actions owed`: not passed, no round used, nothing for you to fix.
-The check that finds every page built and nothing failing uses them by itself, so end with one without `--only`. Notes
-(`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+width, or when it fails a second time, the home page's in its first check already, so that you can repair both in one
+round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a
+script can break without a pixel changing. When only `styles/` changed since the page passed, it is `actions owed`: not
+passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
+itself, so end with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.
