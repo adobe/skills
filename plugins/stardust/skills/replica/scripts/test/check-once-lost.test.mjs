@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len */
 /**
  * check-once.mjs, with a real Chrome: a picture of our page that the machine lost is taken once more, alone. Lost again, the page is not judged:
- * it does not pass and no round is used. A page whose own script never ends does not pass either, and is named.
+ * it does not pass and no round is used; lost in the next check too, with the page unchanged, it is a failed round. A page whose own script never ends does not pass either, and is named.
  *   node test/check-once-lost.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -26,8 +26,10 @@ await t.check('lost once: taken again, alone, and judged as always', async () =>
   assert.deepEqual(t.steps('picture').filter((x) => x.slug === 'once').map((x) => !!x.alone), [false, true]);
 });
 await t.check('lost twice: not judged, no round, not passed; the next check judges it', async () => {
-  const x = t.record('twice'); assert.equal(x.pass, false); assert.equal(x.lost, true); assert.match(x.error, /^not judged: its picture was not done in time, twice/); assert.ok(!x.fails, JSON.stringify(x)); assert.equal(t.file('twice').rounds, 0);
+  const x = t.record('twice'); assert.equal(x.pass, false); assert.ok(x.lost); assert.match(x.error, /^not judged: its picture was not done in time, twice/); assert.ok(!x.fails, JSON.stringify(x)); assert.equal(t.file('twice').rounds, 0);
   assert.match(r.out, /^twice — 360: not judged/m); assert.doesNotMatch(r.out, /✗ twice/); assert.equal(t.steps('second look').length, 0);
+  const again = await t.run('--only', 'twice'); assert.equal(again.code, 2, again.out); assert.equal(t.record('twice').fails, 1, 'unchanged and lost once more: a round'); assert.match(again.out, /✗ twice — 360: its picture was not done in time in 2 checks in a row/);
+  t.put('content/twice.html', '<main><div>twice, edited</div></main>'); const edited = await t.run('--only', 'twice'); assert.equal(t.record('twice').fails, 1, edited.out); assert.ok(t.record('twice').lost, 'changed: the count starts again');
   rmSync(join(t.cwd, 'lose')); const n = await t.run('--only', 'twice'); assert.equal(n.code, 0, n.out); assert.equal(t.record('twice').pass, true, n.out);
 });
 await t.check('a script of our page that never ends: it does not pass, and the page is named', async () => {

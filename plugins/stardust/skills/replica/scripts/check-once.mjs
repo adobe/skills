@@ -85,7 +85,7 @@ A stopped check keeps what it judged: the same command again does the rest. Orde
   nobody with the home page alone while another check works. A home page that failed is named at once in a line NOW.
 A page without live pictures at one of the widths is left out: neither passed nor failed. Only freeze captures them.
 A picture of our page that was not done in time, or whose browser died, is taken once more, alone. Lost again, the page is not judged:
-  no pass and no round; the same command takes it again.
+  no pass and no round; the same command takes it again. Lost in the next check too, with the page unchanged, it is a failed round.
 A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
@@ -336,13 +336,21 @@ export function lostPicture(said) {
   const m = /TIMEOUT$|Timeout \d+ ?ms exceeded|has been closed|Target closed|Target crashed|Page crashed|Failed to launch|ENOMEM|EAGAIN|ENOSPC|exit (?:null|SIG\w+|137|139)\b/i.exec(said || '');
   if (!m) return null; return /timeout/i.test(m[0]) ? 'its picture was not done in time' : 'its browser died';
 }
+/**
+ * A lost picture uses no round, once. Lost in the next check too, with nothing of the page changed (`same`), it is the page's own: a failure that uses a
+ * round, or a script that never ends would be checked for ever. After a change the count starts again. Pure.
+ */
+export function lostAgain(old, now, same) {
+  if (!now.lost) return now; const lostChecks = same && old ? (old.lostChecks || 0) + 1 : 1; if (lostChecks < 2) return { ...now, lostChecks };
+  const { error, lost, ...r } = now; return { ...r, lostChecks, reasons: [`${lost} in ${lostChecks} checks in a row, twice in each, and nothing of the page has changed since: look for a script of the page that never ends`] };
+}
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
   if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes;
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
-  if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: true } : {}) };
+  if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
   r.pixelPass = !!pixelOk;
   if (read && read.reference) r.reasons.push(read.reference);
@@ -1166,6 +1174,7 @@ async function checkNow(o) {
         if (!again) { wait.push(w); page.widths[w] = { ...now, look: old.look, fails: old.fails || 0 }; continue; }
         if (read && !read.reference) { read.reference = NO_LOOK; now = result(); }
       }
+      now = lostAgain(old, now, prev.build === build && prev.inputs === page.inputs);
       // a round is a failed check of a page that was changed since the last one
       const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
@@ -1202,7 +1211,7 @@ async function checkNow(o) {
     // a picture the machine lost says nothing about the page: once more, with every browser place for itself. Lost again, the width is not judged
     const lost = () => todo.filter((w) => { const x = rowsOf.get(slug)[w]; return x && x.error && x.pct == null && lostPicture((readJson(join(tableDir(o, w), slug, 'eds.json')) || {}).error); });
     const shootAll = async () => { await shoot(todo); const once = lost(); if (!once.length) return; log(o, 'pictures lost', { slug, widths: once }); await shoot(once, o.browsers);
-      for (const w of lost()) { const x = rowsOf.get(slug)[w]; const why = lostPicture(readJson(join(tableDir(o, w), slug, 'eds.json')).error); rowsOf.get(slug)[w] = { ...x, lost: true, error: `not judged: ${why}, twice, the second time alone on this machine. No round is used, and nothing to repair as long as nothing else says so; if it stays, look for a script of the page that never ends` }; } };
+      for (const w of lost()) { const x = rowsOf.get(slug)[w]; const why = lostPicture(readJson(join(tableDir(o, w), slug, 'eds.json')).error); rowsOf.get(slug)[w] = { ...x, lost: why, error: `not judged: ${why}, twice, the second time alone on this machine. No round is used this time; if nothing of the page changes and the next check says it again, it counts: look for a script of the page that never ends` }; } };
     await shootAll(); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
     // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
     await waitForLooks(out); const release = holdLooks(out); const moved = [];
