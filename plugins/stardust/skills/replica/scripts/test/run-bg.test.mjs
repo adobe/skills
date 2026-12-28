@@ -148,6 +148,20 @@ await check('the wrapper records its pid + start identity and the instrument\'s 
   assert.ok(Number.isInteger(st.childPid) && st.childPid > 0 && st.childStart, `childPid ${st.childPid} childStart ${st.childStart}`);
   assert.notEqual(st.childPid, st.wrapperPid);
 });
+// A `ps` of our own, first on the PATH: what it does happens while the job is being looked at. The process is an orphan, so
+// that it is gone, not a zombie of this test, once it ended.
+const during = (name, body) => {
+  const bin = mkdtempSync(join(tmpdir(), 'run-bg-ps-')); const pid = Number(spawnSync('sh', ['-c', 'sleep 60 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout); const START = 'Mon Jan 5 10:00:00 2026';
+  fakeState(name, { wrapperPid: pid, wrapperStart: START, launchedAt: new Date().toISOString() }); writeFileSync(join(bin, 'ended.json'), JSON.stringify({ ...state(name), endedAt: new Date().toISOString(), exit: 0 }));
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh\ncp '${join(bin, 'ended.json')}' '${join(dir, `${name}.json`)}'\nkill -9 ${pid} 2>/dev/null; i=0; while kill -0 ${pid} 2>/dev/null && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.01; done\n${body(`echo '${pid} 1 S ${START} node'`)}\necho '1 0 S ${START} init'\n`, { mode: 0o755 });
+  const seen = [run({ PATH: `${bin}:${process.env.PATH}` }, 'status', name), bg('status', name)]; rmSync(bin, { recursive: true, force: true }); return seen;
+};
+await check('a job that ends while it is looked at is not lost: gone since its state was read, it left its exit there', () => {
+  const [now] = during('ends1', () => ''); assert.match(now.out, /^ends1 {2}done exit=0/m); assert.match(now.out, /all 1 ended/);
+});
+await check('one that ends a moment later is still running this time, everywhere in the answer', () => {
+  const [now, next] = during('ends2', (line) => line); assert.match(now.out, /^ends2 {2}running \d+s/m); assert.match(now.out, /0\/1 ended, 1 still going/); assert.match(next.out, /^ends2 {2}done exit=0/m);
+});
 await check('a stored pid that now names another process (recycled) is lost, not running, holds no slot and does not refuse its name', () => {
   // Our own pid stands in for the recycled one: it exists, answers signal 0, and its start time is not the recorded one.
   fakeState('stale', { wrapperPid: process.pid, wrapperStart: 'Mon Jan  1 00:00:00 2001' });

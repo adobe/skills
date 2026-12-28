@@ -254,8 +254,14 @@ export function phase(st) {
   return st.launchedAt ? 'running' : 'queued';
 }
 const isPending = (st) => ['queued', 'running'].includes(phase(st));
+// A job as one answer says it: { st, ph }, judged once, so that a job which ends meanwhile is not both going and lost. A
+// wrapper writes its exit before it ends: where it is gone since the state was read, the state now says how it ended.
+function jobNow(dir, name) {
+  const st = readState(dir, name); const ph = st && phase(st); if (ph !== 'lost') return { st, ph };
+  const again = readState(dir, name) || st; return { st: again, ph: phase(again) };
+}
 // lost, but the instrument the wrapper launched is still running.
-const isOrphan = (st) => phase(st) === 'lost' && childAlive(st);
+const isOrphan = (st, ph = phase(st)) => ph === 'lost' && childAlive(st);
 
 // ---- start -------------------------------------------------------------------------------------
 /**
@@ -341,11 +347,10 @@ export function verdictLines(p, { tail = DEFAULT_TAIL, grep = null } = {}) {
   return out;
 }
 
-export function describe(st) {
-  const ph = phase(st);
+export function describe(st, ph = phase(st)) {
   if (ph === 'queued') return `${st.name}  queued ${secondsBetween(st.queuedAt)}s (waiting for a slot)`;
   if (ph === 'running') return `${st.name}  running ${secondsBetween(st.launchedAt)}s`;
-  if (ph === 'lost') return `${st.name}  lost — wrapper gone without an exit (kill -9? reboot?)${isOrphan(st) ? `; its instrument (pid ${st.childPid}) still runs — \`clean --all\` stops it` : ''} — re-run`;
+  if (ph === 'lost') return `${st.name}  lost — wrapper gone without an exit (kill -9? reboot?)${isOrphan(st, ph) ? `; its instrument (pid ${st.childPid}) still runs — \`clean --all\` stops it` : ''} — re-run`;
   const took = st.launchedAt ? ` in ${secondsBetween(st.launchedAt, st.endedAt)}s` : '';
   return st.timedOut ? `${st.name}  deadline ${st.timeoutSec}s exceeded (exit ${DEADLINE_EXIT}: no verdict — re-run, or raise --timeout for a legitimately huge page)${took}` : `${st.name}  done exit=${st.exit}${took}`;
 }
@@ -356,11 +361,11 @@ const nowLine = (p) => { try { return readFileSync(p, 'utf8').split('\n').filter
 export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
   const lines = []; let pending = 0;
   for (const name of names) {
-    const st = readState(dir, name);
+    const { st, ph } = jobNow(dir, name); const going = ph === 'queued' || ph === 'running';
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
-    if (isPending(st)) pending += 1;
-    lines.push(describe(st));
-    if (!isPending(st)) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else { const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); }
+    if (going) pending += 1;
+    lines.push(describe(st, ph));
+    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else { const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); }
   }
   if (!names.length) lines.push(`run-bg: no jobs in ${dir}`);
   else if (pending) lines.push(`run-bg: ${names.length - pending}/${names.length} ended, ${pending} still going${elapsedSec ? ` after ${Math.round(elapsedSec)}s (ceiling ${ceilingSec}s)` : ''} — run \`wait\` again as your next step; logs: ${dir}/<job>.log`);
