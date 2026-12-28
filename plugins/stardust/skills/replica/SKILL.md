@@ -88,7 +88,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
-| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait <n>` |
+| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; write one importer per page type, for all its pages; check the first page of every type once, as

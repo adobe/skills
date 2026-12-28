@@ -15,6 +15,10 @@ node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<br
 node $BG wait <unit> # not `freeze`: it says NOW when there is something to check
 ```
 
+**One `run-bg.mjs wait` per step.** It returns after two minutes at the latest; while it says `still going`, call it again
+as your next step. Never put several waits or a `sleep` in one command, and never run a check in the foreground: the
+shell's time limit stops it half way. After about 5 minutes without a step of yours, everything you have read so far is paid for again.
+
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
 first failures while the others are still being judged. A page whose check has not ended passes nowhere. Every
