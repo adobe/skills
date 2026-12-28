@@ -213,8 +213,10 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --wait <ms>       initial post-load wait (default 1200; 3000 with --settle)
   --still           with --build --settle only, a page of ours: take the picture as soon as the page is still instead of
                     after fixed pauses. Still = no open request of the page, no change of its elements for a moment, no
-                    block loading, no announced timer up to 12 s, no running transition, fonts loaded. A page that does
-                    not get still is captured after today's pauses, never later. The live side keeps its pauses.
+                    block loading, no announced timer up to 12 s (one that sets itself again and again counts until nothing
+                    else happened for 3 s), no running transition, fonts loaded. It scrolls in larger steps, after the
+                    timers up to 1.5 s the page set at its top. A page that does not get still is captured after today's
+                    pauses, never later. The live side keeps its pauses.
   --timeout <ms>    goto timeout (default 60000)
   --expect-url <u>  the page <url> must land on, checked after the load and again before the capture (live-session
                     checkLanding). Default <url> itself on a live http(s) URL, nothing on localhost. Pass the page
@@ -370,23 +372,34 @@ export const heightChangeOf = (initialH, finalH, capped = false) => (initialH ==
 // ── Still (--still) ─────────────────────────────────────────────────────────────────────────────
 // Runs IN THE PAGE before any page script, and before the timer hold (which then wraps this setTimeout, so a held timer
 // is not one the page waits for). Knows the one-shot timers that are still to fire and when the document last changed.
+// A timer set from inside a timer is one link of a chain; from the 4th link on it is kept apart (`again`): a player that
+// looks every 100 ms whether it is wanted does so for ever.
 export function installStill(win, longest = 12000) {
-  const st = { timers: new Set(), changed: Date.now() }; const set = win.setTimeout; const clear = win.clearTimeout;
+  let link = 0; const st = { timers: new Map(), again: new Map(), changed: Date.now() }; const set = win.setTimeout; const clear = win.clearTimeout;
   win.setTimeout = function setTimeout(cb, delay, ...args) {
     const d = Number(delay) || 0; if (typeof cb !== 'function' || d < 50 || d > longest) return set.call(win, cb, delay, ...args);
-    const id = set.call(win, function announced(...a) { st.timers.delete(id); return cb.apply(this, a); }, delay, ...args); st.timers.add(id); return id;
+    const own = link + 1; const list = own > 3 ? st.again : st.timers;
+    const id = set.call(win, function announced(...a) { list.delete(id); const before = link; link = own; try { return cb.apply(this, a); } finally { link = before; } }, delay, ...args); list.set(id, d); return id;
   };
-  win.clearTimeout = function clearTimeout(id) { st.timers.delete(id); return clear.call(win, id); };
-  if (win.MutationObserver) new win.MutationObserver(() => { st.changed = Date.now(); }).observe(win.document, { subtree: true, childList: true, attributes: true, characterData: true });
+  win.clearTimeout = function clearTimeout(id) { st.timers.delete(id); st.again.delete(id); return clear.call(win, id); };
+  if (win.MutationObserver) new win.MutationObserver((records) => {
+    const seen = new Map(); const differs = (m) => { // an attribute that ends as it began is no change: many pages write the same class again at every scroll
+      if (m.type !== 'attributes') return true; const names = seen.get(m.target) || new Set(); seen.set(m.target, names); if (names.has(m.attributeName)) return false;
+      names.add(m.attributeName); return m.target.getAttributeNS(m.attributeNamespace, m.attributeName) !== m.oldValue;
+    };
+    if (records.some(differs)) st.changed = Date.now();
+  }).observe(win.document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
   Object.defineProperty(win, '__sdStill', { value: st }); return st;
 }
+/** Before the scroll: a page may start something once the reader stays for a moment, a film for example. The scroll would pass it too fast. */
+const SHORT_TIMER_MS = 1500;
 export const stillScript = () => `(${installStill})(window);`;
-/** In the page: why it is not still yet, or null. */
-export function restlessInPage({ quiet, timers }) {
+/** In the page: why it is not still yet, or null. `timers` = wait for those it set: true, or only for those of at most so many ms. `since` = ms since its last request. A chain of timers counts until page and requests were quiet for `chainMs`. */
+export function restlessInPage({ quiet, timers, since = Infinity, chainMs = 3000 }) {
   const st = window.__sdStill; if (!st) return 'not watched';
   if (document.readyState !== 'complete') return 'loading';
   if (document.querySelector('[data-block-status="loading"],[data-section-status="loading"],[data-block-status="initialized"]')) return 'a block is loading';
-  if (timers && st.timers.size) return 'a timer is to fire';
+  if (timers === true ? st.timers.size || (st.again.size && Math.min(since, Date.now() - st.changed) < chainMs) : [...st.timers.values()].some((ms) => ms <= timers)) return 'a timer is to fire';
   if (document.fonts.status !== 'loaded') return 'a font is loading';
   if (document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
   return Date.now() - st.changed < quiet ? 'it changed a moment ago' : null;
@@ -408,7 +421,7 @@ export async function loadedStep(page, requests, { min, max, quiet = 80 }) {
 export async function untilStill(page, net, { max, quiet = 250, timers = false, everyMs = 40 }) {
   const end = Date.now() + max;
   for (;;) {
-    const why = net.open() ? 'a request is open' : net.since() < quiet ? 'a request just ended' : await page.evaluate(restlessInPage, { quiet, timers }).catch(() => 'it navigates');
+    const why = net.open() ? 'a request is open' : net.since() < quiet ? 'a request just ended' : await page.evaluate(restlessInPage, { quiet, timers, since: net.since() }).catch(() => 'it navigates');
     if (!why) return null;
     if (Date.now() + everyMs >= end) { await page.waitForTimeout(Math.max(0, end - Date.now())); return why; }
     await page.waitForTimeout(everyMs);
@@ -1012,7 +1025,7 @@ async function main() {
     if (opts.holdTimers || opts.still || listen) await ctx.addInitScript({ content: `${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
     const page = await ctx.newPage(); const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
-    const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers) restless.push(why); };
+    const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
@@ -1027,7 +1040,7 @@ async function main() {
     const hideStyle = opts.hide.length
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
-    const loaded = Date.now(); await pause(opts.wait);
+    const loaded = Date.now(); await pause(opts.wait, { timers: SHORT_TIMER_MS });
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
@@ -1044,7 +1057,8 @@ async function main() {
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
       const scrollTo = (to) => page.evaluate((y) => { window.scrollTo(0, y); return document.body.scrollHeight; }, to);
-      for (let y = 0; y <= await scrollTo(y); y += 300) await loadedStep(page, requests, opts.still ? { min: 60, max: 60 } : { min: 80, max: 220 });
+      if (opts.still) for (let y = 0; y <= await scrollTo(y); y += Math.min(600, opts.vh)) await frames(page); // every part is drawn on screen once; what that starts is waited for below
+      else for (let y = 0; y <= await scrollTo(y); y += 300) await loadedStep(page, requests, { min: 80, max: 220 });
       // --still: at most until the moment the fixed pauses would have ended: load wait, sweep window (not on a local address), scroll and 3 s
       const height = opts.still ? await page.evaluate(() => document.body.scrollHeight) : 0;
       await pause(opts.still ? Math.max(3000, loaded + opts.wait + (isLiveHttpUrl(url) && !opts.noDismiss ? SWEEP_MS : 0) + Math.ceil(height / 300) * 220 + 3000 - Date.now()) : 3000, { timers: true });
@@ -1215,7 +1229,7 @@ async function main() {
         throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead (source-fidelity-gate.md § Hardening rule 13).`);
       }
       prevActualY = actualY;
-      const buf = await page.screenshot();
+      const buf = await page.screenshot(opts.still && freeze === 'applied' ? { caret: 'initial' } : {}); // the freeze hides the text cursor: Playwright, hiding it again, would write to every field, and the page would not be still
       chunks.push({ y: actualY, buf });
       if (chunks.length >= maxChunks) throw new Error(`capture did not converge: ${chunks.length} chunks for a document of ${totalH}px (${initialH}px at the start) — the window advances less than a viewport per scroll. Record the page as gate-blocked for the pixel probe.`);
       y = nextChunkStart(y, actualY, opts.vh);

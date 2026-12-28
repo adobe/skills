@@ -14,6 +14,12 @@ const pages = {
   plain: '', delayed: `<script>window.addEventListener('load',()=>setTimeout(()=>{${late}},3000))</script>`,
   answer: `<script>fetch('/slow.json').then(()=>{${late}})</script>`, picture: '<img src="/slow.png" loading="lazy" style="display:block;width:300px;height:auto">',
   chain: `<script>setTimeout(function next(){document.title+='.';setTimeout(next,2500)},2500);setTimeout(()=>{${late}},1000)</script>`,
+  // a player that looks every 100 ms for ever; and one that looks for 2 s, then shows something
+  looks: `<div style="height:12000px"></div><script>(function look(){setTimeout(look,100)})()</script>`, finds: `<script>let n=0;(function look(){n+=1;if(n<20)setTimeout(look,100);else{${late}}})()</script>`,
+  // something that starts once the reader stays near it for a second, and a class that is written again at every scroll
+  stays: `<div id="s"></div><div style="height:9000px"></div><script>let t;new IntersectionObserver((e)=>{clearTimeout(t);if(e.pop().isIntersecting)t=setTimeout(()=>{${late}},1000)},{rootMargin:'1000px'}).observe(document.getElementById('s'))</script>`,
+  again: `<div style="height:27030px"></div><script>addEventListener('scroll',()=>{document.body.classList.remove('x');document.body.classList.add('x')})</script>`,
+  field: '<input style="display:block;height:30px" autofocus><div style="height:27000px"></div>', bare: '<div style="height:27030px"></div>',
   never: '<p id="n"></p><script>setInterval(()=>{document.getElementById("n").textContent=Math.random()},100)</script>',
   moves: `<style>@keyframes g{from{height:0}to{height:400px}}#g{background:#c00;height:400px;animation:g 1.5s linear}</style><div id="g"></div>`,
 };
@@ -33,6 +39,12 @@ await Promise.all([
   check('a chain of timers that is held is not waited for; the timer beside it is', async () => { const [a] = await same('chain', '--hold-timers'); assert.ok(a.height >= 1900); assert.equal(a.record.still, true); }),
   check('an entrance that is still moving', async () => { const [a] = await same('moves'); assert.ok(a.height >= 1900); }),
   check('a page that never gets still is captured, no later than with pauses, and the record says why', async () => { const [a, b] = [await shot('never', '--still'), await shot('never')]; assert.equal(a.code, 0, a.err); assert.equal(typeof a.record.still, 'string'); assert.ok(a.s <= b.s + 2.5, `${a.s} s, with pauses ${b.s} s`); }),
+]);
+await Promise.all([
+  check('a timer that sets itself again for ever is waited for 3 s, not to the end', async () => { const [a, b] = await same('looks'); assert.equal(a.record.still, true); assert.ok(a.record.seconds.settle < 6, JSON.stringify(a.record.seconds)); assert.ok(a.s < b.s, `${a.s} s, with pauses ${b.s} s`); }),
+  check('one that finds something after 2 s: it is in the picture', async () => { const [a] = await same('finds'); assert.ok(a.height >= 1900, `${a.height}`); }),
+  check('something that starts when the reader stays for a second: it is in the picture', async () => { const a = await shot('stays', '--still'); assert.ok(a.height >= 10900, `${a.height}`); }),
+  check('a field, a class written again at every scroll: no part of the picture waits for them', async () => { await same('field'); const s = async (p) => (await shot(p, '--still')).record.seconds.pictures; const [bare, field, again] = [await s('bare'), await s('field'), await s('again')]; assert.ok(field < bare + 1.2 && again < bare + 1.2, `${field} s and ${again} s, without them ${bare} s`); }),
 ]);
 await check('only for a page of ours', async () => { const c = await new Promise((ok) => { const x = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), 'http://127.0.0.1:1/', join(dir, 'x.png'), '--settle', '--still']); let e = ''; x.stderr.on('data', (d) => { e += d; }); x.on('close', () => ok(e)); }); assert.match(c, /--still needs --build/); });
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot still: ${failed} check(s) failed` : '\nstitch-shot still: all checks passed'); process.exit(failed ? 1 : 0);
