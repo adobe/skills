@@ -782,9 +782,10 @@ async function probeSide(browser, url, opts, isLive) {
  * The regions measured on a page that is already loaded and settled: probeSide's measurement, and the live snapshot's
  * (live-snapshot-capture.mjs takes chrome-parity's live side with this very function, on the frozen reference's load).
  */
-export async function measureChrome(page, regions, isLive = true) {
+export async function measureChrome(page, regions, isLive = true, alive = () => {}) {
   const out = {};
   for (const reg of regions) {
+    alive();
     if (reg.auto) {
       // header / footer by landmark, once per side: the candidates as plain data, the choice in chooseRegion (pure)
       const { viewport, cands } = await page.evaluate(collectRegionCandidates, reg.name);
@@ -799,7 +800,7 @@ export async function measureChrome(page, regions, isLive = true) {
     }
   }
   const icons = Object.values(out).flatMap((r) => (r.found ? r.icons : []));
-  const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })));
+  const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })), { alive });
   icons.forEach((ic) => { if (sigs.has(ic.ref)) ic.px = sigs.get(ic.ref); });
   return out;
 }

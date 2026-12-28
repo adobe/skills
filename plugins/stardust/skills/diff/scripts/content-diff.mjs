@@ -590,9 +590,10 @@ async function grab(browser, url, opts, prof, roots) {
  * lacks is measured as EMPTY ({ absent: true }) and its root line says so; the primary root keeps the in-page fallback
  * (→ <main> → <body>) and reports it (fellBack). Icons get their pixel signatures after every inventory.
  */
-export async function inventoryRoots(page, prof, roots) {
+export async function inventoryRoots(page, prof, roots, alive = () => {}) {
   const invs = {};
   for (const root of roots) {
+    alive();
     const found = await page.evaluate((sel) => (document.querySelector(sel) ? 'yes' : document.querySelector('main') ? 'main' : 'body'), root.sel);
     if (found !== 'yes' && !root.primary) { invs[root.name] = { ...EMPTY_INVENTORY(), absent: true }; continue; }
     const inv = await page.evaluate(inventory, [root.sel, prof.eyebrow]);
@@ -603,7 +604,7 @@ export async function inventoryRoots(page, prof, roots) {
   }
   // pixel signatures of the visible icons, after every inventory (the screenshots scroll the page)
   const icons = Object.values(invs).flatMap((inv) => (inv.attrs ? inv.attrs.icons : []));
-  const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })));
+  const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })), { alive });
   icons.forEach((ic) => { if (sigs.has(ic.ref)) ic.sig = sigs.get(ic.ref); });
   return invs;
 }

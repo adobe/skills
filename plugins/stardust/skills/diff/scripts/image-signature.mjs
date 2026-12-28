@@ -76,9 +76,10 @@ export async function gridFromDataUrl([url, n]) {
 }
 /* eslint-enable no-undef */
 
-export async function signElements(page, refs, { max = 120, timeoutMs = 2500 } = {}) {
+export async function signElements(page, refs, { max = 120, timeoutMs = 2500, alive = () => {} } = {}) {
   const sigs = new Map();
   for (const { ref, selector } of refs.slice(0, max)) {
+    alive(); // a page with many of them takes minutes: it advances
     try {
       const loc = page.locator(selector).first();
       if (!(await loc.isVisible())) continue;

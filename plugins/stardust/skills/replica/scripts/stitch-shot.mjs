@@ -1011,17 +1011,17 @@ export const expectUrlFor = (url, opts) => (opts.build ? null : opts.expectUrl |
 // beside this file. Loaded only when a snapshot is asked for. The fixed layers the chunk loop made transparent are
 // shown again first (the chunk-0 pass at scroll 0), so the probes measure the page a visitor sees.
 const SNAPSHOT_LIB = ['../../diff/scripts/live-snapshot-capture.mjs', '../diff/live-snapshot-capture.mjs'].map((p) => new URL(p, import.meta.url));
-async function takeSnapshot(page, url, opts, { html, status, tier }) {
+async function takeSnapshot(page, url, opts, { html, status, tier, alive }) {
   const lib = SNAPSHOT_LIB.find((u) => existsSync(u));
   if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Setup)`);
   const { captureSnapshot, writeSnapshot } = await import(lib.href);
   const { measureChrome, PROBE_VERSION } = await import(new URL('./chrome-parity.mjs', import.meta.url).href);
   const { specFor } = await import(new URL('live-snapshot.mjs', lib).href);
   const snap = await captureSnapshot(page, {
-    url, width: opts.width, vh: opts.vh, html, status, tier,
+    url, width: opts.width, vh: opts.vh, html, status, tier, alive,
     flags: { consent: opts.consent, dismiss: opts.dismiss.length ? opts.dismiss.join(',') : null, noDismiss: opts.noDismiss, locale: opts.locale, holdTimers: opts.holdTimers },
     spec: opts.snapshotSpec || specFor({}),
-    measureChrome: (p, regions) => measureChrome(p, regions, true), chromeProbe: PROBE_VERSION,
+    measureChrome: (p, regions, said) => measureChrome(p, regions, true, said), chromeProbe: PROBE_VERSION,
     beforeMeasure: async (p) => { await p.evaluate(() => window.scrollTo(0, 0)); await p.evaluate(layerPassScript(0)); },
   });
   mkdirSync(dirname(opts.snapshot), { recursive: true });
@@ -1077,7 +1077,7 @@ async function main() {
   let PNG;
   try { ({ PNG } = await import('pngjs')); } catch (e) { throw new Error(`pngjs is not importable from ${HERE} (${e.code || e.message}) — from the project root run: npm i -D pngjs --legacy-peer-deps`); }
   const started = Date.now();
-  // --stuck: a page that advances (a new screen, a new use of a control) may take its time; one that has not for so long is given up. Asked twice: a long
+  // --stuck: a page that advances (a new screen, a part of it read into the snapshot, a new use of a control) may take its time; one that has not for so long is given up. Asked twice: a long
   // stretch of our own work, such as putting the screens together, delays the clock too
   let seen = 0; let doubt = false; let written = false; const alive = () => { seen = Date.now(); doubt = false; };
   if (opts.stuck) setInterval(() => {
@@ -1333,7 +1333,7 @@ async function main() {
     let snapshot = null;
     if (opts.snapshot) {
       await uncoverEmbeds(page);
-      const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser) });
+      const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser), alive });
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }

@@ -119,26 +119,27 @@ export function smoothingInPage() {
  * The snapshot of `page` (loaded and settled by the caller). spec = live-snapshot.mjs's spec ({ contentDiff,
  * visualDiff, chromeParity }); flags = the capture settings to stamp; html / status = the navigation's response body (read
  * right after the navigation: it becomes sourceHash, what `drift` compares) and status. `measureChrome(page, regions)` is chrome-parity's live-side measurement (passed in: it lives in
- * the replica scripts dir). `beforeMeasure` runs first (stitch-shot shows its fixed layers again).
+ * the replica scripts dir). `beforeMeasure` runs first (stitch-shot shows its fixed layers again). `alive()` is called whenever a part is done, and at
+ * every icon: the reading of a large page takes minutes, and only one that no longer advances is stuck.
  */
-export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, spec = {}, html = null, status = null, tier = null, measureChrome = null, chromeProbe = null, beforeMeasure = null, now = () => new Date().toISOString() }) {
+export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, spec = {}, html = null, status = null, tier = null, measureChrome = null, chromeProbe = null, beforeMeasure = null, now = () => new Date().toISOString(), alive = () => {} }) {
   const want = mergeSpec(spec, {});
   if (want.chromeParity.length && !measureChrome) throw new Error('live snapshot: chrome-parity regions asked for, but no chrome-parity measurement was given (chrome-parity.mjs beside stitch-shot.mjs)');
   if (beforeMeasure) await beforeMeasure(page);
   const capturedAt = now();
   // 900 px: the element table, content-presence and chrome-parity open their pages at this height
   await page.setViewportSize({ width, height: 900 });
-  await settleTop(page);
-  const t = await page.evaluate(inPage(snapshotTableInPage, {}));
+  await settleTop(page); alive();
+  const t = await page.evaluate(inPage(snapshotTableInPage, {})); alive();
   const smoothing = await page.evaluate(smoothingInPage).catch(() => null);
-  const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }, morePrelude(null)));
-  const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude(null)));
+  const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }, morePrelude(null))); alive();
+  const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude(null))); alive();
   const contentPresence = { key: { minCut: 2, countWords: null, moreWords: null }, mainN: t.mainN, inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings, max: MAX_FINDINGS }, textBoxes: clip.textBoxes };
   const chromeParity = [];
   for (const e of want.chromeParity) {
     const regions = e.regions.map((k) => { const i = k.indexOf('='); const name = k.slice(0, i); const live = k.slice(i + 1); return live === '@landmark' ? { name, auto: true, live, build: live } : { name, live, build: live }; });
     await settleTop(page, 200);
-    chromeParity.push({ key: { probe: chromeProbe, regions: e.regions }, data: await measureChrome(page, regions) });
+    chromeParity.push({ key: { probe: chromeProbe, regions: e.regions }, data: await measureChrome(page, regions, alive) });
   }
   // 1000 px, reduced motion: content-diff and visual-diff open their pages this way
   await page.setViewportSize({ width, height: 1000 });
@@ -148,20 +149,20 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
   for (const e of want.contentDiff) {
     const prof = resolveProfile(e.profile);
     const roots = parseRoots(e.main, e.chrome, prof);
-    const got = await inventoryRoots(page, prof, roots);
+    const got = await inventoryRoots(page, prof, roots, alive);
     const out = {};
     roots.forEach((r) => { out[`${r.primary ? 'P' : 'R'}:${r.sel}`] = got[r.name]; });
     // the primary root re-read at <main> and <body> (content-diff's alignment, when the build side falls back): each
     // in its own pass, after the first pass's icon signatures, so no pass re-tags another's icons before they are signed
     for (const to of ['main', 'body']) {
       if (out[`P:${to}`]) continue;
-      const alt = await inventoryRoots(page, prof, [{ ...roots[0], sel: to, describe: `<${to}> (aligned)` }]);
+      const alt = await inventoryRoots(page, prof, [{ ...roots[0], sel: to, describe: `<${to}> (aligned)` }], alive);
       out[`P:${to}`] = alt[roots[0].name];
     }
     contentDiff.push({ key: { profile: e.profile, main: e.main, chrome: e.chrome }, roots: out });
   }
   const visualDiff = [];
-  for (const e of want.visualDiff) { await settleTop(page, 100); visualDiff.push({ key: { main: e.main }, metrics: await page.evaluate(analyse, e.main) }); }
+  for (const e of want.visualDiff) { alive(); await settleTop(page, 100); visualDiff.push({ key: { main: e.main }, metrics: await page.evaluate(analyse, e.main) }); }
   await page.setViewportSize({ width, height: vh });
   return {
     writtenBy: SNAPSHOT_WRITER, schema: SNAPSHOT_SCHEMA, url, finalUrl: page.url(), width, vh, capturedAt,
