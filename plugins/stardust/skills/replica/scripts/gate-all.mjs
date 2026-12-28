@@ -1182,7 +1182,7 @@ export function recordedProbes(d, { presence = {} } = {}) {
   return out;
 }
 
-const STILL_LIMIT_MS = 120000; // a page of ours that is photographed when it is still takes 9 to 25 s: one whose script never ends is not waited for
+const STILL_LIMIT_MS = Number(process.env.STARDUST_STILL_LIMIT_MS) || 120000; // a page of ours that is photographed when it is still takes 9 to 25 s: one whose script never ends is not waited for
 function run(cmd, args, { timeoutMs = 480000 } = {}) {
   return new Promise((res) => {
     const ch = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });

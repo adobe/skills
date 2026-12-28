@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -119,6 +119,12 @@ check('owed actions: no pass, no failure, no round; a fault beside them hides th
 check('roundsUsed: a failed check of a changed page, not an error or an unchanged page', () => {
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] };
   assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
+});
+check('lostPicture: the machine lost it, not an answer of the host; such a width is no pass, no round and no failure of the page', () => {
+  for (const x of ['[gate-all] TIMEOUT', 'page.goto: Timeout 45000ms exceeded.', 'page.screenshot: Target page, context or browser has been closed', 'page.evaluate: Target crashed', 'exit null', 'spawn EAGAIN']) assert.ok(lostPicture(x), x);
+  for (const x of [null, undefined, '', 'HTTP 404', 'origin blocked: Access Denied', 'exit 1', 'http://x.test/timeout-guide answers 500']) assert.equal(lostPicture(x), null, String(x));
+  const r = widthResult({ error: 'not judged: its picture was not done in time', pct: null, lost: true }, read); assert.equal(r.pass, false); assert.equal(r.lost, true); assert.equal(lookAgain(r), false); assert.equal(roundsUsed({ pass: false, fails: 2, look: 'x' }, r), 2); assert.equal(roundsUsed(null, r), 0);
+  const row = (...ws) => pageRow({ slug: 'a', widths: Object.fromEntries(ws.map((w, i) => [360 + i, w])) }); assert.equal(row({ ...ok }, r).lost, true); assert.equal(row({ ...ok }, r).pass, false); assert.equal(row(r, { pass: false, pct: 4, reasons: ['pixel 4% > 1%'] }).lost, undefined); // beside a real failure the page has failed
 });
 check('roundsOf: what the record counts; an older record by its failed rounds', () => { assert.equal(roundsOf({}), 0); assert.equal(roundsOf({ rounds: 2, widths: { 360: { fails: 1 } } }), 2); assert.equal(roundsOf({ widths: { 360: { fails: 1 }, 768: { fails: 2 } } }), 2); });
 check('waitsFor: a failure counts as fixed only when it was measured and the page changed since', () => {

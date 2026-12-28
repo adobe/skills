@@ -84,6 +84,8 @@ A stopped check keeps what it judged: the same command again does the rest. Orde
   such type comes along, before a third every page never judged (${ALONG_MAX} a check), where its document and live pictures are here;
   nobody with the home page alone while another check works. A home page that failed is named at once in a line NOW.
 A page without live pictures at one of the widths is left out: neither passed nor failed. Only freeze captures them.
+A picture of our page that was not done in time, or whose browser died, is taken once more, alone. Lost again, the page is not judged:
+  no pass and no round; the same command takes it again.
 A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
@@ -326,13 +328,21 @@ const fittedFiles = () => ['blocks', 'styles'].filter(existsSync).flatMap((d) =>
 
 // ---- pure: rows ------------------------------------------------------------------------------------------
 const actionReasons = (a) => (a.error ? [a.error] : [...a.problems.slice(0, 6).map(sayAction), ...(a.problems.length > 6 ? [`and ${a.problems.length - 6} more actions`] : [])]);
+/**
+ * Did the machine lose the picture of our page, and not the page itself? `said` = what the capture said (eds.json). A capture that was ended because it took
+ * too long, or a browser that died: it is taken once more, alone. An answer of the host (404, 500) is the page's own. → why, or null. Pure.
+ */
+export function lostPicture(said) {
+  const m = /TIMEOUT$|Timeout \d+ ?ms exceeded|has been closed|Target closed|Target crashed|Page crashed|Failed to launch|ENOMEM|EAGAIN|ENOSPC|exit (?:null|SIG\w+|137|139)\b/i.exec(said || '');
+  if (!m) return null; return /timeout/i.test(m[0]) ? 'its picture was not done in time' : 'its browser died';
+}
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
   if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes;
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
-  if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
+  if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: true } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
   r.pixelPass = !!pixelOk;
   if (read && read.reference) r.reasons.push(read.reference);
@@ -366,7 +376,7 @@ export function pageRow(page) {
   return { slug: page.slug, path: page.path, template: page.template ?? null, liveUrl: page.build, url: page.url,
     pass: ws.length > 0 && bad.length === 0, ...(owed ? { owed } : {}), pct: bad.length && !measured.length ? null : max('pct'), heightDelta: max('heightDelta'),
     reasons: [...why].map(([x, w]) => `${w.join(', ')}: ${x}`), failing: owed ? ['actions-owed'] : measured.length ? ['quick-check'] : bad.length ? ['capture'] : [],
-    ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}),
+    ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}), ...(bad.length && bad.every((r) => r.lost || r.owed) && !owed ? { lost: true } : {}),
     unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at };
 }
 /** Which page × width gets the detailed probes (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
@@ -404,7 +414,7 @@ const outDir = (o) => join(GATES, o.stage === 'prototype' ? 'check-prototype' : 
 const tableDir = (o, w) => join(GATES, `${o.stage === 'prototype' ? 'prototypes' : 'all'}-${w}`);
 
 /** One browser job: a place in the project's queue, and its time in the log. */
-const browse = (o, what, fn) => withBrowser(fn, { slots: o.browsers, told: (t) => { if (what) log(o, what.step, { ...what, ...t }); } });
+const browse = (o, what, fn, takes = 1) => withBrowser(fn, { slots: o.browsers, takes, told: (t) => { if (what) log(o, what.step, { ...what, ...t }); } });
 /** One that loads the live site: at most LIVE_LOADS in the whole project, however many places there are. */
 const browseLive = (o, what, fn) => withBrowser(() => browse(o, what, fn), { slots: LIVE_LOADS, dir: `${QUEUE}-live` });
 
@@ -1164,7 +1174,7 @@ async function checkNow(o) {
     page.rounds = roundsOf(prev) + Number(!owes && Object.values(page.widths).some((r) => r.pct != null) && !(prev.inputs && prev.inputs === page.inputs));
     page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
-    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
+    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, left: chosen.size - pages.length }); if (back) console.log(back);
     if (Date.now() - written > 20000) summarize();
     return wait;
@@ -1181,15 +1191,19 @@ async function checkNow(o) {
         const x = { ...readJson(pageFile(slug)), why: lateReason(old, files) }; writeJson(pageFile(slug), x); const row = pageRow(x); pages.push(row); console.log(`[${pages.length}/${chosen.size}] ${slug}: ${x.why}`); return;
       }
     }
-    const shoot = (ws) => Promise.all(ws.map((w) => shots(async () => { let row; await lane(async () => {
+    const shoot = (ws, takes = 1) => Promise.all(ws.map((w) => shots(async () => { let row; await lane(async () => {
       // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
       // before the fix (a passed page keeps only its record, which is its reuse key)
       const d = join(tableDir(o, w), slug);
       if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
-      const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); await new Promise((free) => { row = pictures(w, [slug], free).finally(free); });
-        if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }); // a recorded pass that still holds takes no picture
+      const what = { step: 'picture', slug, width: w, ...(takes > 1 ? { alone: true } : {}) }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); await new Promise((free) => { row = pictures(w, [slug], free).finally(free); });
+        if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }, takes); // a recorded pass that still holds takes no picture
     }); rowsOf.get(slug)[w] = (await row).get(slug); })));
-    await shoot(todo); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
+    // a picture the machine lost says nothing about the page: once more, with every browser place for itself. Lost again, the width is not judged
+    const lost = () => todo.filter((w) => { const x = rowsOf.get(slug)[w]; return x && x.error && x.pct == null && lostPicture((readJson(join(tableDir(o, w), slug, 'eds.json')) || {}).error); });
+    const shootAll = async () => { await shoot(todo); const once = lost(); if (!once.length) return; log(o, 'pictures lost', { slug, widths: once }); await shoot(once, o.browsers);
+      for (const w of lost()) { const x = rowsOf.get(slug)[w]; const why = lostPicture(readJson(join(tableDir(o, w), slug, 'eds.json')).error); rowsOf.get(slug)[w] = { ...x, lost: true, error: `not judged: ${why}, twice, the second time alone on this machine. No round is used, and nothing to repair as long as nothing else says so; if it stays, look for a script of the page that never ends` }; } };
+    await shootAll(); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
     // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
     await waitForLooks(out); const release = holdLooks(out); const moved = [];
     try { await Promise.all(wait.map((w) => lookLane(async () => { if (!(referenceOf(o, slug, w) || {}).pending) { moved.push(w); return; } const changed = await look({ ...o, slug, width: w }); looked.push(changed); if (changed) moved.push(w); }))); } finally { release(); }
@@ -1239,7 +1253,7 @@ async function checkNow(o) {
   }
   // 7. the detailed probes, on what was flagged. The verdicts are written already
   summarize();
-  const uses = [...used.values()].filter((u) => u.ok).length; const flagged = pages.filter((r) => !r.pass && !r.owed); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
+  const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
   await pool(picks, o.browsers, async (d) => {
     const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.presence`; rmSync(tmp, { force: true });
@@ -1254,19 +1268,20 @@ async function checkNow(o) {
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
+  for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
-  console.log(`check: ${pages.length - flagged.length - owing.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
-  const later = o.stage !== 'prototype' && dueAgain(pages.length - flagged.length - owing.length, pages.length); if (later) console.log(later); sayClosed();
+  console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
+  const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); sayClosed();
   if (older.size) console.log(`not checked with the code of now: ${some([...older])}. They passed before it changed: when these pages pass, one check without --only, before you finish`);
   if (o.stage !== 'prototype') { // published, or captured, while this check worked
     const more = pagesOf({ ...o, only: null }, gateAll).pages.map((p) => p.slug).filter((slug) => !chosen.has(slug) && !aside.some((a) => a.slug === slug) && !existsSync(pageFile(slug)) && !notFrozen(o, slug));
     if (more.length) console.log(`${more.length} more page(s) can be checked now: ${some(more)}. ${freezeSays().running ? 'Do not wait for the capture of the others' : 'Check them next'}`);
   }
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
-  log(o, 'done', { pass: pages.length - flagged.length - owing.length, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
+  log(o, 'done', { pass: passing, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
-  return flagged.length || owing.length || aside.length || left.length ? 2 : 0;
+  return flagged.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
 }
 /** Why a page that uses these files is not judged. */
 const lateReason = (used, files) => `not judged: the host does not serve ${used.slice(0, 3).map((f) => `${f} as it is here (${files.get(f).why})`).join(', ')}${used.length > 3 ? ` and ${used.length - 3} more` : ''}${used.some((f) => files.get(f).newer) ? '. Check the page on aem.page meanwhile, never wait for the cache' : ''}`;
