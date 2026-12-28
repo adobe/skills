@@ -146,8 +146,11 @@
  *     fires; the same code armed twice with one delay, and bound functions, which share one source text, read as a
  *     chain). A chain is not known before its first tick, so a
  *     timeout-driven carousel is captured after exactly one advance, an interval-driven one on its first slide;
+ *   - an element.animate() that ends after --hold-min ms or more runs and is drawn to its end, but the page is not told
+ *     that it finished (onfinish, the finish event, `finished`): a slideshow whose clock is such an animation stays on
+ *     its first slide. What a page shows only after it is not in the picture either: `animations` in the record;
  *   - shorter timers and requestAnimationFrame are untouched.
- * The record says timers { hold, held, intervals, chains, delays } for the captured document. A hold that was
+ * The record says timers { hold, held, intervals, chains, animations (when there are any), delays } for the captured document. A hold that was
  * asked for and is not installed there is exit 1, no PNG — never a capture that reads as held.
  *
  * Example:
@@ -469,6 +472,15 @@ export function installTimerHold(win, min) {
       try { return cb.apply(this, a); } finally { running -= 1; }
     }, delay, ...args);
   };
+  // a slideshow whose clock is a script animation: it runs and is drawn as it is, but the page is not told that it ended
+  const proto = win.Element && win.Element.prototype; const nativeAnimate = proto && proto.animate;
+  if (nativeAnimate) proto.animate = function animate(...args) {
+    const a = nativeAnimate.apply(this, args); const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity;
+    if (!Number.isFinite(end) || end < min) return a;
+    state.held += 1; state.animations = (state.animations || 0) + 1; const listen = a.addEventListener; const never = new Promise(noop); let own = null;
+    Object.defineProperties(a, { finished: { get: () => never }, onfinish: { get: () => own, set: (f) => { own = f; } }, addEventListener: { value(type, ...rest) { if (type !== 'finish') listen.call(a, type, ...rest); } } });
+    return a;
+  };
   Object.defineProperty(win, '__sdTimerHold', { value: state });
   return state;
 }
@@ -478,9 +490,9 @@ export const timerHoldScript = (min) => `(${installTimerHold})(window, ${Number(
 // without the state, or with another threshold, is not a held capture: throws (exit 1, nothing written).
 export function timersOutcome(state, min) {
   if (!state || typeof state !== 'object' || state.min !== min || !Number.isInteger(state.held)) throw new Error(`--hold-timers: the timer hold is not installed in the captured document (${state ? JSON.stringify(state).slice(0, 80) : 'no state'}) — not captured: this capture would read as held`);
-  return { hold: min, held: state.held, intervals: state.intervals, chains: state.chains, delays: [...state.delays].sort((a, b) => a - b) };
+  return { hold: min, held: state.held, intervals: state.intervals, chains: state.chains, ...(state.animations ? { animations: state.animations } : {}), delays: [...state.delays].sort((a, b) => a - b) };
 }
-export const timersLine = (t) => `timers held: ${t.held} of ≥ ${t.hold} ms (${t.intervals} interval(s), ${t.chains} timeout chain link(s)${t.delays.length ? `; delays ${t.delays.join(', ')} ms` : ''})${t.chains ? ' — a timeout chain is held after its first tick: that region shows the state after one advance' : ''}`;
+export const timersLine = (t) => `timers held: ${t.held} of ≥ ${t.hold} ms (${t.intervals} interval(s), ${t.chains} timeout chain link(s)${t.animations ? `, ${t.animations} script animation(s) whose end the page was not told` : ''}${t.delays.length ? `; delays ${t.delays.join(', ')} ms` : ''})${t.chains ? ' — a timeout chain is held after its first tick: that region shows the state after one advance' : ''}`;
 
 // ── The animation / transition freeze ─────────────────────────────────────────────────────────
 export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important;pointer-events:none!important;}[data-sd-own-place]{position:relative!important;inset:auto!important;isolation:isolate}html{scroll-behavior:auto!important}';
@@ -1120,7 +1132,7 @@ async function main() {
     await liveSession.checkLanding(page, url, expectUrl, entry, { denial: false });
 
     // --hold-timers: what the hold did on the document that is captured (a reload starts a new count). Fails closed.
-    const timers = opts.holdTimers ? timersOutcome(await page.evaluate(() => { const s = window.__sdTimerHold; return s ? { min: s.min, held: s.held, intervals: s.intervals, chains: s.chains, delays: s.delays } : null; }), opts.holdTimers) : null;
+    const timers = opts.holdTimers ? timersOutcome(await page.evaluate(() => { const s = window.__sdTimerHold; return s ? { min: s.min, held: s.held, intervals: s.intervals, chains: s.chains, animations: s.animations, delays: s.delays } : null; }), opts.holdTimers) : null;
     if (timers) console.log(timersLine(timers));
 
     // Freeze animations/transitions/carets for stable chunks — AFTER settle.

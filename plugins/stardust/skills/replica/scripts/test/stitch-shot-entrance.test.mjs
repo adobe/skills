@@ -2,8 +2,8 @@
 /**
  * stitch-shot.mjs: an entrance that starts when its part comes into view is in the picture at its end, for a live page and for ours (--still):
  * not at its first frame, cut off by its box or not there at all. What never ends, what the page holds itself and an autoplay stay as they are.
- * And no part is in its
- * mouse-over state, wherever the mouse is parked; and a sticky card that crosses the edge between two pieces is whole, once. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
+ * And no part is in its mouse-over state, wherever the mouse is parked; a sticky card that crosses the edge between two pieces is whole, once;
+ * and with --hold-timers a slideshow whose clock is a script animation stays on its first slide. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
  */
 import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http'; import { createRequire } from 'node:module'; import { tmpdir } from 'node:os'; import { dirname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ ${box('a', 'up see')}${box('b', 'fade see')}${box('c', 'none see')}${box('d', 'h
 <div style="height:191px"></div><div style="height:1800px"><div id="s" style="position:sticky;top:48px;height:400px;background:#00f"></div></div>
 <script>const o=new IntersectionObserver((l)=>l.forEach((e)=>e.target.firstElementChild.classList.toggle('in',e.isIntersecting)));document.querySelectorAll('.box').forEach((e)=>{if(e.firstElementChild.matches('.see'))o.observe(e)});
 document.querySelectorAll('.gap').forEach((e)=>{e.onmouseenter=()=>e.classList.add('js');e.onmouseleave=()=>e.classList.remove('js')});document.documentElement.addEventListener('mouseleave',()=>{document.title='left'});document.addEventListener('animationend',(e)=>{if(e.target.classList.contains('bar'))document.body.style.background='#00f'});</script>`;
-const srv = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(page); }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const dir = mkdtempSync(join(tmpdir(), 'entrance-')); let failed = 0;
+let html = page; const srv = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(html); }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const dir = mkdtempSync(join(tmpdir(), 'entrance-')); let failed = 0;
 const shot = (...args) => new Promise((ok) => { const f = join(dir, `${args.length}.png`); const c = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), `http://127.0.0.1:${srv.address().port}/`, f, '--width', '360', '--settle', ...args]); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('exit', (code) => ok(code ? { code, err } : { code, img: PNG.sync.read(readFileSync(f)), record: JSON.parse(readFileSync(f.replace('.png', '.capture.json'), 'utf8')) })); });
 const red = (img, n) => { let k = 0; for (let y = 0; y < 100; y += 1) { const i = ((n * 1000 + 900 + y) * img.width + 50) * 4; if (img.data[i] > 200 && img.data[i + 1] < 30) k += 1; } return k; };
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 600)}`); } };
@@ -31,5 +31,15 @@ for (const [side, args] of [['a live page', []], ['a page of ours', ['--still', 
   check(`${side}: nothing is in its mouse-over state`, () => { let n = 0; for (let i = 0; i < r.img.data.length; i += 4) if (r.img.data[i] < 50 && r.img.data[i + 1] > 200 && r.img.data[i + 2] < 50) n += 1; assert.equal(n, 0); });
   check(`${side}: a sticky card across the edge of two pieces (y 6100 to 6500) is whole, at its own place, once`, () => { const blue = []; for (let y = 0; y < r.img.height; y += 1) { const i = (y * r.img.width + 50) * 4; if (r.img.data[i + 2] > 200 && r.img.data[i] < 30 && r.img.data[i + 1] < 30) blue.push(y); } assert.deepEqual([blue.length, blue[0], blue.at(-1)], [400, 6100, 6499]); });
   check(`${side}: the record says how many`, () => assert.ok(r.record.entrances >= 3, JSON.stringify(r.record.entrances)));
+}
+// a slideshow whose clock is a script animation of 2.5 s (y 0, the bar under it), and words that wait for the end of one (y 200)
+for (const [how, tell] of [['onfinish', 'a.onfinish=f'], ['the finish event', "a.addEventListener('finish',f)"], ['finished', 'a.finished.then(f)']]) {
+  html = `<!doctype html><title>x</title><style>body{margin:0}div{height:100px}</style><div id="s" style="background:#f00"></div><div id="b" style="width:0;background:#00f"></div><div id="w"></div><div style="height:3000px"></div><script>
+const run=(f)=>{const a=b.animate([{width:0},{width:'100%'}],{duration:2500,fill:'forwards'});${tell}};const next=()=>{s.style.background='#0f0';w.style.background='#f00';run(next)};run(next);
+const c=s.animate([{opacity:.5},{opacity:1}],300);c.onfinish=()=>{document.body.style.background='#ff0'}</script>`;
+  const at = (img, y) => [...img.data.subarray((y * img.width + 340) * 4, (y * img.width + 340) * 4 + 3)].join(); const off = await shot('--wait', '3500'); const on = await shot('--wait', '3500', '--hold-timers');
+  check(`a slideshow by ${how}: with --hold-timers it stays on its first slide, its bar is drawn to its end, a short animation is told as before`, () => assert.deepEqual([at(on.img, 50), at(on.img, 150), at(on.img, 1000)], ['255,0,0', '0,0,255', '255,255,0']));
+  check(`a slideshow by ${how}: what waits for the long one is not there, and the record counts it`, () => assert.deepEqual([at(on.img, 250), on.record.timers], ['255,255,0', { hold: 2000, held: 1, intervals: 0, chains: 0, animations: 1, delays: [] }]));
+  check(`a slideshow by ${how}: without --hold-timers it goes on`, () => assert.equal(at(off.img, 50), '0,255,0'));
 }
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot entrance: ${failed} check(s) failed` : '\nstitch-shot entrance: all checks passed'); process.exit(failed ? 1 : 0);
