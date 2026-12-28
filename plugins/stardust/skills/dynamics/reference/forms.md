@@ -32,7 +32,7 @@ Definition-driven with no authored copy is a widget (`widgets/forms/<name>`, mou
 `<p><a href="/widgets/forms/<name>.html?definition=/data/forms/<name>.json">…</a></p>`); a form with
 authored `Intro` / `Success` rows, or field rows, stays a block (optional `Action`). Either way:
 sections, selects with a placeholder option, choice groups, required marks, validation copy
-from live, dependent fields follow their controlling option, **empty submission refused**, honeypot
+from the live page's code (never by sending its form), dependent fields follow their controlling option, **empty submission refused**, honeypot
 instead of the source's anti-forgery token; a recorded `protection` (captcha) renders the same
 widget in the same slot with the vendor's published always-pass test key and posts its response
 field with the data — the owner's real key, domain allowlist and server-side verify are one
@@ -49,5 +49,5 @@ generic handler; never replicate a payment or card capture on a sandbox (triage.
 
 ## 6. Verify (flow)
 
-Empty submit → refused with the live wording; filled submit → reaches the endpoint (capture count
-or backend row); success copy shown; no page errors. `dynamics-check.mjs` type `form-flow`.
+On our own host only; the live form is never sent, not even empty. Empty submit → refused with the
+live wording; filled submit → reaches the endpoint (capture count or backend row); success copy shown; no page errors. `dynamics-check.mjs` type `form-flow`.
