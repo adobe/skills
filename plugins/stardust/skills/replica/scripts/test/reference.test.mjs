@@ -98,10 +98,10 @@ await check('parseArgs: freeze defaults, overlay flags, thresholds; usage errors
   const o = parseArgs(['freeze', 'https://x.test/', 'gates/home-1440', '--width', '1440']);
   assert.deepEqual([o.url, o.dir, o.width, o.captures, o.floorMax, o.heightMax, o.variableMax, o.band, o.bandMin, o.pad, o.force], ['https://x.test/', 'gates/home-1440', 1440, 2, 1, 8, 50, 20, 0.5, 8, false]);
   const p = parseArgs(['freeze', 'u', 'd', '--width', '390', '--consent', '#ok', '--dismiss', '.a,.b', '--locale', 'en-GB', '--vh', '700', '--captures', '3', '--floor-max', '0.5', '--force', '--headed']);
-  assert.deepEqual(captureArgs(p), ['--width', '390', '--settle', '--vh', '700', '--consent', '#ok', '--dismiss', '.a,.b', '--locale', 'en-GB', '--headed']);
+  assert.deepEqual(captureArgs(p), ['--width', '390', '--settle', '--stuck', '90', '--vh', '700', '--consent', '#ok', '--dismiss', '.a,.b', '--locale', 'en-GB', '--headed']);
   assert.deepEqual([p.captures, p.floorMax, p.force], [3, 0.5, true]);
-  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--no-dismiss'])), ['--width', '1440', '--settle', '--no-dismiss']);
-  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--expect-url', 'https://x.test/about'])), ['--width', '1440', '--settle', '--expect-url', 'https://x.test/about']);
+  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--no-dismiss'])), ['--width', '1440', '--settle', '--stuck', '90', '--no-dismiss']);
+  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--expect-url', 'https://x.test/about'])), ['--width', '1440', '--settle', '--stuck', '90', '--expect-url', 'https://x.test/about']);
   for (const bad of [[], ['thaw'], ['freeze', 'u'], ['freeze', 'u', 'd'], ['freeze', 'u', 'd', '--width'], ['freeze', 'u', 'd', '--width', 'wide'], ['freeze', 'u', 'd', '--width', '1440', '--captures', '4'],
     ['freeze', 'u', 'd', '--width', '1440', '--no-dismiss', '--consent', '#ok'], ['freeze', 'u', 'd', '--width', '1440', '--nope'], ['status'], ['mask', 'a', 'b'], ['assess', 'a.png'], ['assess', 'a', 'b', 'c', 'd']]) {
     assert.throws(() => parseArgs(bad), UsageError, bad.join(' '));

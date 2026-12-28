@@ -48,7 +48,7 @@ async function lockForms(page) {
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried before its time was over: ours tries as many, in at most twice the time.
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, alive = () => {} }) {
   const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
@@ -133,7 +133,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       out.push(c); c.unused = skip(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.did && !o.did.none).length >= few) c.unused = UNUSED.like;
-      if (c.unused) continue; delete c.unused; attempts += 1;
+      if (c.unused) continue; delete c.unused; attempts += 1; alive();
       let r = await press(c, false).catch(() => null);
       for (let i = 0; !r && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
       if (!r && !c.lies) { // behind another panel: the way there once more
@@ -151,7 +151,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   const tried = [];
   const useOne = async (c) => {
-    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; let r = null;
+    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; alive(); let r = null;
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { c.unused ??= UNUSED.reach; return; }

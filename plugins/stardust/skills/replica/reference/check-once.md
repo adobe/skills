@@ -26,7 +26,8 @@ page type gets its first result before any page gets a second round, and every p
 gets a third: with `--only` too, the check takes along what was built and never judged, and says so.
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
-site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
+site. One check runs at a time: a second one says so and starts when the first has ended. Start one for all pages that are
+published, and the next as soon as it has ended and something new is there. The last lines name the pages that can be checked by then.
 
 **The home page does not wait for the others.** When it fails, the check says `NOW: the home page failed` with its causes and
 goes on. Repair it first, publish it, shared code too, and check it alone beside that check
@@ -108,7 +109,9 @@ source often serves a smaller rendition to small screens, and the platform serve
 
 **Do not wait for the whole `freeze`.** It takes the first page of every type first and prints `NOW: …` with their names
 when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured. A check leaves out
-a page without live pictures and says why: neither passed nor failed, check it again when they are there.
+a page without live pictures and says why: neither passed nor failed. When it ends, it names the pages whose pictures came
+meanwhile: check those next, do not wait for the capture of the others. A page that stopped advancing for 90 s is taken once more by itself; `NOW` says which
+page and width is missing. A page whose menus and actions are not recorded cannot pass: start `freeze` again, it takes only what is missing.
 `freeze` also compares the widths of a page: what the live page shows on some loads only (a share count) is loaded again, twice
 at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
 

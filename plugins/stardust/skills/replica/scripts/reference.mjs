@@ -38,7 +38,7 @@
  *     --band <px>          row resolution of the regions                            (default 20)
  *     --band-min <pct>     a band varies above this % of its pixels                 (default 0.5)
  *     --pad <px>           rows added on each side of a region                      (default 8)
- *     --timeout <s>        per capture                                              (default 300)
+ *     --timeout <s>        per capture                                              (default 1200)
  *     --force              re-freeze over an existing baseline; freeze an unstable one (stable: false)
  *     --main <sel> | --chrome-region <name=sel[|buildSel]> (repeatable) | --no-snapshot
  *                          LIVE SNAPSHOT (default ON when the diff skill's scripts sit beside this dir): the capture that
@@ -110,7 +110,7 @@ Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --band <px>          row resolution of the variable regions (default 20)
   --band-min <pct>     a band varies above this % of its pixels (default 0.5)
   --pad <px>           rows added on each side of a region (default 8)
-  --timeout <s>        per capture (default 300)
+  --timeout <s>        per capture (default 1200). A page that stopped advancing is given up long before: 90 s without a new screen
   --force              re-freeze over an existing baseline; freeze an unstable reference too (stable: false)
   --main <sel>         the content root the snapshot's content-diff / visual-diff measurement uses (default main)
   --chrome-region <name=sel[|buildSel]>   a chrome-parity region the snapshot also measures (repeatable; header and
@@ -166,7 +166,7 @@ const snapLib = SNAPSHOT_LIB ? await import(pathToFileURL(SNAPSHOT_LIB).href) : 
 export const SNAPSHOT_FILE = 'live-snapshot.json';
 export const WRITER = 'skills/replica/scripts/reference.mjs freeze';
 export const SOURCE_CHANGED_EXIT = 8; // stitch-shot's (live-session.mjs): the source changed
-export const DEFAULTS = { captures: 2, floorMax: 1, heightMax: 8, variableMax: 50, band: 20, bandMin: 0.5, pad: 8, timeout: 300 };
+export const DEFAULTS = { captures: 2, floorMax: 1, heightMax: 8, variableMax: 50, band: 20, bandMin: 0.5, pad: 8, timeout: 1200, stuck: Number(process.env.STARDUST_STUCK_S) || 90 };
 export class UsageError extends Error {}
 const round2 = (n) => Number(Number(n).toFixed(2));
 
@@ -218,7 +218,7 @@ export function parseArgs(argv) {
 
 // The flags every capture of one freeze gets (prime and kept alike).
 export function captureArgs(o) {
-  return ['--width', String(o.width), '--settle', ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
+  return ['--width', String(o.width), '--settle', ...(o.stuck ? ['--stuck', String(o.stuck)] : []), ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
     ...(o.dismiss ? ['--dismiss', o.dismiss] : []), ...(o.noDismiss ? ['--no-dismiss'] : []), ...(o.locale ? ['--locale', o.locale] : []), ...(o.headed ? ['--headed'] : []),
     ...(holdOf(o) ? ['--hold-timers', '--hold-min', String(holdOf(o))] : []), ...(o.expectUrl ? ['--expect-url', o.expectUrl] : [])];
 }
@@ -398,7 +398,7 @@ export function freeze(o, deps) {
     // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
     const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
     if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
-    if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
+    if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? (why ? `was given up: ${why} (exit 124 — no verdict, re-run)` : `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)`) : `failed (stitch-shot exit ${code})`}` };
   }
   const refs = names.filter((n) => !/prime\.png$/.test(n)); const primePng = join(o.dir, 'prime.png');
   const first = o.captures > 1 ? deps.compare(primePng, refs[0], { band: o.band, out: join(o.dir, 'ref-diff-prime.png') }) : null;
@@ -462,7 +462,7 @@ export const realDeps = {
     const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o), ...extra], { stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
     process.stderr.write(r.stderr || '');
     if (r.error) console.error(`reference: stitch-shot ${r.error.code === 'ETIMEDOUT' ? `exceeded ${o.timeout}s` : r.error.message}`);
-    const why = (String(r.stderr || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;
+    const why = (String(r.stderr || '').match(/(?:SOURCE CHANGED|STUCK): .*/g) || []).pop() || null;
     return { code: r.error && r.error.code === 'ETIMEDOUT' ? 124 : r.status ?? 1, why };
   },
   // stitch-shot's `baseline <dir>` — the one definition of a usable frozen baseline

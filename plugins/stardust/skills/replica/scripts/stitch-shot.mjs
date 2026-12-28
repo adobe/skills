@@ -313,6 +313,7 @@ export function parseArgs(argv) {
     else if (a === '--ua') { opts.ua = rest[i += 1]; }
     else if (a === '--wait') { opts.wait = Number(rest[i += 1]); }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
+    else if (a === '--stuck') { opts.stuck = Number(rest[i += 1]); }
     else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--build') { opts.build = true; }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
@@ -1034,12 +1035,12 @@ export async function thaw(page) {
   }, FREEZE_CSS);
 }
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
-async function takeActions(page, opts) {
+async function takeActions(page, opts, alive) {
   try {
     const { recordActions } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page);
     const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
     const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
-    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, ...(opts.menus ? { earlier } : {}) });
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, ...(opts.menus ? { earlier } : {}) });
     if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
@@ -1071,6 +1072,14 @@ async function main() {
   let PNG;
   try { ({ PNG } = await import('pngjs')); } catch (e) { throw new Error(`pngjs is not importable from ${HERE} (${e.code || e.message}) — from the project root run: npm i -D pngjs --legacy-peer-deps`); }
   const started = Date.now();
+  // --stuck: a page that advances (a new screen, a new use of a control) may take its time; one that has not for so long is given up. Asked twice: a long
+  // stretch of our own work, such as putting the screens together, delays the clock too
+  let seen = 0; let doubt = false; let written = false; const alive = () => { seen = Date.now(); doubt = false; };
+  if (opts.stuck) setInterval(() => {
+    if (!seen || Date.now() - seen < opts.stuck * 1000) return; if (!doubt) { doubt = true; return; }
+    if (written) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: STUCK: no new action for ${opts.stuck} s; the pictures stand`); process.exit(0); }
+    console.error(`stitch-shot: STUCK: no new screen for ${opts.stuck} s`); process.exit(124);
+  }, 1000).unref();
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   try {
     // the standard headers on the context, the browser's own identity otherwise (live-session).
@@ -1105,7 +1114,7 @@ async function main() {
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
 
-    step('load');
+    step('load'); alive();
     // A page whose own CSS overflowed to Chrome's layout maximum (#602 — live-session layoutOverflow) is refused
     // before the settle pass and the chunk loop, which would scroll and stitch it for days.
     await refuseLayoutOverflow(page, opts);
@@ -1117,8 +1126,8 @@ async function main() {
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
       const scrollTo = (to) => page.evaluate((y) => { window.scrollTo(0, y); return document.body.scrollHeight; }, to);
-      if (opts.still) for (let y = 0; y <= await scrollTo(y); y += Math.min(600, opts.vh)) await frames(page); // every part is drawn on screen once; what that starts is waited for below
-      else for (let y = 0; y <= await scrollTo(y); y += 300) await loadedStep(page, requests, { min: 80, max: 220 });
+      if (opts.still) for (let y = 0; y <= await scrollTo(y); y += Math.min(600, opts.vh)) { await frames(page); alive(); } // every part is drawn on screen once; what that starts is waited for below
+      else for (let y = 0; y <= await scrollTo(y); y += 300) { await loadedStep(page, requests, { min: 80, max: 220 }); alive(); }
       // --still: at most until the moment the fixed pauses would have ended: load wait, sweep window (not on a local address), scroll and 3 s
       const height = opts.still ? await page.evaluate(() => document.body.scrollHeight) : 0;
       await pause(opts.still ? Math.max(3000, loaded + opts.wait + (isLiveHttpUrl(url) && !opts.noDismiss ? SWEEP_MS : 0) + Math.ceil(height / 300) * 220 + 3000 - Date.now()) : 3000, { timers: true });
@@ -1126,7 +1135,7 @@ async function main() {
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").
       if (!opts.noDismiss) await dismissAndLog(page, url, opts);
-      if (opts.still && await meetFilms(page)) await pause(800, { quiet: 100 });
+      alive(); if (opts.still && await meetFilms(page)) await pause(800, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
@@ -1199,7 +1208,7 @@ async function main() {
     const films = await coverFilms(page, bytes);
     await frames(page); await pause(800, { quiet: 100 });
 
-    step('settle');
+    step('settle'); alive();
     // Font-load assertion (F-B2 companion — header § FONT-LOAD, deadFontFaces): a face that failed to load
     // renders the ENTIRE capture in fallback type — wrong wraps, wrong
     // heights, wrong doc height — with no error anywhere, the same silent
@@ -1295,7 +1304,7 @@ async function main() {
       }
       prevActualY = actualY;
       const buf = await page.screenshot(opts.still && freeze === 'applied' ? { caret: 'initial' } : {}); // the freeze hides the text cursor: Playwright, hiding it again, would write to every field, and the page would not be still
-      chunks.push({ y: actualY, buf });
+      chunks.push({ y: actualY, buf }); alive();
       if (chunks.length >= maxChunks) throw new Error(`capture did not converge: ${chunks.length} chunks for a document of ${totalH}px (${initialH}px at the start) — the window advances less than a viewport per scroll. Record the page as gate-blocked for the pixel probe.`);
       y = nextChunkStart(y, actualY, opts.vh);
     }
@@ -1305,7 +1314,7 @@ async function main() {
     const outPng = { width: opts.width, height: totalH };
     outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, get img() { return readPng(buf) || PNG.sync.read(buf); } })), opts.width, totalH); // one by one: a long page once in memory, not twice
     mkdirSync(dirname(out), { recursive: true });
-    const pngBuf = await writePng(PNG, outPng);
+    alive(); const pngBuf = await writePng(PNG, outPng); alive();
     // --freeze-baseline writes baseline.png atomically (sibling temp + rename): a crash mid-write never leaves a
     // torn PNG a gate round would read as the origin. A normal capture keeps the plain write.
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
@@ -1322,7 +1331,7 @@ async function main() {
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
-    step('pictures');
+    step('pictures'); alive();
     if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
@@ -1334,7 +1343,7 @@ async function main() {
       }
     }
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
-    if (opts.actions) await takeActions(page, opts);
+    if (opts.actions) { written = true; alive(); await takeActions(page, opts, alive); }
   } finally {
     await browser.close();
   }
