@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, installActions } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 1; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 2; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -46,9 +46,10 @@ async function lockForms(page) {
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
+ * tries = how many controls the live page's record tried before its time was over: ours tries as many, in at most twice the time.
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, limitMs = ACTION_LIMIT_MS }) {
-  const start = Date.now(); let limit = limitMs; const left = () => limit - (Date.now() - start); const mouse = width >= MOUSE_FROM;
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS }) {
+  const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
@@ -71,7 +72,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. */
   const press = async (c, first = true) => {
     if (await act('bring', c.id)) await sleep(350);
-    let p = await act('point', c.id); for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
+    delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
+    for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
@@ -131,15 +133,15 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       out.push(c); c.unused = skip(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.did && !o.did.none).length >= few) c.unused = UNUSED.like;
-      if (c.unused) continue; delete c.unused;
+      if (c.unused) continue; delete c.unused; attempts += 1;
       let r = await press(c, false).catch(() => null);
-      for (let i = 0; !r && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
-      if (!r) { // behind another panel: the way there once more
+      for (let i = 0; !r && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
+      if (!r && !c.lies) { // behind another panel: the way there once more
         await back(path[0].id, path[0].d); let ok = true;
         for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) { ok = false; break; } }
         const q = ok && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
       }
-      reached(c, !!r); if (!r) { c.unused = UNUSED.reach; continue; }
+      if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; continue; }
       used += 1; c.did = result(r); learn(c); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) continue;
       c.n = out.length; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
@@ -149,8 +151,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   const tried = [];
   const useOne = async (c) => {
-    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; let r = null;
-    try { r = await press(c); if (!r && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
+    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; let r = null;
+    try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { c.unused ??= UNUSED.reach; return; }
     const { d } = r; used += 1; c.did = result(r); learn(c); c.after = await act('after', c.id); if (!c.did.none) c.did.picture = await shot(String(c.n));
@@ -182,11 +184,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
   }
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
-    version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used,
+    version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
     late: unusedOf(tried, UNUSED.time), restless: restless.size, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
   };
 }
-const tidy = ({ id, among, seen, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, among, seen, lies, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many controls, those in panels included, were not used for this reason. Pure. */
 export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused === why) + unusedOf(c.inside || [], why), 0);
 

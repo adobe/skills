@@ -243,25 +243,56 @@ export function installActions() {
     }
     return null;
   };
+  /** One of many small things of a kind laid out by hand, as the markers of a map: does another lie over it, or is it outside the map's window? Then waiting does not free it. */
+  S.lies = (i) => {
+    fresh(); const e = S.els[i]; if (!e?.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;
+    const small = (n) => { const r = n.getBoundingClientRect(); return r.width < 200 && r.height < 200; }; const kin = (p, q) => p.tagName === q.tagName && p.getAttribute('class') === q.getAttribute('class');
+    if (!shown(e)) { for (let p = e, n = 0; p && n < 4 && small(p); p = up(p), n += 1) if (styleOf(p).position === 'absolute' && [...(p.parentNode?.children || [])].filter((q) => kin(p, q)).length > 3) return true; return false; }
+    const line = (n) => { const l = []; for (let p = n; p; p = up(p)) l.unshift(p); return l; }; const mine = line(e);
+    return [[0.5, 0.5], [0.5, 0.25], [0.2, 0.5], [0.8, 0.5]].every(([px, py]) => {
+      const x = b.left + b.width * px; const y = b.top + b.height * py; let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; }
+      if (!hit) return false; const other = line(hit); const k = mine.findIndex((n, j) => n !== other[j]); const [p, q] = [mine[k], other[k]];
+      return !!p && !!q && kin(p, q) && small(p) && small(q) && other.slice(k).some((n) => kindOf(n));
+    });
+  };
   /** The control after it was used: where it is now and what it says of itself. */
   S.after = (i) => { const e = S.els[i]; if (!e) return null; const b = e.getBoundingClientRect(); return { y: Math.round(b.top + scrollY + b.height / 2), shows: b.width > 0, open: e.getAttribute('aria-expanded') === 'true' }; };
 
-  // ---- calm: nothing was changed for a moment and no animation with an end is running. What never rests is left out
-  let last = performance.now(); const busy = new Map();
-  new MutationObserver((l) => { for (const m of l) { if (S.ignore.has(m.target)) continue; busy.set(m.target, (busy.get(m.target) || 0) + 1); last = performance.now(); } })
-    .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-  S.watch = (begin) => { if (begin) busy.clear(); else for (const [e, n] of busy) if (n > 1) S.ignore.add(e); };
+  // ---- calm: nothing was changed for a moment, no animation with an end is running and every box stands where it stood. Open shadow roots count:
+  // neither the document's own list of animations nor an observer on it reaches into one. What never rests is left out
+  let last = performance.now(); const busy = new Map(); const seen = new WeakSet();
+  let changed = 0; let touched = 0; const observer = new MutationObserver((l) => { for (const m of l) { if (m.type === 'childList') changed += 1; if (S.ignore.has(m.target)) continue; busy.set(m.target, (busy.get(m.target) || 0) + 1); touched += 1; last = performance.now(); } });
+  let trees = []; let known = -1; // the walk through the document is made after a change only, and once more at the end
+  const roots = () => { // the document and every open shadow root of now; one that is new was only just filled
+    known = changed; const out = []; const add = (root) => {
+      if (!seen.has(root)) { seen.add(root); observer.observe(root === document ? document.documentElement : root, { subtree: true, childList: true, attributes: true, characterData: true }); last = performance.now(); }
+      out.push(root); root.querySelectorAll('*').forEach((e) => { if (e.shadowRoot) add(e.shadowRoot); });
+    };
+    add(document); trees = out; return out;
+  };
+  roots(); const drifts = new WeakSet(); // moves without an end, seen while nobody touched the page
+  const place = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 ? [b.left + scrollX, b.top + scrollY, b.left, b.top, b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth] : null; };
+  const boxes = (of = all(), whole = false) => { const m = new Map(); for (const e of of) { const p = place(e); if (p && (whole || p[4])) m.set(e, p); } return m; };
+  const drifting = (e) => { for (let p = e; p; p = up(p)) if (drifts.has(p)) return true; return false; };
+  // what is fixed to the window stands still in it while the page scrolls
+  const moving = (a, b) => [...b].filter(([e, q]) => { const p = a.get(e); return p && [0, 2].every((i) => Math.abs(p[i] - q[i]) > 0.3 || Math.abs(p[i + 1] - q[i + 1]) > 0.3) && !drifting(e); }).map(([e]) => e);
+  let stood = null;
+  S.watch = (begin) => { if (begin) { busy.clear(); stood = boxes(all(), true); return; } for (const [e, n] of busy) if (n > 1) S.ignore.add(e); if (stood) moving(stood, boxes(stood.keys(), true)).forEach((e) => drifts.add(e)); stood = null; };
   const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
   const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
+  const fresher = () => { const n = trees.length; roots(); return trees.length > n; }; // a shadow root can be given to an element without any change
   S.calm = async (max = 1800, hold = 100) => {
-    const t = performance.now(); let y = scrollY; let rolled = -1e4; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
+    const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
     while (performance.now() - t < max + (performance.now() - rolled < 200 ? 2000 : 0)) {
-      const moves = document.getAnimations().some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
-      if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = [...document.images].some(loading) && performance.now() - t < max - 60;
-      if (!moves && !rolls && !pictures && performance.now() - last > hold) return true;
+      if (known !== changed) roots(); const at = boxes(was.keys()); moved = moving(was, at); if (moved.length) { shifted = performance.now(); at.forEach((b, e) => was.set(e, b)); }
+      const moves = trees.flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
+      if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = trees.some((r) => [...(r.images || r.querySelectorAll('img'))].some(loading)) && performance.now() - t < max - 60;
+      if (!moves && !rolls && !pictures && performance.now() - Math.max(last, shifted) > hold) {
+        if (of === touched && !fresher()) return true; of = touched; boxes().forEach((b, e) => { if (!was.has(e)) was.set(e, b); }); // what came meanwhile is watched for one more moment
+      }
       await wait(30);
     }
-    return false;
+    moved.forEach((e) => drifts.add(e)); return false;
   };
   Object.defineProperty(window, '__sdAct', { value: S });
 }

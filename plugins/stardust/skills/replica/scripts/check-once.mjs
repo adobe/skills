@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { RULES, bothSay, compareActions, headerOnce, sayAction, withHeader, withoutHeader } from './actions-compare.mjs';
+import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript } from './actions-in-page.mjs';
 
@@ -75,7 +75,8 @@ recheck: is the difference the live page's own? Captures the live page again and
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
   action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
-  sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is listed as not used, and fails where the live page used it.
+  sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is listed as not used, and fails where the live page used it
+  (where the live page's time was over, ours has up to twice the time, to try as many). What the live page had no time for is named in a note.
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
   without a result, then a changed home page, then in turn a
   changed page and one never judged, then third rounds, then the rest. With --only too: before a second round one page of every
@@ -384,7 +385,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...[...new Set(s.rows.flatMap((r) => Object.values(r.widths || {}).flatMap((x) => (x.notes || []).map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
+    ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
 // ---- running ---------------------------------------------------------------------------------------------
@@ -641,7 +642,7 @@ async function judgeActions(o, slug, w, old, why = null) {
   const without = shared || (here.header.same && there); const ours = without ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (without ? withoutHeader(r) : withHeader(r, live.owner));
   const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const place = (href, side) => linkKey(href, side === 'live' ? live.first.url : here.url, own);
   const how = { place, eyes: await pictureEyes() }; const a = compareActions(known(live.first), ours, how);
-  if (live.second && a.problems.length) a.problems = bothSay(a.problems, compareActions(live.second, ours, how).problems, live.second);
+  if (live.second && a.problems.length) { const all = a.problems; a.problems = bothSay(all, compareActions(live.second, ours, how).problems, live.second); a.notes.push(...livesOwn(all, a.problems)); }
   return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
 }
 const judged = new Map(); // the answers of the pages whose menus were used, in this run
@@ -910,13 +911,13 @@ async function check(o) {
   const use = (slug, w) => {
     const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
     return async (p, read, files) => {
-      const from = Date.now(); let mine = null; let done;
+      const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // where the live page's time was over, ours tries what it tried
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 2 * ACTION_LIMIT_MS + 60000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
         if (!o.pass.includes('--no-dismiss')) await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], lateWindowMs: 0, settleMs: 100, saveState: false });
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, more: () => ({ made: made(build, doc, files()) }) });
+        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live && live.first.late ? live.first.tries : 0, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);

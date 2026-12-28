@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, changes, useActions } from '../actions-use.mjs';
-import { bothSay, compareActions, headerOnce, nameOf, pairs, sayAction, withHeader, withoutHeader, UNUSED } from '../actions-compare.mjs';
+import { bothSay, compareActions, headerOnce, livesOwn, nameOf, pairs, sayAction, tellNotes, withHeader, withoutHeader, UNUSED } from '../actions-compare.mjs';
 
 const CSS = `body{margin:0;font:16px/24px sans-serif} header{height:80px;background:#eee;display:flex;gap:40px;padding-left:40px;align-items:center} ul{list-style:none;margin:0;padding:0}
   .panel{display:none;position:absolute;top:80px;left:0;width:600px;background:#fff;padding:20px;border:1px solid #333} .open>.panel,.hov:hover>.panel{display:block} main{padding:40px} .row{display:flex;gap:20px} .hide{display:none}
@@ -50,6 +50,15 @@ const PAGES = {
   toc: (f) => `<header><a href="/">Home</a></header><main><ul>${Array.from({ length: 14 }, (_, n) => `<li><a href="#${f && n === 4 ? 'nowhere' : `c${f && n === 9 ? 2 : n}`}">Chapter ${n}</a></li>`).join('')}</ul>${Array.from({ length: 14 }, (_, n) => `<section id="c${n}" style="height:700px"><h2>About subject ${n}</h2><p>What there is to say about it.</p></section>`).join('')}</main>`,
   // scrolls in steps with short stops, as a smooth scroll looks on a busy machine
   roll: () => `<header><a href="/">Home</a></header><main><button>Down to the prices</button><div style="height:6000px"></div></main><script>document.querySelector('button').addEventListener('click',()=>{let n=0;const t=setInterval(()=>{scrollBy({top:100,behavior:'instant'});n+=1;if(n===10)clearInterval(t)},95)})</script>`,
+  // a map in an open shadow root: it zooms and moves for a quarter of a second, a marker opens a card, and those that lie under another cannot be reached
+  map: (f) => `<header><a href="/">Home</a></header><main><h1>Map</h1><x-map></x-map></main>
+    <script>const M=document.querySelector('x-map').attachShadow({mode:'open'});const N=${f === 'many' ? 60 : 8};let z=1;let at=[0,0];
+    M.innerHTML='<style>#v{position:relative;width:600px;height:500px;overflow:hidden}#w{position:absolute;inset:0;transition:transform .25s linear}#w button{position:absolute;width:24px;height:24px;padding:0;font-size:9px}#c{position:absolute;left:0;top:0}#c:empty{display:none}</style><div id="v"><div id="w"></div><div id="c"></div></div><button id="o">Zoom out</button>';
+    const q=(s)=>M.querySelector(s);const set=()=>{q('#w').style.transform='translate('+at[0]+'px,'+at[1]+'px)';[...q('#w').children].forEach((b,i)=>{const x=i%8;const y=(i-x)/8;b.style.transition='transform .25s linear';b.style.transform='translate('+(60+x*(${f === 'many' ? '20' : '130'})/z)+'px,'+(60+y*30/z+x*20/z)+'px)'})};
+    for(let i=0;i<N;i+=1){const b=document.createElement('button');b.textContent='P'+i;b.addEventListener('click',()=>{at=[at[0]-20-i,at[1]-10];set();q('#c').innerHTML='<p>Card of place '+(${f === 'card'}&&i===2?'nobody':i)+'</p>'});q('#w').append(b)}set();
+    q('#o').addEventListener('click',()=>{if(${f === 'zoom'})return;z*=1.6;set()});</script>`,
+  // a slider that is rolled sideways by itself: no attribute changes and no animation is listed
+  tray: () => `<header><a href="/">Home</a></header><main><div id="t" style="width:400px;overflow:hidden;display:flex">${['One', 'Two', 'Three'].map((t) => `<p style="flex:0 0 400px">${t}</p>`).join('')}</div><button>Onward</button></main><script>document.querySelector('button').addEventListener('click',()=>document.querySelector('#t').scrollBy({left:400,behavior:'smooth'}))</script>`,
   form: () => `<header><a href="/">Home</a></header><main><iframe name="f" title="f"></iframe><form method="post" action="/send?form" target="f"><input name="mail" placeholder="Your mail"><button>Send</button></form><button id="a">Order now</button><button id="b">Sign up</button><button id="c">Join</button><button id="d">Subscribe</button></main>
     <script>const F=document.querySelector('form');const on=(i,fn)=>document.querySelector(i).addEventListener('click',fn);on('#a',()=>F.submit());on('#b',()=>F.requestSubmit());
     const frame=()=>{const x=document.createElement('iframe');document.body.append(x);return x};on('#c',()=>{const d=frame().contentDocument;d.body.innerHTML='<form method="post" action="/send?frame"></form>';d.querySelector('form').submit()});on('#d',()=>frame().contentWindow.HTMLFormElement.prototype.submit.call(F));</script>`,
@@ -80,10 +89,12 @@ const FAULTS = [ // page, width, fault → the only control that is named, and w
   ['page', 1440, 'filter-wrong', /^action "Only sea" (hides something else|words)/],
   ['phone', 360, 'level-dead', /^action "Menu › Travel › By car" does nothing/],
   ['phone', 360, 'deep-link', /^action "Menu › Travel › By car" links missing: \/charging$/],
+  ['map', 360, 'card', /^action "P0 › P2" words missing: 2\naction "P0 › P2" words too many: nobody$/],
+  ['map', 1440, 'zoom', /^action "Zoom out" does nothing/], // and the two markers it would show are missing
   ['part', 1440, 'covered', /^action "On this page" cannot be used: out of reach$/],
 ];
-const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360], ['part', 1440]]; const t0 = Date.now();
-const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two'), () => use('roll', 1440)]);
+const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360], ['part', 1440], ['map', 1440], ['map', 360]]; const t0 = Date.now();
+const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two'), () => use('roll', 1440), () => use('tray', 1440), () => use('tray', 1440)]);
 const live = new Map(kinds.map(([p, w], i) => [`${p} ${w}`, runs[i]])); const say = (l, b) => compareActions(l, b, { place }).problems.map(sayAction).join('\n');
 
 for (const [i, [p, w]] of kinds.entries()) await check(`${p} at ${w} px, the same on both sides: no problem`, () => assert.equal(say(runs[i], runs[kinds.length + i]), ''));
@@ -94,8 +105,8 @@ await check('what is used: menus by pointing, a third level on the phone, what l
   assert.deepEqual(at('part 1440', 'On this page').did.appeared.map((r) => r.t), ['First part', 'Second part'], 'where it was seen');
   assert.equal(at('page 1440', 'Show prices').did.by, 'press, late'); assert.deepEqual(at('page 1440', 'Only sea').did.gone.map((g) => g.t), ['Mountain hut', 'Forest lodge']);
 });
-for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= (f.startsWith('filter') ? 2 : 1), s); });
-const [form, menus, short, box, toc, wrong, roll] = runs.slice(-7);
+for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= ({ 'filter-dead': 2, 'filter-wrong': 2, zoom: 3 }[f] || 1), s); });
+const [form, menus, short, box, toc, wrong, roll, ...trays] = runs.slice(-9);
 await check('no form leaves, in four ways; each attempt is counted with its address', () => { assert.deepEqual(arrived, []); assert.ok(form.forms.length >= 4, JSON.stringify(form.forms)); assert.deepEqual([...new Set(form.forms.map((x) => x.to))].sort(), [`${base}/send?form`, `${base}/send?frame`]); assert.equal(form.controls.find((c) => c.text === 'Send').unused, UNUSED.form); });
 await check('the lock on the network alone stops them too', async () => {
   const c = await newContext(browser); const p = await c.newPage(); await p.goto(`${base}/form`); await use('form', 1440); const r = await useActions(p, { width: 1440 }); await c.close(); assert.deepEqual(arrived, []); assert.ok(r.forms.some((x) => x.how === 'request'), JSON.stringify(r.forms));
@@ -109,6 +120,10 @@ await check('a contents list of 14: two are pressed, each is judged by what stan
   assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
 });
 await check('how far a page scrolls is measured when it has stopped', () => assert.equal(roll.controls.find((c) => c.text === 'Down to the prices').did.scroll, 1000));
+await check('a map in a shadow root and a row that rolls by itself are measured when they rest', () => {
+  const at = (r, n) => r.controls.find((x) => nameOf(x) === n).did; for (const r of trays) assert.deepEqual(at(r, 'Onward').appeared.map((x) => [x.t, x.x]), [['Two', 40]], JSON.stringify(at(r, 'Onward')));
+  const zoom = at(live.get('map 1440'), 'Zoom out'); assert.ok(!zoom.none); assert.deepEqual(at(runs[kinds.length + 5], 'Zoom out'), { ...zoom, picture: at(runs[kinds.length + 5], 'Zoom out').picture });
+});
 await check('a header that was used on an earlier page: listed, not used again', () => { const h = menus.controls.filter((c) => c.at === 'header'); assert.equal(menus.header.same, 'home'); assert.ok(h.length > 2 && h.every((c) => c.unused === UNUSED.header && !c.did)); assert.equal(menus.header.key, live.get('menu 1440').header.key); });
 await check('out of time: listed as not used, and that fails our page', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.deepEqual(n.problems, []); assert.ok(n.notes.some((x) => /no time left/.test(x.detail))); });
 await check('the record in words names what opens, its links and its place', () => { const t = actionsText(live.get('menu 1440')); assert.match(t, /\*\*Tours\*\* \(header.*pointed at; shows 4 things in 0, 80, 642 × /); assert.match(t, /- Night tours → http.*\/tours\/night-tours/); });
@@ -167,6 +182,26 @@ await check('a picture that differs is a note; a link the live page shows as a b
 });
 await check('a second look at the live page: what both looks say stands; what it could not use excuses nothing', () => {
   const p = (...control) => ({ control, what: 'missing' }); assert.deepEqual(bothSay([p('A'), p('B')], [p('A')], rec([c('A')])), [p('A')]); assert.deepEqual(bothSay([p('A', 'x')], [], rec([c('A', { unused: UNUSED.time })])), [p('A', 'x')]);
+});
+await check('a word that only one look has, a place between the two looks: the live page\'s own, and named so; what both looks have otherwise stands', () => {
+  const two = rec([c('A', { did: did() })]); const p = (what, more) => ({ control: ['A'], what, detail: '', ...more }); const stands = (a, b) => bothSay([a], [b], two).length === 1;
+  assert.equal(stands(p('words missing', { of: ['x'] }), p('words missing', { of: ['y'] })), false); assert.equal(stands(p('words missing', { of: ['x', 'z'] }), p('words missing', { of: ['y', 'z'] })), true);
+  const off = (v) => p('another place', { by: { left: v } }); assert.equal(stands(off(-11), off(12)), false); assert.equal(stands(off(-11), off(-30)), true); assert.equal(stands(p('does nothing'), p('does nothing')), true);
+  assert.deepEqual(tellNotes(livesOwn([{ ...off(-11), detail: 'left -11 px' }], [])), ['action "A" is not the same twice on the live page: two looks at it differ in this: another place: left -11 px']);
+  assert.deepEqual(tellNotes(['P1', 'P2'].map((n) => ({ control: ['Map', n], what: 'not compared', detail: `not used on the live page: ${UNUSED.time}` }))), ['2 action(s) not judged, the live page was not done with them in time: "Map › P1", "Map › P2"']);
+});
+await check('a panel with other content at each look: ours with as much of its own is the live page\'s own; an empty one fails, and so does one with far less, and a slider that does not move', () => {
+  const links = (...l) => l.map((t) => row(t, { href: `http://x/${t}` })); const panel = (...l) => [c('Offers', { did: did({ appeared: [row('Offers of today'), ...links(...l)] }) })];
+  const judge = (first, second, ours) => { const all = compareActions(rec(first), rec(ours), { place }).problems; return bothSay(all, compareActions(rec(second), rec(ours), { place }).problems, rec(second)).map((p) => p.what); };
+  const one = panel('alpha', 'beta', 'gamma', 'delta'); const two = panel('lake', 'hill', 'wood', 'sea');
+  assert.deepEqual(judge(one, two, panel('red', 'green', 'blue', 'grey')), ['words too many'], 'as much, but words neither look has: that stands'); assert.deepEqual(judge(one, two, panel('alpha', 'beta', 'wood', 'sea')), []);
+  assert.deepEqual(judge(one, two, panel()), ['words missing', 'links missing']); assert.deepEqual(judge(one, two, panel('red')), ['words missing', 'words too many', 'links missing']); assert.deepEqual(judge(one, two, two), []);
+  const all = panel('alpha', 'beta', 'gamma', 'delta', 'lake', 'hill', 'wood', 'sea'); assert.deepEqual(judge(one, two, all), ['words too many'], 'what comes one after the other there may not stand together here');
+  const go = (dx, more = {}) => [c('Turn', { did: did({ dx, ...more }) })]; assert.deepEqual(judge(go(300), go(-300), go(0, { gone: [row('x')] })), ['moves another way']); assert.deepEqual(judge(go(300), go(400), go(350)), []);
+});
+await check('time: markers that lie under another or outside the map cost none; where the live page ran out of it, ours tries as many controls, in at most twice the time', async () => {
+  const [whole, first, more, less] = await all([() => use('map', 360, 'many', { limitMs: 30000 }), () => use('map', 1440, 'many', { limitMs: 3500 }), () => use('map', 1440, 'many', { limitMs: 3500, tries: 1000, earlier: () => 'home' }), () => use('map', 1440, 'many', { limitMs: 3500, earlier: () => 'home' })]);
+  assert.equal(whole.late, 0); assert.ok(whole.controls.filter((x) => x.unused === UNUSED.reach).length > 20 && whole.tries > 50, `${whole.tries} in ${whole.ms} ms`); assert.ok(first.late > 0 && first.tries > 0); assert.equal(less.tries, 0); assert.ok(more.tries > 0 && more.ms < 12000, `${more.tries} in ${more.ms} ms`);
 });
 await check('withHeader / withoutHeader: the menus of the page they were used on, or none', () => {
   const page = { header: { key: 'k', same: 'home' }, controls: [c('Menu', { at: 'header', unused: UNUSED.header }), c('Tab')] }; const home = rec([c('Menu', { at: 'header', did: did() }), c('Other')]);
