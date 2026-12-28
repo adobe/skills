@@ -75,9 +75,9 @@ them together, then one check.
    worst bands (`gates/check/detail/<slug>-<width>.json`).
 2. Fix every cause it names, at all widths, in one edit. An offset step near the top explains the bands below it. The
    same cause on several pages of a template is one block fix.
-3. Only when the cause is still unknown, run ONE instrument for that width: `measure.mjs --against` (boxes and
-   computed styles), `chrome-parity.mjs` (header or footer bands), `gate.sh … --full` (everything). Never on a
-   page that passed.
+3. Only when the cause is still unknown, run ONE instrument for that width: `check-once.mjs detail <slug> --width <px>`
+   (what is missing, too much or elsewhere, part by part), `measure.mjs --against` (boxes and computed styles),
+   `chrome-parity.mjs` (header or footer bands), `gate.sh … --full` (everything). Never on a page that passed.
 4. Check again. After three failed rounds at a width the script sets the page aside and goes on with the others. Stop
    adjusting it: when the others pass, rebuild the block that causes it from the source's own boxes and rules
    (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once. **The home page does not wait

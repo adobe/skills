@@ -36,7 +36,7 @@ export async function siteFixture(name, { slugs, body, css, env = {}, files = {}
   put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${live}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${page}/${slug}` } })) }));
   const running = new Set(); const go = (args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0', ...env } }); running.add(c); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => { running.delete(c); ok({ code, out }); }); });
   return {
-    put, get, page, loads, cwd, freeze: (...args) => go(['freeze', '--widths', String(width), ...args]), run: (...args) => go(['--eds-host', page, '--no-detail', '--widths', String(width), ...args]),
+    put, get, page, loads, cwd, freeze: (...args) => go(['freeze', '--widths', String(width), ...args]), cmd: (...args) => go(args), run: (...args) => go(['--eds-host', page, '--no-detail', '--widths', String(width), ...args]),
     file: (slug) => JSON.parse(get(`${G}/pages/${slug}.json`)), record: (slug) => JSON.parse(get(`${G}/pages/${slug}.json`)).widths[width], steps: (step) => get(`${G}/log.jsonl`).trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.step === step),
     check: async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1800)}`); } },
     // a check that is still running is ended first: in a folder that is gone, node's own mkdir never returns

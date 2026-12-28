@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /* eslint-disable no-restricted-syntax, no-await-in-loop, no-console, object-curly-newline, max-len */
 /**
- * skills/replica/scripts/check-once.mjs — one quick check of a page at every gate width, details only where it
- * flags something.
+ * skills/replica/scripts/check-once.mjs — one quick check of a page at every gate width; where it flags one, it
+ * says where the page differs.
  *
  * Quick, every page × width: gate-all's pixel and height criteria (no element probes, --skip-existing: a passed page
  * is measured again only when its inputs change), then one shared browser loads each build page and reads its
  * horizontal overflow and its visible text against the frozen reference's live snapshot. Where that passes at every width, every
  * action of the page is used at 1440 and 360 and what each does compared with the live page's record (actions-use.mjs,
  * actions-compare.mjs), or owed until the last check (actsDue, settle).
- * Detail, flagged pages only: content-presence against the same snapshot (missing / hidden / clipped elements) and
- * the pixel record's offset steps and worst bands: the fix list.
+ * Flagged pages: the pixel record's offset steps and worst bands, without another load. `detail`, on demand, for one page and width:
+ * content-presence against the same snapshot (missing, hidden, moved, clipped elements).
  *
  * A page is finished before the next ones are started, and its result is written then (gates/check[-prototype]/pages/
  * <slug>.json): a stopped job keeps them, and concurrent --only runs do not overwrite each other. A page whose check
@@ -46,11 +46,12 @@ export const ROUNDS = 3; // failed rounds of a page at one width before it is se
 export const READ_LIMIT_MS = Number(process.env.STARDUST_READ_LIMIT_MS) || 30000; // for one page read once, loading included: normal ones take 2 to 5 s, five in a row with their wait for a browser at most 27 s
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
-export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
+export const HELP = `check-once — one quick check per page at every gate width; it says where a flagged page differs
 
 Usage: node check-once.mjs [check] [options]            (project root; through run-bg.mjs)
        node check-once.mjs freeze [--only <slug,…>] [--stage prototype]
        node check-once.mjs recheck [<slug> --width <px>]
+       node check-once.mjs detail <slug> --width <px>
 check: exit 0 every page passes, 2 a page is flagged, left out or owes its actions, 1 error
   --only <slug,…>        these pages (default: every delivered page and, with --eds-host, every other one whose document is in content/)
   --eds-host <host>      the preview host (https://main--<site>--<org>.aem.page): record-delivery.mjs compares the live one
@@ -59,8 +60,8 @@ check: exit 0 every page passes, 2 a page is flagged, left out or owes its actio
   --threshold <pct>      1       aligned pixels that may differ
   --state <file> --coverage <file> --consent <sel> --dismiss <sel,…> --no-dismiss --locale <tag>   as gate-all
   --again                the pages set aside after ${ROUNDS} failed rounds, one last time
-  --detail-max <n>       12      page × width details to run, worst first, one per template before a second
-  --no-detail            the quick check only
+  --detail-max <n>       12      failing pictures whose places are printed (offset steps, worst bands), worst first, one per template before a second
+  --no-detail            print none
   --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS) for all checks, captures and second looks of the project together
 freeze: capture the live side of every page of state.json at every width, one capture each, the home page and then the first page of every
   type before the others. The same load records what a visitor can use: actions/record.md beside the reference, with pictures. Start it in the background when the
@@ -73,6 +74,8 @@ recheck: is the difference the live page's own? Captures the live page again and
   Rows that differ are masked (at most ${MASK_MAX} % of the page) from then on; strings the live page no longer shows stop counting; a page
   that changed as a whole becomes the new reference (at most ${REPLACE_MAX} times). Then run check. Exit 0 the live page changed,
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
+detail: loads one failing page at one width and lists, part by part, what the live page has and ours has not, the other way
+  round, or elsewhere: headings, links, buttons, counts of texts and images. For a page whose check does not say why it fails. Judges nothing
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
   action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
@@ -107,8 +110,8 @@ class Usage extends Error {}
 export function parseArgs(argv, env = process.env) {
   const o = { cmd: 'check', slug: null, only: null, edsHost: null, stage: 'published', protoBase: null, widths: WIDTHS, threshold: 1, state: 'stardust/state.json', coverage: 'stardust/rollout/coverage/pages.json', pass: [], detail: true, detailMax: 12, browsers: Number(env.STARDUST_MAX_BROWSERS) || 3, width: null, hint: false, help: false };
   const rest = [...argv];
-  if (['check', 'freeze', 'recheck'].includes(rest[0])) o.cmd = rest.shift();
-  if (o.cmd === 'recheck' && rest[0] && !rest[0].startsWith('--')) o.slug = rest.shift();
+  if (['check', 'freeze', 'recheck', 'detail'].includes(rest[0])) o.cmd = rest.shift();
+  if (['recheck', 'detail'].includes(o.cmd) && rest[0] && !rest[0].startsWith('--')) o.slug = rest.shift();
   while (rest.length) {
     const a = rest.shift();
     const v = () => { const x = rest.shift(); if (x === undefined || x.startsWith('--')) throw new Usage(`${a} needs a value`); return x; };
@@ -137,6 +140,7 @@ export function parseArgs(argv, env = process.env) {
   if (!(Number.isInteger(o.browsers) && o.browsers > 0)) throw new Usage('--max-browsers needs a whole number');
   if (!(Number.isInteger(o.detailMax) && o.detailMax >= 0)) throw new Usage('--detail-max needs a whole number');
   if (o.cmd === 'recheck' && !o.help && (o.slug || o.width) && !(o.slug && Number.isInteger(o.width) && o.width > 0)) throw new Usage('recheck needs <slug> and --width together, or neither');
+  if (o.cmd === 'detail' && !o.help && !(o.slug && Number.isInteger(o.width) && o.width > 0)) throw new Usage('detail needs <slug> and --width');
   return o;
 }
 
@@ -387,13 +391,31 @@ export function pageRow(page) {
     ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}), ...(bad.length && bad.every((r) => r.lost || r.owed) && !owed ? { lost: true } : {}),
     unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at };
 }
-/** Which page × width gets the detailed probes (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
+/** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
     .sort((a, b) => b.weight - a.weight || a.slug.localeCompare(b.slug) || a.width - b.width);
   const seen = new Set(); const first = []; const later = [];
   for (const d of all) { if (seen.has(d.template)) later.push(d); else { seen.add(d.template); first.push(d); } }
   return [...first, ...later].slice(0, max);
+}
+const detailFile = (o, d) => join(outDir(o), 'detail', `${d.slug}-${d.width}.json`);
+/** Where a failing picture differs, from the comparison that failed it: the offset steps, and the bands with the most different pixels. */
+function whereItDiffers(o, { slug, width, build }) {
+  const px = readJson(join(tableDir(o, width), slug, 'pixel.json')) || {}; const al = px.aligned || {};
+  const bands = ((al.used ? al.bands : px.bands) || []).map((b) => ({ y: b.y0, pct: Number(b.pct.toFixed(1)) })).filter((b) => b.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
+  return { slug, width, build, steps: (al.steps || []).slice(0, 12), bands };
+}
+const sayPlaces = (o, v) => `  places ${v.slug}-${v.width}: ${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'} → ${detailFile(o, v)}`;
+/** One page × width, on demand: its places, and what its load shows part by part, live and ours (content-presence). Judges nothing. */
+async function detail(o) {
+  const x = readJson(join(outDir(o), 'pages', `${o.slug}.json`)); if (!x || !x.build || !(x.widths || {})[o.width]) throw new Usage(`no check has judged ${o.slug} at ${o.width} px yet`);
+  const { diffDir } = await siblings(); const live = liveSide(o, o.slug, o.width); const v = whereItDiffers(o, { slug: o.slug, width: o.width, build: x.build }); const file = detailFile(o, v); const tmp = `${file}.presence`; mkdirSync(dirname(file), { recursive: true }); rmSync(tmp, { force: true });
+  const r = await (live ? browse : browseLive)(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), x.url, x.build, '--width', String(o.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
+  const p = readJson(tmp); rmSync(tmp, { force: true }); if (!p) throw new Error(`content-presence exit ${r.code}: ${last(r.err)}`);
+  const findings = p.findings || []; writeJson(file, { ...v, findings: findings.slice(0, 40), clipped: ((p.eds || {}).clip || {}).groups || [], totals: p.totals });
+  console.log(sayPlaces(o, v)); for (const f of findings.slice(0, 20)) console.log(`  ${f.kind}: ${f.msg}`); console.log(`detail ${o.slug} at ${o.width} px: ${findings.length ? `${findings.length} finding(s)${findings.length > 20 ? ', the first 40 in the file' : ''}, missing ${p.totals.missing}, hidden ${p.totals.hidden}` : 'every heading, link, button and text has its place'}`);
+  return 0;
 }
 /** A safety net, not an estimate: other jobs may hold the queue, every picture has its own limit, and a stopped check keeps its results. */
 export function hintSeconds(pages, widths, browsers) { return Math.min(21600, Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
@@ -1265,23 +1287,15 @@ async function checkNow(o) {
     for (const slug of changedSince(others.map(({ x }) => x), { gateAll, coverage: readJson(o.coverage) })) older.add(slug);
     for (const { p, x } of others) if (x.build !== buildOf(p)) older.add(p.slug);
   }
-  // 7. the detailed probes, on what was flagged. The verdicts are written already
+  // 7. where the failing pictures differ: the comparison has found it already. Nothing is loaded after the last verdict, so the next check can start
   summarize();
-  const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
-  await pool(picks, o.browsers, async (d) => {
-    const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
-    const tmp = `${file}.presence`; rmSync(tmp, { force: true });
-    const r = await (live ? browse : browseLive)(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
-    const p = readJson(tmp); rmSync(tmp, { force: true });
-    const px = readJson(join(tableDir(o, d.width), d.slug, 'pixel.json')) || {}; const al = px.aligned || {};
-    const bands = ((al.used ? al.bands : px.bands) || []).map((b) => ({ y: b.y0, pct: Number(b.pct.toFixed(1)) })).filter((b) => b.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
-    const v = { slug: d.slug, width: d.width, build: d.build, steps: (al.steps || []).slice(0, 12), bands, findings: p ? (p.findings || []).slice(0, 40) : [], clipped: p ? ((p.eds || {}).clip || {}).groups || [] : [], totals: p ? p.totals : null, ...(p ? {} : { error: `content-presence exit ${r.code}: ${last(r.err)}` }) };
-    writeJson(file, v); notes.set(`${d.slug}-${d.width}`, v);
-  });
+  const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
+  for (const v of places) writeJson(detailFile(o, v), v);
   summarize(); stopped = null;
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
-  for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
+  const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
+  if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   const open = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).filter((n) => /NOT (CHECKED|TRIED)/.test(n)).map((n) => `${r.slug} — ${w}: ${n}`)));
@@ -1479,7 +1493,7 @@ async function main() {
   process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
   log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null });
   if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
-  try { const c = await { check, freeze, recheck }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
+  try { const c = await { check, freeze, recheck, detail }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
