@@ -78,9 +78,9 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 |---|---|
 | Capture pages: text, HTML, screenshots, and the URLs of images and fonts (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
 | Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
-| Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build. Takes minutes: use `run-bg.mjs` |
+| Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
-| Boxes of two pages side by side | `replica/measure.mjs --against` |
+| Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan | `replica/blocks-check.mjs` |
@@ -92,9 +92,11 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; write one importer per page type, for all its pages; build the home page in the first batch and
-repair it first when it fails; check the first page of every type once, as soon as its live pictures are there, before
-any second round, and every page before any third. No type waits for the menu. What a step prints is paid for again at
-every later step: write pages, stylesheets, records and logs to a file and read the part you need.
+repair it first when it fails; after the first publication the next step is the check, never a comparison of your own:
+the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
+(build on while they are not), before any second round, and every page before any third. No type waits for the menu.
+What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file and read
+the part you need.
 
 ## Records
 

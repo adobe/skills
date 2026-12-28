@@ -1,7 +1,7 @@
 # Check once: how a page is judged
 
-One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the preview host (`aem.page`). Detailed instruments run only
-where it flags something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
+One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the preview host (`aem.page`). It comes first: detailed
+instruments, and scripts or pictures of your own that compare, only where it flagged something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
 where the two differ on when something is measured, this page wins.
 
 ```bash
@@ -58,9 +58,9 @@ prefer it when the cause is in the block.
 
 **What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the
 pointer, what starts by itself, films, forms (their size, their fields, the address they open) and dialogs, open and
-closed: go through all of it on one page of every type, at 1440 and 360, while checks still run. **On the live page a
-form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button, empty or
-filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
+closed: go through all of it on one page of every type, at 1440 and 360, after its first check, while others still run. **On
+the live page a form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button,
+empty or filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
 the faults in one list, fix them together with what the check found, publish once, check once: each late change to
 shared code makes every page that uses it due again. A fault you still find after that check is fixed too: again all of
 them together, then one check.
