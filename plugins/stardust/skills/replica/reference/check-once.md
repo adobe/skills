@@ -89,6 +89,8 @@ source often serves a smaller rendition to small screens, and the platform serve
 **Do not wait for the whole `freeze`.** It takes the first page of every type first and prints `NOW: …` with their names
 when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured. A check leaves out
 a page without live pictures and says why: neither passed nor failed, check it again when they are there.
+`freeze` also compares the widths of a page: what the live page shows on some loads only (a share count) is loaded again, twice
+at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it
