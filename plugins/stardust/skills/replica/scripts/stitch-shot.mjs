@@ -799,7 +799,7 @@ export async function coverFilms(page, bytes = new Map()) {
     for (let n = v; n; n = n.parentElement) if (Number(getComputedStyle(n).opacity) === 0) return [];
     let { left, top, right, bottom } = b; let pos = cs.position;
     for (let a = v.parentElement; a && a !== document.body && a !== document.documentElement && pos !== 'fixed'; a = a.parentElement) {
-      const c = getComputedStyle(a); if (pos === 'absolute' && c.position === 'static' && c.transform === 'none') continue;
+      const c = getComputedStyle(a); if (c.display === 'contents' || (pos === 'absolute' && c.position === 'static' && c.transform === 'none')) continue; // without a box it cuts nothing
       if (c.overflowX !== 'visible' || c.overflowY !== 'visible') { const o = a.getBoundingClientRect(); left = Math.max(left, o.left); right = Math.min(right, o.right); top = Math.max(top, o.top); bottom = Math.min(bottom, o.bottom); }
       pos = c.position;
     }

@@ -107,6 +107,16 @@ else {
     const r = await runAsync([`${base}/clean`, '--plain', '--width', '900'], cwd);
     assert.equal(r.code, 0, r.err); assert.match(r.out, /Clipped: 0 /);
   });
+  await check('e2e: an element without a box of its own (display: contents) hides nothing, a panel closed to nothing still does', async () => {
+    const [{ newContext, openBrowser }, { inPage, morePrelude }, { presenceInventoryInPage }, { snapshotTableInPage }] = await Promise.all(['../../../stardust/scripts/browser.mjs', '../clip-probe.mjs', '../content-presence.mjs', '../live-snapshot-capture.mjs'].map((f) => import(f)));
+    const slider = (style) => `<div style="overflow:hidden;${style}"><div><img alt="A loaf ${style}" width="60" height="40"><p>Words ${style}</p><a href="/x">Link ${style}</a></div></div>`;
+    const browser = await openBrowser({ mode: 'chrome' });
+    try {
+      const page = await (await newContext(browser, { viewport: { width: 900, height: 900 } })).newPage(); await page.setContent(`<main>${slider('display:contents;height:90px')}${slider('height:0')}</main>`);
+      const { items } = await page.evaluate(inPage(presenceInventoryInPage, {}, morePrelude(null))); assert.deepEqual(items.map((i) => `${i.kind} ${i.state} ${i.text}`.toLowerCase()), ['image', 'text', 'link'].map((k, n) => `${k} visible ${['a loaf', 'words', 'link'][n]} display:contents;height:90px`));
+      const { rows } = await page.evaluate(inPage(snapshotTableInPage, {})); assert.deepEqual(rows.filter((r) => /^(img|p|a)$/.test(r[3])).map((r) => r[8] & 4), [0, 0, 0, 4, 4, 4]); // eslint-disable-line no-bitwise
+    } finally { await browser.close(); }
+  });
   server.close(); rmSync(cwd, { recursive: true, force: true });
 }
 const copyWithoutMaster = () => {

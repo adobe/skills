@@ -51,7 +51,8 @@ export function installActions() {
   const fresh = () => { windows = new Map(); styles = new Map(); };
   const styleOf = (e) => {
     let c = styles.get(e);
-    if (!c) { const s = getComputedStyle(e); c = { position: s.position, x: s.overflowX, y: s.overflowY, path: s.clipPath, clip: s.clip, cursor: s.cursor, back: s.backgroundColor }; styles.set(e, c); }
+    if (!c) { const s = getComputedStyle(e); const none = s.display === 'contents'; // no box of its own: it holds nothing and cuts nothing
+      c = none ? { position: 'static', x: 'visible', y: 'visible', path: 'none', clip: 'auto', cursor: s.cursor, back: s.backgroundColor } : { position: s.position, x: s.overflowX, y: s.overflowY, path: s.clipPath, clip: s.clip, cursor: s.cursor, back: s.backgroundColor }; styles.set(e, c); }
     return c;
   };
   const NONE = [0, 0, 0, 0];

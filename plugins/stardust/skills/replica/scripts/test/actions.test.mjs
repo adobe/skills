@@ -27,7 +27,7 @@ const PAGES = {
     L.addEventListener('click',()=>setTimeout(show,${f === 'late-stays' ? 1200 : 0}));</script>`,
   page: (f) => `<header><a href="/">Home</a></header><main><div class="row" role="tablist"><button role="tab">Summer</button><button role="tab">Winter</button></div><p id="t0">Warm days at the lake.</p><p id="t1" class="hide">Snow and a sauna.</p>
     <details><summary>When is it open?</summary><p>${f === 'answer' ? 'A family ticket costs forty euros.' : 'Every day from nine to five.'}</p></details><details><summary>What does it cost?</summary><p>A family ticket costs forty euros.</p></details>
-    <div class="slides"><div class="track"><p>First picture</p><p>Second picture</p><p>Third picture</p></div></div><button aria-label="Next">&gt;</button>
+    <div style="display:contents;overflow:hidden"><div class="slides"><div class="track"><p>First picture</p><p>Second picture</p><p>Third picture</p></div></div><button aria-label="Next">&gt;</button></div>
     <div class="row"><button class="f" data-k="sea">Only sea</button><button class="f" data-k="hill">Only hills</button></div><ul id="list"><li class="sea">Beach house</li><li class="hill">Mountain hut</li><li class="sea">Harbour flat</li><li class="hill">Forest lodge</li></ul>
     <button id="slow">Show prices</button><div id="prices"></div></main>
     <script>const q=(s)=>document.querySelector(s);const T=[...document.querySelectorAll('[role=tab]')];T.forEach((t,i)=>t.addEventListener('click',()=>{if(${f === 'tab'})return;q('#t0').classList.toggle('hide',i===1);q('#t1').classList.toggle('hide',i===0)}));

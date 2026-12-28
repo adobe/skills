@@ -65,7 +65,10 @@ function __rendered(el) {
 }
 function __pageRect(r) { return { l: r.left + window.scrollX, t: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, w: r.width, h: r.height }; }
 // nearest clipping ancestor of el (el itself excluded): { el, rect, mode: 'hidden'|'scroll'|'collapsed'|'srOnly', clamp } or null
+// An element with display: contents has no box of its own (its rect is 0,0,0,0): it clips nothing and hides nothing, whatever its overflow says.
+function __boxless(el) { return __style(el).display === 'contents'; }
 function __srOnly(el) {
+  if (__boxless(el)) return false;
   const s = __style(el); const br = el.getBoundingClientRect();
   return (s.clipPath && s.clipPath !== 'none') || (s.clip && s.clip !== 'auto') || (br.width <= 1 && br.height <= 1 && s.overflow === 'hidden');
 }
@@ -77,7 +80,7 @@ function __clipChain(el, inclusive) {
   for (let a = inclusive ? el : __parent(el); a && a.nodeType === 1 && a.tagName !== 'BODY' && a.tagName !== 'HTML'; a = __parent(a)) {
     const s = __style(a);
     const clips = (v) => v === 'hidden' || v === 'clip' || v === 'scroll' || v === 'auto';
-    if (!clips(s.overflowX) && !clips(s.overflowY)) continue;
+    if (__boxless(a) || (!clips(s.overflowX) && !clips(s.overflowY))) continue;
     const c = __clipOf(a, true);
     if (!c) continue;
     if (c.mode === 'collapsed' || c.mode === 'srOnly') return { skip: true, chain };
@@ -90,7 +93,7 @@ function __clipOf(el, inclusive) {
     const s = __style(a);
     const ox = s.overflowX, oy = s.overflowY;
     const clips = (v) => v === 'hidden' || v === 'clip' || v === 'scroll' || v === 'auto';
-    if (!clips(ox) && !clips(oy)) continue;
+    if (__boxless(a) || (!clips(ox) && !clips(oy))) continue;
     const br = a.getBoundingClientRect();
     const cw = a.clientWidth || br.width, ch = a.clientHeight || br.height;
     const l = br.left + (a.clientLeft || 0) + window.scrollX, t = br.top + (a.clientTop || 0) + window.scrollY;

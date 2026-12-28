@@ -174,7 +174,7 @@ export function collectInPage({ main, textCap, imageCap, textMax }) {
   const shapeOf = (el, cs) => {
     let c = cutOf(cs); let by = null;
     for (let a = el.parentElement, i = 0; !(c.r || c.clip || c.mask) && a && a !== document.body && i < 4; a = a.parentElement, i += 1) {
-      const as = getComputedStyle(a); const k = cutOf(as);
+      const as = getComputedStyle(a); if (as.display === 'contents') continue; const k = cutOf(as);
       if ((k.clip || k.mask) || (k.r && /hidden|clip/.test(`${as.overflowX} ${as.overflowY}`))) { c = k; const q = a.getBoundingClientRect(); by = [Math.round(q.width), Math.round(q.height)]; }
     }
     return { pos: cs.objectPosition || null, ...(c.r ? { r: c.r } : {}), ...(c.clip ? { clip: c.clip } : {}), ...(c.mask ? { mask: true } : {}), ...(by ? { by } : {}) };
