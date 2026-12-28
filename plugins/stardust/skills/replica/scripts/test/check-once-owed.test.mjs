@@ -23,7 +23,7 @@ f.put('blocks/card/card.css', '.card { color: red; }\n');
 const { check } = f; const G = 'stardust/replica/gates'; const json = (x) => JSON.parse(f.get(x)); const acted = () => f.steps('actions').map((x) => x.slug); const totals = () => json(`${G}/check/summary.json`).totals; const same = (s) => json(`${G}/all-1440/${s}/actions-here/record.json`).header.same || null;
 const style = (more) => f.put('styles/styles.css', CSS + more); const since = async (...args) => { const n = acted().length; const r = await f.run(...args); return { ...r, acted: acted().slice(n).sort() }; };
 
-assert.equal((await f.freeze()).code, 0); let r = await since(); assert.equal(r.code, 0, r.out); assert.deepEqual(r.acted, ['blog', 'index', 'shop']);
+assert.equal((await f.freeze()).code, 0); let r = await since(); assert.equal(r.code, 0, r.out); assert.match(r.out, /makes the 3 pages that pass due again/); assert.deepEqual(r.acted, ['blog', 'index', 'shop']);
 
 style('.none{color:red}\n'); r = await since('--only', 'blog,shop');
 await check('only a shared style changed and a page is not judged with it yet: the pictures stand, the actions are owed, and that is no pass', () => {

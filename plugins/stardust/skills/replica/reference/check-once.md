@@ -50,6 +50,13 @@ Run it as often as you like. Never delete its records to have every page photogr
 cause once, publish once, check once. A change in a block's own file touches fewer pages than one in `styles.css`:
 prefer it when the cause is in the block.
 
+**What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the
+pointer, what starts by itself, films, forms (their size, their messages, the address they open) and dialogs, open and
+closed: go through all of it on one page of every type, at 1440 and 360, while checks still run. Put the faults in one
+list, fix them together with what the check found, publish once, check once: each late change to shared code makes
+every page that uses it due again. A fault you still find after that check is fixed too: again all of them together,
+then one check.
+
 **A flagged page:**
 
 1. Read the output line: it names the width, the missing strings, the element that sticks out, or the offset steps and
@@ -120,7 +127,7 @@ not passed, no round used, nothing for you to fix. The check that finds every pa
 by itself, so end with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
-pictures beside it. Ours are in `actions-here/`. Left to you: swipes without a control, hover effects, what starts by itself.
+pictures beside it. Ours are in `actions-here/`.
 
 **Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a
 player), `author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry`
