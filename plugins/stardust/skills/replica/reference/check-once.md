@@ -54,8 +54,9 @@ Run it as often as you like. Never delete its records to have every page photogr
 
 **Fix by cause, not by page.** Check every type once, then read all failures together and group them. Fix every
 cause once, publish once, check once. **While a few pages still fail, check only those** (`--only <slug,…>`), until they
-pass; then everything once, without `--only`. The output and `record-delivery` name the pages that were not checked with the
-code of now. A change in a block's own file touches fewer pages than one in `styles.css`:
+pass; then everything once, without `--only`. The output names the pages that were not checked with the
+code of now, and `record-delivery` every page whose document or code changed after its last check, however small the change:
+one more check without `--only`, before you finish. A change in a block's own file touches fewer pages than one in `styles.css`:
 prefer it when the cause is in the block.
 
 **What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the

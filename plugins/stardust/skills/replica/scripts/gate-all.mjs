@@ -390,7 +390,7 @@ Reuse (--skip-existing): a page's pass is recorded the moment its verdict is kno
   files; the prototype file (prototype stage); and the page's LOCAL build inputs, by content: "page content" (its
   file under --content-dir and its migrated HTML; a prototype and the local files it links), "block <name>" (every
   file of each block it uses: the ledger row's blocks and the block classes of its content file) and "shared code"
-  (styles/ fonts/ blocks/header/ blocks/footer/ head.html scripts/, nav.html and footer.html of the content dir).
+  (styles/ fonts/ blocks/header/ blocks/footer/ head.html scripts/, nav.html, footer.html and fragments/ of the content dir).
   Anything else: "<slug> → recorded pass not reused (<what> changed) — gated again"; so is a record from an older
   version or from --compare-only, and a page whose local inputs cannot be resolved ("page content cannot be
   resolved: …" — no content file and no migrated HTML, no blocks/ directory, none of the shared paths): never a
@@ -947,7 +947,7 @@ const isInputEntry = (k) => k === 'page content' || k === 'shared code' || k.sta
  * files that exist; neither = unresolved. Blocks: the ledger row's `blocks` and the first class of every
  * `<div class>` of the content file, kept when `blocks/<name>/` exists — every file under it; no `blocks/` directory
  * = unresolved. Shared code: foundation-freeze's file set (styles/, fonts/, blocks/header/, blocks/footer/,
- * head.html, scripts/) plus the header and footer fragments (`nav.html`, `footer.html` in the content dir and one
+ * head.html, scripts/) plus the fragments (`nav.html`, `footer.html` and all in `fragments/`, in the content dir and one
  * level down); none of them in the project = unresolved. Prototype stage — page content: the prototype file and
  * the local files it links (href / src, relative to it; one level, not what a stylesheet imports); no blocks, no
  * shared set. Directories are walked as the foundation manifest walks them (`snapshot`: dot-entries and node_modules
@@ -965,7 +965,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
   const sharedDigest = () => {
     if (shared === undefined) {
       stats.shared += 1;
-      const fragments = isDir(contentDir) ? ['', ...readdirSync(at(contentDir)).filter((n) => !n.startsWith('.') && isDir(join(contentDir, n)))].flatMap((d) => ['nav.html', 'footer.html'].map((n) => join(contentDir, d, n))).filter(isFile) : [];
+      const folders = isDir(contentDir) ? ['', ...readdirSync(at(contentDir)).filter((n) => !n.startsWith('.') && isDir(join(contentDir, n)))] : [];
+      const fragments = folders.flatMap((d) => ['nav.html', 'footer.html', 'fragments/'].map((n) => join(contentDir, d, n))).filter((f) => isFile(f) || (f.endsWith('/') && isDir(f)));
       // the foundation set must hold something: the fragments alone are not the shared code
       try { const base = snap(root, FOUNDATION_PATHS); shared = Object.keys(base).length ? digest({ ...base, ...snap(root, fragments) }) : null; } catch { shared = null; }
     }

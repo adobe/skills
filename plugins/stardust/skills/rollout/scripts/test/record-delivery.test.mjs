@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/rollout/scripts/test/record-delivery.test.mjs — a two-page delivery on a local server is recorded in one
-// command; a page that is not live, not checked or failed its check is named. Run: node <this file>.
+// command; a page that is not live, not checked, failed its check or was changed since is named. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as gateAll from '../../../replica/scripts/gate-all.mjs';
 import { compareHosts, gaps, headPictures, plain, siteOf } from '../record-delivery.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'record-delivery.mjs'); let failed = 0;
@@ -61,9 +62,17 @@ await check('records what is live and checked, and names what is left', async ()
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); }); const host = `http://127.0.0.1:${server.address().port}`;
   const run = (...more) => new Promise((res) => { const c = spawn(process.execPath, [SCRIPT, '--source', 'https://x.test/', '--live', host, ...more], { cwd }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => res({ code, out })); });
   const status = () => Object.fromEntries(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/coverage/pages.json'), 'utf8')).pages.map((p) => [p.slug, p.delivery.status]));
-  const verdict = (rows) => { mkdirSync(join(cwd, 'stardust/replica/gates/check'), { recursive: true }); writeFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), JSON.stringify({ rows })); };
+  const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); };
+  const verdict = (rows) => { // as a check leaves it: every pass with the document and the code it was given for
+    const at = new Date().toISOString(); const inputs = gateAll.localInputs({ root: cwd });
+    put('stardust/replica/gates/check/summary.json', JSON.stringify({ rows: rows.map((r) => {
+      put(`stardust/replica/gates/all-360/${r.slug}/pixel.json`, JSON.stringify({ capturesDropped: { at, key: gateAll.inputEntries(inputs({ slug: r.slug, liveUrl: `${host}/${r.slug}` })) } }));
+      return { ...r, liveUrl: `${host}/${r.slug}`, widths: { 360: { pass: r.pass, measuredAt: at, doc: gateAll.digest(readFileSync(join(cwd, `content/${r.slug}.html`), 'utf8')) } } };
+    }) }));
+  };
   const row = (slug, pass) => ({ slug, path: `/${slug}`, pass, pct: pass ? 0.2 : 4, reasons: pass ? [] : ['360: pixel 4% > 1%'], failing: pass ? [] : ['quick-check'] });
   for (const d of ['content', 'blocks/cards', 'stardust']) mkdirSync(join(cwd, d), { recursive: true });
+  put('styles/styles.css', 'body{}'); put('blocks/cards/cards.js', ''); put('blocks/other/other.css', 'i{}'); put('content/fragments/note.html', '<p>note</p>');
   for (const n of ['a', 'b']) writeFileSync(join(cwd, `content/${n}.html`), doc(n));
   writeFileSync(join(cwd, 'stardust/state.json'), JSON.stringify({ pages: ['a', 'b', 'c'].map((slug) => ({ slug, type: 't', url: `https://x.test/${slug}` })) }));
   try {
@@ -73,11 +82,15 @@ await check('records what is live and checked, and names what is left', async ()
     live.add('/b'); verdict([row('a', true), row('b', false)]); r = await run(); assert.equal(status().b, 'failed', r.out); assert.match(r.out, /failed: 1 — \/b/);
     verdict([row('a', true), row('b', true)]); r = await run(); assert.deepEqual(status(), { a: 'verified', b: 'verified' }, r.out);
     assert.equal(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/optimize/scorecard.json'), 'utf8')).current.severity.P1, 0, r.out);
-    assert.match(r.out, /note — the live host was not compared: no --preview/);
+    assert.match(r.out, /note — the live host was not compared: no --preview/); assert.deepEqual(r.out.match(/^left — .*$/gm), ['left — no document: 1 — c'], r.out);
+    // changed after the last check: named without another check. The records' own copies and lists, and a block no page has, are no change
+    const since = async (f, t) => { const was = readFileSync(join(cwd, f), 'utf8'); put(f, t); const x = await run(); put(f, was); return (/changed since it was checked[^\n]*: (\d+ — .*)/.exec(x.out) || [])[1]; };
+    assert.equal(await since('blocks/other/other.css', 'i{color:red}'), undefined); assert.equal(await since('styles/styles.css', 'body{margin:0}'), '2 — /a, /b');
+    assert.equal(await since('blocks/cards/cards.js', '//'), '2 — /a, /b'); assert.equal(await since('content/fragments/note.html', '<p>new</p>'), '2 — /a, /b'); assert.equal(await since('content/b.html', doc('b2')), '1 — /b');
     const pre = createServer((q, x) => { const p = q.url.split('?')[0]; const css = p.startsWith('/blocks/'); x.statusCode = live.has(p) || css ? 200 : 404; x.end(css ? 'a{}' : live.has(p) ? doc(p === '/b' ? 'b, reworded,' : p.slice(1)) : 'none'); });
-    await new Promise((ok) => { pre.listen(0, '127.0.0.1', ok); }); writeFileSync(join(cwd, 'blocks/cards/cards.css'), 'a{}');
+    await new Promise((ok) => { pre.listen(0, '127.0.0.1', ok); }); put('blocks/cards/cards.css', 'a{}'); for (const f of ['styles/styles.css', 'blocks/cards/cards.js', 'blocks/other/other.css']) rmSync(join(cwd, f)); put('styles/styles.css', 'a{}'); verdict([row('a', true), row('b', true)]);
     try { r = await run('--preview', `http://127.0.0.1:${pre.address().port}`); } finally { pre.close(); }
-    assert.equal(r.code, 2, r.out); assert.match(r.out, /another version than the one judged, publish again: 1 — \/b/); assert.match(r.out, /push: 1 — blocks\/cards\/cards\.css \(answers 404\)/); assert.doesNotMatch(r.out, /publish again: .*\/a/);
+    assert.equal(r.code, 2, r.out); assert.match(r.out, /another version than the one judged, publish again: 1 — \/b/); assert.match(r.out, /push: 2 — blocks\/cards\/cards\.css \(answers 404\), styles/); assert.doesNotMatch(r.out, /publish again: .*\/a/);
   } finally { server.close(); rmSync(cwd, { recursive: true, force: true }); }
 });
 console.log(failed ? `\nrecord-delivery: ${failed} check(s) failed` : '\nrecord-delivery: all checks passed'); process.exit(failed ? 1 : 0);

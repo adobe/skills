@@ -13,6 +13,8 @@
  * and footer included, the page indexes, the redirects and the code files. What differs has to be published or pushed.
  * On the preview host the pictures named in each page's head are opened too (og:image, twitter:image, icons): one that does not
  * answer, or answers with something that is no picture, is left, and so is a picture file in the repository that is none.
+ * Every page has to be, now, what its last check judged: one whose document, blocks or shared code (styles, scripts, fonts, head, menu, footer,
+ * fragments) changed since is left, until a check without --only judged it or found that it draws the same.
  * A file the live host still has in its cache from before a push is a note, not a gap: it goes by itself within two hours.
  * Run it as often as you like: it reads the documents and the check again each time.
  * Prints what is left, one line per gap, failed pages first: a failed page stays failed until it passes the check; then the notes. Exit 0 nothing left, 2 something is, 1 error.
@@ -29,6 +31,15 @@ const OUT = 'stardust/rollout'; const CHECK = 'stardust/replica/gates/check/summ
 const MAX_PCT = 1; // check-once's bar
 const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
 
+/** A script of the replica skill, from the plugin or from the project's copy. */
+const replica = (f) => import([`../../replica/scripts/${f}`, `../replica/${f}`].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
+/** The check's table, each page marked that is not, now, what passed: whatever the last check itself said, for the change can be younger. */
+async function checkedNow() {
+  const checked = readJson(CHECK); if (!checked || !checked.rows) return checked;
+  const [{ changedSince }, gateAll] = [await replica('check-once.mjs'), await replica('gate-all.mjs')];
+  const older = new Set(changedSince(checked.rows.filter((r) => r.pass), { gateAll, coverage: readJson(join(OUT, 'coverage/pages.json')) }));
+  return { ...checked, rows: checked.rows.map((r) => ({ ...r, older: older.has(r.slug) })) };
+}
 /** What still stands between this delivery and done. Pure. */
 export function gaps({ pages = [], checked = null, p1 = null, noDocument = [] }) {
   const by = (s) => pages.filter((p) => p.delivery.status === s).map((p) => p.path); const out = [];
@@ -39,7 +50,7 @@ export function gaps({ pages = [], checked = null, p1 = null, noDocument = [] })
   const seen = new Set(((checked && checked.rows) || []).map((r) => r.slug));
   line('not checked', pages.filter((p) => !seen.has(p.slug)).map((p) => p.path));
   line('not checked at every width', ((checked && checked.rows) || []).filter((r) => (r.unchecked || []).length).map((r) => `${r.path || r.slug} (${r.unchecked.join(', ')})`));
-  line('checked before the code changed (check-once.mjs without --only)', ((checked && checked.rows) || []).filter((r) => r.older).map((r) => r.path || r.slug));
+  line('document or code changed since it was checked (check-once.mjs without --only: a page that draws the same only gets its record moved)', ((checked && checked.rows) || []).filter((r) => r.older).map((r) => r.path || r.slug));
   const bar = checked && checked._provenance && checked._provenance.threshold;
   if (bar > MAX_PCT) out.push(`checked at ${bar} % instead of ${MAX_PCT} %: run check-once.mjs again without --threshold`);
   line('live, not verified', by('deployed'));
@@ -103,7 +114,7 @@ async function liveAsJudged({ preview, live, content, paths }) {
   const bytes = async (url) => { const r = await send(url, { redirect: 'follow' }); return { status: r.status, body: r.status === 200 ? Buffer.from(await r.arrayBuffer()) : null }; };
   const docs = existsSync(content) ? readdirSync(content, { recursive: true }).filter((f) => f.endsWith('.html')).map((f) => `/${f.split(/[\\/]/).join('/')}`.replace(/\.html$/, '').replace(/\/index$/, '/')) : [];
   const indexes = existsSync('helix-query.yaml') ? [...readFileSync('helix-query.yaml', 'utf8').matchAll(/^\s*target:\s*["']?(\/[^\s"'#]+)/gm)].map((m) => (m[1].endsWith('.json') ? m[1] : `${m[1]}.json`)) : [];
-  const { lateCode } = await import(['../../replica/scripts/check-once.mjs', '../replica/check-once.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
+  const { lateCode } = await replica('check-once.mjs');
   const like = (r) => (r.status ? { ok: () => r.status >= 200 && r.status < 300, status: () => r.status, body: async () => Buffer.from(await r.arrayBuffer()) } : null);
   const late = await lateCode({ request: { get: async (u) => like(await send(u)), post: async (u, o) => like(await send(u, { method: 'POST', headers: o.headers })) } }, live, 15000);
   const same = await compareHosts({ preview, live, docs: [...paths, ...docs], indexes, late, get, pages: paths, bytes });
@@ -142,7 +153,7 @@ async function main() {
   const o = run('optimize.mjs', ['--base', live, '--all'], [0, 1]);
   run('assemble.mjs', []);
   const p1 = ((readJson(join(OUT, 'optimize/scorecard.json')) || {}).current || {}).severity?.P1 ?? null;
-  const left = gaps({ pages: coverage(), checked: readJson(CHECK), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
+  const left = gaps({ pages: coverage(), checked: await checkedNow(), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
   const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
   if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map((p) => p.path) }); left.push(...same.gaps); notes = same.notes; }
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;

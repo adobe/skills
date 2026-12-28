@@ -739,6 +739,22 @@ function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the pag
   return { same: gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort()), p, w, file, px, key, build, look: r.look, rewritten: r.doc && doc ? r.doc !== doc : d.key['page content'] !== now['page content'] };
 }
 /**
+ * The pages that are not, now, what their pass was given for: their document, the shared code or one of their blocks changed since. No
+ * browser: whether such a change touches a page is what a check finds out. `rows` = page records or rows of summary.json. The key of a pass is read
+ * without the parts the delivery records add by themselves: the copy of the document and the blocks they list. → [slug]
+ */
+export function changedSince(rows, { gateAll, coverage = null, stage = 'published' }) {
+  const all = gateAll.localInputs({ stage, coverage }); const own = gateAll.localInputs({ stage });
+  return rows.filter((x) => {
+    const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return true;
+    const doc = gateAll.digest(readFileSync(f, 'utf8')); const [now, needed] = [a, b].map((i) => { const { 'page content': _, ...code } = gateAll.inputEntries(i); return code; });
+    return Object.entries(x.widths || {}).some(([w, r]) => {
+      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt) return true;
+      const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); return was.some(([k, v]) => now[k] !== v) || Object.keys(needed).some((k) => !(k in d.key));
+    });
+  }).map((x) => x.slug);
+}
+/**
  * A page that passed is due again when its content, its code or its host changed. Most such changes do not touch it. It is loaded
  * at every width: where it draws exactly what it drew when it passed (lookInPage), its picture stands and only its record is moved
  * to the new code; the text, links and overflow of this load are judged as always. Anything else is photographed.
@@ -1188,12 +1204,9 @@ async function check(o) {
 
   // a check with --only does not judge the pages whose shared code it saw change: they are named, and record-delivery does not take them as checked
   if (o.only && o.stage !== 'prototype') {
-    const entries = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) });
-    for (const p of pagesOf({ ...o, only: null }, gateAll).pages) {
-      const x = readJson(pageFile(p.slug)); if (!x || pages.some((r) => r.slug === p.slug) || !Object.values(x.widths || {}).some((r) => r.pass || r.owed)) continue;
-      const local = entries(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); const build = buildOf(p); const doc = docOf(build);
-      if (!now || !Object.keys(x.widths).every((w) => (recordOf(o, { p, w: Number(w), prev: x, now, build, gateAll, doc }) || {}).same)) older.add(p.slug);
-    }
+    const others = pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => !pages.some((r) => r.slug === p.slug)).map((p) => ({ p, x: readJson(pageFile(p.slug)) })).filter(({ x }) => x && Object.values(x.widths || {}).some((r) => r.pass || r.owed));
+    for (const slug of changedSince(others.map(({ x }) => x), { gateAll, coverage: readJson(o.coverage) })) older.add(slug);
+    for (const { p, x } of others) if (x.build !== buildOf(p)) older.add(p.slug);
   }
   // 7. the detailed probes, on what was flagged. The verdicts are written already
   summarize();

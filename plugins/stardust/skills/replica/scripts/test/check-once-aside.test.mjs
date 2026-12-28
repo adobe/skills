@@ -26,7 +26,7 @@ await t.check('a page fails its three rounds; meanwhile shared styles change, an
 });
 await t.check('a check with --only names what it did not judge with the code of now, and the delivery is not done', async () => {
   style('.bad main{height:910px}.none{color:red}\n'); await since('--only', 'blog'); assert.match(r.out, /not checked with the code of now: index\. [^\n]*one check without --only, before you finish/); assert.deepEqual(rows().filter((x) => x.older).map((x) => x.slug), ['index']);
-  assert.match(gaps({ pages, checked: JSON.parse(t.get('stardust/replica/gates/check/summary.json')), p1: 0 }).join('\n'), /checked before the code changed[^\n]*: 1 — \/index/);
+  assert.match(gaps({ pages, checked: JSON.parse(t.get('stardust/replica/gates/check/summary.json')), p1: 0 }).join('\n'), /changed since it was checked[^\n]*: 1 — \/index/);
 });
 await t.check('its --again fails: it holds nobody up any more, the owed actions are used', async () => {
   const used = await since('--again'); assert.ok(['blog', 'index'].every((x) => used.includes(x)), r.out); assert.equal(t.file('bad').again, true); assert.equal(t.record('bad').pass, false); assert.equal(t.record('blog').pass, true, r.out); assert.equal(t.record('index').pass, true);
