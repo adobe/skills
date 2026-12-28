@@ -564,7 +564,7 @@ async function freeze(o) {
  * → { text, alts: names of pictures and controls, then the text of each link, button and cell, links: [{ text, href }], held: all text it has, hidden too }
  */
 export function shownInPage() {
-  const width = document.documentElement.clientWidth; const alts = []; const own = []; const links = []; const cut = (v) => /hidden|clip|scroll|auto/.test(v);
+  const width = document.documentElement.clientWidth; const alts = []; const own = []; const links = []; const touching = []; const cut = (v) => /hidden|clip|scroll|auto/.test(v);
   const forReaders = (e, cs, b) => (cs.clipPath && cs.clipPath !== 'none') || (cs.clip && cs.clip !== 'auto') || (b.width <= 1 && b.height <= 1 && cut(cs.overflowX));
   // up = what holds for the element around it: { reader, scroller, shut: the closed box it stands in }
   const read = (e, up) => {
@@ -574,18 +574,18 @@ export function shownInPage() {
     if (shut && (cs.position === 'fixed' || (cs.position === 'absolute' && !shut.contains(e.offsetParent)))) shut = null; // it stands outside the box that is closed
     if (!none && !/^inline$/.test(cs.display) && (cut(cs.overflowX) || cut(cs.overflowY)) && ((e.clientWidth || b.width) <= 2 || (e.clientHeight || b.height) <= 2)) shut = e;
     const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && (reader || (!shut && !beside));
-    const down = { reader, scroller: up.scroller || /scroll|auto/.test(cs.overflowX), shut }; let text = '';
+    const down = { reader, scroller: up.scroller || /scroll|auto/.test(cs.overflowX), shut }; let text = ''; let last = '';
     if (e.localName === 'br') return '\n'; if (e.localName === 'select') text = seen ? [...e.options].map((x) => x.text).join('\n') : '';
-    else for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) if (n.nodeType === 3) text += seen ? n.data : ''; else if (n.nodeType === 1) text += read(n, down);
+    else for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) { const t = n.nodeType === 1 ? read(n, down) : n.nodeType === 3 && seen ? n.data : ''; if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(t)) touching.push(last, t); if (t) last = t; text += t; }
     const at = (k) => e.getAttribute(k); const names = [at('alt'), at('aria-label'), at('title'), e.localName === 'input' && /^(submit|button)$/.test(e.type) ? e.value : ''].filter(Boolean); if (seen && names.length) alts.push(names.join('\n'));
-    // one by one too: neighbours without a space between them read as one word ("AboutNews")
+    // one by one too (`touching` as well): neighbours without a space between them read as one word ("AboutNews")
     if (text.trim() && /^(a|button|summary|label|li|th|td)$/.test(e.localName)) own.push(text);
     if (e.localName === 'a' && e.hasAttribute('href') && (seen || text.trim()) && e.getRootNode() === document) links.push(...[text, at('aria-label'), at('title'), (e.querySelector('img') || {}).alt].filter((t) => t && t.trim()).map((t) => ({ text: t, href: e.href })));
     return /^(inline|contents)/.test(cs.display) ? text : `\n${text}\n`;
   };
   const text = read(document.body, { reader: false, scroller: false, shut: null }); const held = []; const all = document.createTreeWalker(document.body, 4);
   while (all.nextNode()) if (all.currentNode.data.trim() && !/^(script|style|noscript|template)$/i.test(all.currentNode.parentElement.tagName)) held.push(all.currentNode.data);
-  return { text: [text, ...alts, ...own].join('\n'), alts: [...alts, ...own], links, held: held.join(' ') };
+  return { text: [text, ...alts, ...own, ...touching].join('\n'), alts: [...alts, ...own], links, held: held.join(' ') };
 }
 
 /** Load the build page once at one width: horizontal overflow and everything it shows. */
