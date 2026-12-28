@@ -11,6 +11,7 @@ site *do* now?".
 {
   "_provenance": { "writtenBy": "stardust:dynamics", "writtenAt": "<iso>" },
   "method": "one line: how features were fed / built",
+  "fixed": [ { "value": "2.7k shares", "on": "/path", "source": "where the live page gets it" } ],
   "features": [
     {
       "id": "contact-modal", "feature": "contact modal", "class": "M", "pages": 49,
@@ -68,6 +69,9 @@ while the typeahead returned 10 entries for a source answer of 3.
    the ones no feature names, and uses such a feature on the preview and on the published host, twice each. A service
    that refuses our address, and serves the source, is the owner's: the feature is not done and stands first in the
    report. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.
-7. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
+7. **A number that changes is not text.** What the live page changes by itself (a share count, places left) is loaded, or
+   it stands in `fixed` and the owner reads that it gets old. The replay compares the frozen looks of each page and fails
+   one that is in neither; it cannot see a number of one digit, one hidden at a width, or a price or date that changes by the day.
+8. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
    is honest about what runs.
-8. **Re-run after every phase** and before the final report. The check is read-only.
+9. **Re-run after every phase** and before the final report. The check is read-only.

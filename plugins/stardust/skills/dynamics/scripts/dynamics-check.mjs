@@ -48,6 +48,10 @@
  *                  security rules, no answer. When the service itself refuses our address, and serves the source, the row says OWNER: not done,
  *                  first in the report with what to allow, and the exit code does not count it. Third-party pictures, fonts and style sheets
  *                  are not looked at
+ *   --require-operated   numbers the live page changes by itself: the same text with other digits, or no number, in another frozen look (replica/gates). Each is
+ *                  loaded here by a feature with a check on that page, or named in parity.json's own list `fixed: [{ value, on: "/path",
+ *                  source }]`, which the report gives to the owner; else it FAILS. Not found: a number equal in all looks or of one digit, one
+ *                  hidden at a width, a price or date that changes by the day
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
  *                  recorded here — at least one expectation): a result includes expectIncludes; the result COUNT
@@ -82,6 +86,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
+import { changing, judgeChanging, looksOf } from './changing.mjs';
 import { arg, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -551,7 +556,10 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   if (!from) fail('old-address', 'the source is not known: --source <url>, or site.originUrl in stardust/state.json');
   if (!paths.length) fail('every-page', 'no page list: stardust/state.json names no pages');
   const on = (o, round) => ({ where: o === live ? 'live' : 'preview', round }); const seen = results.flatMap((r) => (r.asked || []).map((x) => ({ ...x, ...on(origin, 1) })));
-  const look = await lookAtPages({ origin, paths, authHeader, headed, ...watch }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
+  const looked = (state.pages || []).filter((p) => p.url && p.slug && !p.duplicateOf).map((p) => ({ path: herePath(p.url), looks: looksOf('stardust/replica/gates', p.slug) })).filter((p) => p.looks.length > 1).map((p) => ({ path: p.path, values: changing(p.looks) })); const pages = looked.filter((p) => p.values.length);
+  const look = await lookAtPages({ origin, paths, authHeader, headed, ...watch, keep: pages.map((p) => p.path) }); const fixed = parity?.fixed || [];
+  results.push(...judgeChanging({ pages: pages.map((p) => ({ ...p, html: look.documents.get(p.path) })), features: parity?.features, fixed }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  results.push({ feature: 'numbers that change', type: 'looks-compared', pass: true, thirdParty: '', ms: 0, detail: `${looked.length} page(s) with two or more frozen looks, ${pages.length} with a changing number. NOT SEEN, look yourself: a number equal in all looks or of one digit, one hidden at a width, a price or date that changes by the day` }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
   if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
   const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
   const uses = sourceUses('stardust/current/pages'); const owners = (r) => { const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
@@ -570,9 +578,10 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
 }
 
 /** The report's part for the owner, services that refuse our address first. Pure. */
-export function ownerPart(results) {
-  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); if (!l.length) return [];
-  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`), ''];
+export function ownerPart(results, fixed = []) {
+  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); if (!l.length && !fixed.length) return [];
+  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
+    ...fixed.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
 }
 
 /* ---------------------------------------------------------------- cli ---- */
@@ -607,7 +616,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const md = [
     `# Dynamics parity check — ${origin} — ${new Date().toISOString()}`, '',
     `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}. Flows, not presence.`, '',
-    ...ownerPart(results),
+    ...ownerPart(results, parity?.fixed),
     '| feature | class | status | check | result | detail | third-party requests |', '|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${r.pass ? 'PASS' : r.owner ? 'OWNER' : 'FAIL'} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
     '', '## Features without checks', '',

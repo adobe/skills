@@ -171,6 +171,11 @@ such host and tries it on both of our hosts; nothing may come from the source's 
 that refuses our address is the owner's: write `dynamics-report.md`'s part "For the owner" at the top of what the owner
 has to do in your report, and never call that feature done.
 
+**A number the live page changes is not text.** A share count, places left, a price or a date of today: load it from where
+the live page gets it, or type it and name it in `parity.json`'s `fixed: [{ value, on, source }]`, for the owner. The
+check finds the ones that differ between the live pictures; numbers of one digit, and prices and dates that change by the
+day, only you can see.
+
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
 that has no endpoint yet gets `form-flow` with `sends: false` and what it says then, and is marked `interim`.

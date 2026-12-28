@@ -127,16 +127,16 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
   return rows;
 }
 
-/** Every page once, scrolled to its end: what it asks of other hosts, and what of the source's address it names. → { seen, closed: ['/path (404)', …] } */
-export async function lookAtPages({ origin, paths, authHeader = null, ours, source = null, headed = false }) {
-  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const closed = []; const queue = [...paths];
+/** Every page once, scrolled to its end: what it asks of other hosts, and what of the source's address it names. keep: pages whose document is wanted. → { seen, closed: ['/path (404)', …], documents: Map path → html } */
+export async function lookAtPages({ origin, paths, authHeader = null, ours, source = null, headed = false, keep = [] }) {
+  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const documents = new Map(); const closed = []; const queue = [...paths];
   try {
     await Promise.all(Array.from({ length: 3 }, async () => {
       const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); await attachOriginAuth(ctx, origin, authHeader); const take = await watchOutside(ctx, { ours, source });
       while (queue.length) {
         const path = queue.shift(); const page = await ctx.newPage(); let named = [];
         try {
-          const r = await goto(page, origin + path, { waitUntil: 'load', timeout: 60000 }); if (!r || !r.ok()) closed.push(`${path} (${r ? r.status() : 'no answer'})`);
+          const r = await goto(page, origin + path, { waitUntil: 'load', timeout: 60000 }); if (!r || !r.ok()) closed.push(`${path} (${r ? r.status() : 'no answer'})`); else if (keep.includes(path)) documents.set(path, await r.text());
           await page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await new Promise((k) => { setTimeout(k, 60); }); } });
           await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}); named = await page.evaluate(namedInPage);
         } catch (e) { closed.push(`${path} (${String(e.message).split('\n')[0].slice(0, 80)})`); }
@@ -144,5 +144,5 @@ export async function lookAtPages({ origin, paths, authHeader = null, ours, sour
       }
     }));
   } finally { await browser.close().catch(() => {}); }
-  return { seen, closed };
+  return { seen, closed, documents };
 }
