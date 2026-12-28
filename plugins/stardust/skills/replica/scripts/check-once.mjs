@@ -68,7 +68,7 @@ freeze: capture the live side of every page of state.json at every width, one ca
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen. A width that shows a text the
   other widths of the page do not, or lacks one, is loaded again, ${AGAIN_MAX} times at most (check/frozen-again.json), before the page is judged
 recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference;
-  when they disagree a third capture decides. Without <slug>: every page × width that failed and has not had its second
+  when they disagree a third capture decides. Its actions are recorded again only where one of ours fails. Without <slug>: every page × width that failed and has not had its second
   look. check does it by itself, after it has measured, where a page fails again: call it only when a difference looks like
   the live page's own.
   Rows that differ are masked (at most ${MASK_MAX} % of the page) from then on; strings the live page no longer shows stop counting; a page
@@ -1197,7 +1197,7 @@ async function checkNow(o) {
       }
       const ref = referenceOf(o, slug, w);
       const result = () => { const r = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) }; return wants(w) && !compared && r.pass ? owe(r, acts.get(`${slug} ${w}`) === 'none' ? UNRECORDED : OWED) : r; }; let now = result();
-      if (ref && ref.pending && lookAgain(old) && lookAgain(now)) { // it failed before, and still does: not without a second look
+      if (needsLook(ref, now) && lookAgain(old) && lookAgain(now)) { // it failed before, and still does: not without a second look
         if (!again) { wait.push(w); page.widths[w] = { ...now, look: old.look, fails: old.fails || 0 }; continue; }
         if (read && !read.reference) { read.reference = NO_LOOK; now = result(); }
       }
@@ -1242,7 +1242,7 @@ async function checkNow(o) {
     await shootAll(); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
     // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
     await waitForLooks(out); const release = holdLooks(out); const moved = [];
-    try { await Promise.all(wait.map((w) => lookLane(async () => { if (!(referenceOf(o, slug, w) || {}).pending) { moved.push(w); return; } const changed = await look({ ...o, slug, width: w }); looked.push(changed); if (changed) moved.push(w); }))); } finally { release(); }
+    try { await Promise.all(wait.map((w) => lookLane(async () => { if (!needsLook(referenceOf(o, slug, w), (readJson(pageFile(slug)) || { widths: {} }).widths[w])) { moved.push(w); return; } const changed = await look({ ...o, slug, width: w }); looked.push(changed); if (changed) moved.push(w); }))); } finally { release(); }
     await shoot(moved); await judge(slug, { prev, got, again: true });
   };
   await Promise.all(order.map((slug) => judgeAll(slug).finally(() => { for (const w of o.widths) ended(slug, w); })));
@@ -1335,7 +1335,7 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 }
 
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
-export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).some((p) => p.kind !== 'smoothing') || ((r.actions || {}).problems || []).some((p) => !p.on)); } // a header's fault is looked at again on the page that lists it
+export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).some((p) => p.kind !== 'smoothing') || actionFails(r)); } // a header's fault is looked at again on the page that lists it
 const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
 /** How often a page was judged after a change of its content or code, the first time included. Pure. */
 export const roundsOf = (page) => page.rounds ?? Math.max(0, ...Object.values(page.widths || {}).map((r) => r.fails || 0));
@@ -1379,12 +1379,16 @@ export function badReference(base) {
   if (base.stable === false) return 'the live reference was frozen although the page was unstable: delete its baseline.json and run check-once.mjs freeze';
   return (base.variableShare || 0) > MASK_MAX ? `${base.variableShare} % of the live page is masked, more than ${MASK_MAX} %: list it for the owner` : null;
 }
-/** The page's reference at one width: { dir, base, pending } — pending = one capture, never looked at again. */
+/** The page's reference at one width: { dir, base, pending, picturesOnly } — pending = one capture, never looked at again; picturesOnly = looked at again, its actions not. */
 function referenceOf(o, slug, w) {
   const dir = referenceDirs(o, slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
   const base = dir && readJson(join(dir, 'baseline.json'));
-  return base ? { dir, base, pending: base.captures === 1 && !existsSync(join(dir, 'rechecks.json')) } : null;
+  const looks = dir && readJson(join(dir, 'rechecks.json'));
+  return base ? { dir, base, pending: base.captures === 1 && !looks, picturesOnly: !!looks && looks.length > 0 && looks.every((x) => x.actions === false) } : null;
 }
+const actionFails = (r) => (((r || {}).actions || {}).problems || []).some((p) => !p.on);
+/** Has this failure still to wait for a look at the live page? One for its picture and texts; one with the actions, when an action fails and no look had them. */
+export function needsLook(ref, r) { return !!ref && (ref.pending || (ref.picturesOnly && actionFails(r))); }
 const lockOf = (out) => join(out, 'recheck.lock');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** Is another process replacing references? A stopped one leaves its lock, and its number may be another program's by now. */
@@ -1402,7 +1406,7 @@ async function waitForLooks(out) {
 function looksDue(o) {
   const dir = join(outDir(o), 'pages'); if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter((p) => p && (!o.only || o.only.includes(p.slug)))
-    .flatMap((p) => Object.entries(p.widths || {}).filter(([w, r]) => o.widths.includes(Number(w)) && lookAgain(r) && (referenceOf(o, p.slug, w) || {}).pending).map(([w]) => ({ slug: p.slug, width: Number(w) })));
+    .flatMap((p) => Object.entries(p.widths || {}).filter(([w, r]) => o.widths.includes(Number(w)) && lookAgain(r) && needsLook(referenceOf(o, p.slug, w), r)).map(([w]) => ({ slug: p.slug, width: Number(w) })));
 }
 let holds = 0; let beat = null;
 /** Tells other checks of the project that references may change, until the function it returns is called. */
@@ -1429,7 +1433,8 @@ async function recheck(o) {
   const R = await import(pathToFileURL(join(HERE, 'reference.mjs')).href);
   const now = join(dir, 'recheck'); const third = join(dir, 'recheck-3'); const drop = () => [now, third].forEach((x) => rmSync(x, { recursive: true, force: true }));
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
-  const acts = ACTION_WIDTHS.includes(w); const second = join(dir, 'actions-2');
+  // using every action again takes as long as the picture: only where one of ours fails, and for a page that becomes the new reference
+  let acts = ACTION_WIDTHS.includes(w) && actionFails(r); const second = join(dir, 'actions-2'); const keep = (from) => { if (actionRecord(join(from, 'actions'))) { rmSync(second, { recursive: true, force: true }); renameSync(join(from, 'actions'), second); } };
   const capture = async (into, extra = []) => {
     rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
     const c = await browseLive(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...extra]));
@@ -1437,7 +1442,7 @@ async function recheck(o) {
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
   await capture(now, acts ? ['--actions'] : []);
-  if (actionRecord(join(now, 'actions'))) { rmSync(second, { recursive: true, force: true }); renameSync(join(now, 'actions'), second); }
+  keep(now);
   const a = compare(dir, now);
   const snap = readJson(join(now, 'live-snapshot.json')); const seen = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null; const items = seen && whole(seen, snap.dom);
   const visible = items ? haystack(items.filter((x) => x.state === 'visible').map((x) => x.text).join('\n')) : null;
@@ -1447,12 +1452,13 @@ async function recheck(o) {
   const gone = visible ? [...(r.missing || []).filter((m) => !shows(visible, m.text)), ...(fresh ? (r.content || []).filter((p) => !still(p)) : [])].map((m) => m.text) : [];
   const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
-    await capture(third);
+    const late = ACTION_WIDTHS.includes(w) && !acts; await capture(third, late ? ['--actions'] : []);
     if (!compare(now, third).stable) {
       const old = compare(dir, third).stable; drop();
       if (!old) throw new Error(`${o.slug} ${w}: three captures of the live page, three different pages: list it for the owner`);
       Object.assign(d, { action: 'same', variable: base.variable || [] }); gone.length = 0;
     } else if (log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { drop(); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
+    if (d.action === 'replace' && late) { keep(third); acts = true; }
   }
   // Some live pages load in one of two layouts, at one width only (rows 30 px tighter, by chance): two looks that agree do not rule that
   // out. When the height is what fails, up to MORE_LOOKS more; one that has the build's height is a page visitors get. Not where it is wrong at
@@ -1471,7 +1477,7 @@ async function recheck(o) {
   if (d.action === 'mask' && share > MASK_MAX) { drop(); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
   if (d.action === 'mask') writeJson(join(dir, 'baseline.json'), { ...base, variable: d.variable, maskArg: R.maskArg(d.variable), noiseFloor: Math.max(base.noiseFloor || 0, a.noiseFloor), variableShare: share });
   if (gone.length && !['replace', 'state'].includes(d.action)) { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
-  writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone }]);
+  writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone, actions: acts }]);
   drop();
   if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it${((r.actions || {}).problems || []).length ? '. Its actions count where both looks at the live page say the same' : ''}`); return 2; }
   // the pictures taken from the old reference go; check measures the page again

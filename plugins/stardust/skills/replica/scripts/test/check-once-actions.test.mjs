@@ -56,6 +56,14 @@ const before = f.loads.live; const again = await f.freeze();
 await check('freeze then records them in one load and leaves the reference as it is', () => { assert.equal(again.code, 0, again.out); assert.match(again.out, /3 already there, the actions of 1 recorded now/); assert.equal(f.loads.live, before + 1); assert.deepEqual(bytes(), was); });
 const whole = await f.run(); await check('and the page passes', () => assert.equal(whole.code, 0, whole.out));
 
+// a picture that fails twice, then an action: the live page is looked at once for each
+const CARD = f.get('styles/styles.css'); const had = f.loads.live; f.put('styles/styles.css', `${CARD}.build.shop main div{background:#fcc!important}\n`); await f.run('--only', 'shop'); f.put('styles/styles.css', `${CARD}.build.shop main div{background:#fdd!important}\n`); const drawn = await f.run('--only', 'shop'); const n4 = f.loads.live;
+await check('only the picture fails: the second look leaves the actions alone', () => { assert.equal(drawn.code, 2, drawn.out); assert.match(f.record('shop').reasons.join(), /^pixel/, drawn.out); assert.equal(n4, had + 1); assert.throws(() => f.get(`${G}/all-1440/shop/actions-2/record.json`), /ENOENT/); });
+f.put('styles/styles.css', CARD); const back = await f.run(); await check('the picture is repaired: the page passes', () => assert.equal(back.code, 0, back.out));
+f.put('scripts/scripts.js', JS.replace('x.nextElementSibling.hidden = !x.nextElementSibling.hidden;', "if (!/shop/.test(x.textContent)) x.nextElementSibling.hidden = !x.nextElementSibling.hidden;")); const later = await f.run('--only', 'shop'); await f.run('--only', 'shop');
+await check('then an action fails: one more look, with the actions, and no other', () => { assert.equal(later.code, 2, later.out); assert.match(later.out, /action "Opening hours shop" does nothing/); assert.equal(f.loads.live, n4 + 1, later.out); assert.ok(json(`${G}/all-1440/shop/actions-2/record.json`)); assert.deepEqual(json(`${G}/all-1440/shop/rechecks.json`).map((x) => x.actions), [false, true]); });
+f.put('scripts/scripts.js', JS); const right = await f.run(); await check('repaired: every page passes', () => assert.equal(right.code, 0, right.out));
+
 // ours has the header first on another page than the live site: the home page is not part of this check
 for (const s of slugs) { rmSync(join(f.cwd, G, 'all-1440', s, 'actions-here'), { recursive: true, force: true }); rmSync(join(f.cwd, G, 'check/pages', `${s}.json`)); } f.put('content/nav.html', NAV.replace('/boats', '/ships')); const looks = f.loads.live; const two = await f.run('--only', 'blog,shop');
 await check('a header fault is listed on the page whose menus were used, the other one names that page and fails too', () => {
