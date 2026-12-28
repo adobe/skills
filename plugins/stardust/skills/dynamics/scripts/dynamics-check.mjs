@@ -18,7 +18,7 @@
  *   dynamics-report.json   the same results with _provenance
  * Progress lines go to stderr. Exit 0 when every check passed, 1 otherwise, 2 on usage or a setup error.
  *
- * Check types (* = required):
+ * Check types (* = required). Selectors and texts are read through open shadow roots:
  *   fetch-json     { url*, minRows?, expectKeys? }                 GET on the origin returns JSON with rows / keys
  *   dom-count      { path*, selector*, min* }                      ≥ min elements after settle
  *   click-dialog   { path*, trigger*, headingIncludes?, minWidth? } click opens a dialog; heading / width asserted; Escape closes it
@@ -33,6 +33,9 @@
  *                  of the newest one with another title and link; `set` overrides columns (a date, a category the page filters on),
  *                  `rows` is the path to the array when it is not `data`. Nothing is published. A typed list fails: it never
  *                  asks for the index. Also says how many entries the page has without JavaScript.
+ *   by-date        { path*, watch*, at*, gone*, comes*, from? }     a list that moves on with the calendar and has no control, on the source neither: the
+ *                  page is opened today (or with the clock at `from`) and with the clock at `at` ("2027-03-02T12:00:00Z"); the entry `gone` must be
+ *                  shown first and not then, `comes` then and not first, as on the source at these dates. When the list has a control here, another check must use it too
  *   --require-operated   every feature marked done or interim also says what updates it, `updates: { source, here }`:
  *                  "nobody" (a menu, a player), "author", or the index, sheet or API address. A list that updates itself on the
  *                  source and is typed here is not done; one with an address here needs a `new-entry` or `search-query` check
@@ -131,15 +134,31 @@ const DIALOG = 'dialog[open], [role=dialog]:not([hidden]), [aria-modal=true]';
  * are duplicates and fail. Pure — no browser, no network — so the unit test drives it directly.
  * Returns { pass, detail, reasons[] }.
  */
+/**
+ * Put into every page before its own scripts: reading THROUGH open shadow roots, where innerText, textContent and querySelectorAll stop. The checks' own
+ * selectors need no help: Playwright's locators go through.
+ */
+export function readDeep() {
+  const kids = (e) => [...(e.shadowRoot ? e.shadowRoot.children : []), ...e.children]; const drawn = (e) => !/^(style|script|template)$/.test(e.localName);
+  const els = (e) => [e, ...kids(e).flatMap(els)];
+  const inner = (e, read) => els(e).flatMap((x) => (x.shadowRoot ? [...x.shadowRoot.children].filter(drawn) : [])).map(read);
+  window.stardustRead = {
+    els,
+    /** what a visitor reads, shadow roots included */
+    text: (e) => [e.innerText || '', ...inner(e, (x) => (x.checkVisibility() ? x.innerText || '' : ''))].join('\n'),
+    /** textContent, shadow roots included */
+    content: (e) => [e.textContent || '', ...inner(e, (x) => x.textContent || '')].join(' '),
+  };
+}
 /** In the page: what the watched region shows now. */
-function readWatched(sel) {
-  const el = document.querySelector(sel); if (!el) return null;
+function readWatched(el) {
+  const kids = (e) => [...(e.shadowRoot ? e.shadowRoot.children : []), ...e.children];
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-  const all = [el, ...el.querySelectorAll('*')].slice(0, 4000); const origin = el.getBoundingClientRect();
+  const all = window.stardustRead.els(el).slice(0, 4000); const origin = el.getBoundingClientRect();
   return {
-    text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
-    children: Math.max(...all.map((e) => [...e.children].filter(seen).length)),
-    places: all.filter((e) => e.children.length === 0 || e.parentElement === el).slice(0, 200).map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.left - origin.left)},${Math.round(r.top - origin.top)},${Math.round(r.width)},${Math.round(r.height)}`; }).join(' '),
+    text: window.stardustRead.text(el).replace(/\s+/g, ' ').trim(),
+    children: Math.max(...all.map((e) => kids(e).filter(seen).length)),
+    places: all.filter((e) => kids(e).length === 0 || e.parentElement === el).slice(0, 200).map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.left - origin.left)},${Math.round(r.top - origin.top)},${Math.round(r.width)},${Math.round(r.height)}`; }).join(' '),
     state: all.map((e) => ['aria-expanded', 'aria-selected', 'aria-hidden', 'aria-current', 'open', 'hidden'].map((a) => (e.hasAttribute(a) ? `${a}=${e.getAttribute(a)}` : '')).join('')).join('|'),
   };
 }
@@ -155,6 +174,17 @@ export function judgeChange(before, idle, after, { expectIncludes, minAdded } = 
   if (expectIncludes && !after.text.toLowerCase().includes(String(expectIncludes).toLowerCase())) reasons.push(`"${expectIncludes}" not shown`);
   if (minAdded && added < minAdded) reasons.push(`${added} added (min ${minAdded})`);
   return { pass: reasons.length === 0, detail: reasons.length ? reasons.join('; ') : `changed: ${changed.join(', ')}${added ? ` (${added > 0 ? '+' : ''}${added} children)` : ''}` };
+}
+
+/** The verdict of by-date. now, then: what the list shows today (or on the date `from`) and on the date `at`; used: another check of the feature uses it. Pure. */
+export function judgeByDate(now, then, { at: day, from = 'today', gone, comes } = {}, used = false) {
+  if (!now || !then) return { pass: false, detail: 'nothing matches watch' };
+  const has = (x, t) => x.text.replace(/\s+/g, ' ').toLowerCase().includes(String(t).replace(/\s+/g, ' ').toLowerCase()); const reasons = [];
+  if (!gone || !comes) reasons.push('gone and comes are missing: an entry of now that is over by then, and one that is shown only then');
+  if (gone && !has(now, gone)) reasons.push(`"${gone}" is not shown on ${from}`); if (gone && has(then, gone)) reasons.push(`"${gone}" is still shown on ${day}`);
+  if (comes && has(now, comes)) reasons.push(`"${comes}" is shown on ${from} already`); if (comes && !has(then, comes)) reasons.push(`"${comes}" is not shown on ${day}`);
+  if (now.controls && !used) reasons.push(`the list has ${now.controls} control(s): a check has to use them too`);
+  return { pass: reasons.length === 0, detail: reasons.length ? reasons.join('; ') : `on ${day} "${gone}" is gone and "${comes}" is there` };
 }
 
 /** Checks that look at a feature without using it. */
@@ -200,15 +230,14 @@ export function withTestEntry(json, { rows, set = {} } = {}) {
 // Two reads of the first matching <video>, 800 ms apart, after scrolling it to the viewport centre.
 // Null when the page has no such element.
 async function sampleVideo(page, selector) {
-  const read = () => page.evaluate((s) => {
-    const v = document.querySelector(s);
-    if (!v) return null;
+  const film = page.locator(selector).first();
+  const read = () => film.evaluate((v) => {
     const r = v.getBoundingClientRect();
     const visible = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)) / (r.height || 1);
     return { autoplay: v.hasAttribute('autoplay'), paused: v.paused, t: v.currentTime, readyState: v.readyState, visible: Math.round(visible * 100) / 100, src: (v.currentSrc || v.src || '').slice(0, 160) };
-  }, selector);
-  const found = await page.evaluate((s) => { const v = document.querySelector(s); if (v) v.scrollIntoView({ block: 'center' }); return !!v; }, selector);
-  if (!found) return null;
+  });
+  if (!await film.count()) return null;
+  await film.evaluate((v) => v.scrollIntoView({ block: 'center' }));
   await settle(1500);
   const a = await read();
   await settle(800);
@@ -302,7 +331,7 @@ const RUNNERS = {
   },
   async 'dom-count'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
-    const n = await page.evaluate((s) => document.querySelectorAll(s).length, c.selector);
+    const n = await page.locator(c.selector).count();
     await page.close();
     return { pass: n >= c.min, detail: `${n} × ${c.selector} (min ${c.min})`, thirdParty };
   },
@@ -322,7 +351,7 @@ const RUNNERS = {
       let seen = false;
       for (let i = 0; i < 12 && !seen; i += 1) {
         await page.evaluate((y) => window.scrollTo(0, y), i * 800); await settle(400);
-        seen = await page.evaluate(({ within, title, slug }) => [...document.querySelectorAll(within || 'body')].some((e) => e.innerText.toLowerCase().includes(title.toLowerCase()) || [...e.querySelectorAll(`a[href*="${slug}"]`)].some((x) => x.checkVisibility())), { within: c.within, ...TEST_ENTRY });
+        seen = await page.locator(c.within || 'body').evaluateAll((l, { title, slug }) => l.some((e) => window.stardustRead.text(e).toLowerCase().includes(title.toLowerCase()) || window.stardustRead.els(e).some((x) => x.matches(`a[href*="${slug}"]`) && x.checkVisibility())), TEST_ENTRY);
       }
       const html = await (await ctx.request.get(origin + c.path)).text(); const served = new Set(links.filter((l) => html.includes(`"${l}"`))).size;
       const plain = links.length ? ` · ${served} entr${served === 1 ? 'y' : 'ies'} without JavaScript` : '';
@@ -334,9 +363,9 @@ const RUNNERS = {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
     await page.click(c.trigger, { timeout: 8000 });
     await settle(1500);
-    const d = await page.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { width: Math.round(r.width), heading: (el.querySelector('h1,h2,h3,[class*="heading" i],[class*="title" i]')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80), fields: el.querySelectorAll('input,select,textarea').length, iframe: !!el.querySelector('iframe') }; }, DIALOG);
+    const dialog = page.locator(DIALOG); const d = await dialog.count() ? await dialog.first().evaluate((el) => { const r = el.getBoundingClientRect(); const { els, content } = window.stardustRead; const all = els(el).slice(1); const head = all.find((x) => x.matches('h1,h2,h3,[class*="heading" i],[class*="title" i]')); return { width: Math.round(r.width), heading: (head ? content(head) : '').replace(/\s+/g, ' ').trim().slice(0, 80), fields: all.filter((x) => x.matches('input,select,textarea')).length, iframe: all.some((x) => x.matches('iframe')) }; }) : null;
     let closed = null;
-    if (d) { await page.keyboard.press('Escape'); await settle(500); closed = await page.evaluate((sel) => !document.querySelector(sel), DIALOG); }
+    if (d) { await page.keyboard.press('Escape'); await settle(500); closed = await dialog.count() === 0; }
     await page.close();
     const okH = !c.headingIncludes || (d && d.heading.toLowerCase().includes(c.headingIncludes.toLowerCase())); const okW = !c.minWidth || (d && d.width >= c.minWidth);
     return { pass: !!d && okH && okW && closed !== false, detail: d ? `dialog ${d.width}px · heading "${d.heading}" · ${d.fields} fields${d.iframe ? ' · iframe' : ''} · Escape closes: ${closed}` : 'no dialog opened', thirdParty };
@@ -345,29 +374,42 @@ const RUNNERS = {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
     try {
       if (c.width) { await page.setViewportSize({ width: c.width, height: 900 }); await settle(600); }
-      const found = await page.evaluate((s) => { const el = document.querySelector(s); if (el) el.scrollIntoView({ block: 'center' }); return !!el; }, c.watch);
-      if (!found) return { pass: false, detail: `nothing matches watch ${c.watch}`, thirdParty };
+      const watch = page.locator(c.watch); const read = async () => (await watch.count() ? watch.first().evaluate(readWatched) : null);
+      if (!await watch.count()) return { pass: false, detail: `nothing matches watch ${c.watch}`, thirdParty };
+      await watch.first().evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await settle(600);
-      const before = await page.evaluate(readWatched, c.watch);
+      const before = await read();
       await settle(600);
-      const idle = await page.evaluate(readWatched, c.watch); // what moves without a click proves nothing
+      const idle = await read(); // what moves without a click proves nothing
       const trigger = page.locator(c.trigger).locator('visible=true').first();
       if (await trigger.evaluate(sendsForm, null, { timeout: 8000 })) return { pass: false, detail: `${c.trigger} sends a form: only form-flow presses it, it lets nothing out`, thirdParty };
       await trigger.click({ timeout: 8000 });
       await settle(1500);
-      const v = judgeChange(before, idle, await page.evaluate(readWatched, c.watch), c);
+      const v = judgeChange(before, idle, await read(), c);
       return { ...v, thirdParty };
     } finally { await page.close(); }
+  },
+  async 'by-date'(c, { ctx, origin, feature }) {
+    const [day, from] = [c.at, c.from].map((d) => (d ? new Date(d) : null)); if (!(day > 0) || (from && !(from > 0))) return { pass: false, detail: `at: "${c.at}"${c.from ? ` or from: "${c.from}"` : ''} is no date` };
+    const load = async (clock) => {
+      const page = await ctx.newPage(); if (clock) await page.clock.setFixedTime(clock);
+      try {
+        await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {}); await settle(1200); const watch = page.locator(c.watch); if (!await watch.count()) return null;
+        return await watch.first().evaluate((el) => ({ text: window.stardustRead.text(el), controls: window.stardustRead.els(el).filter((x) => x.matches('button, select, input, summary, [role=button], [role=tab]') && x.checkVisibility()).length }));
+      } finally { await page.close(); }
+    };
+    return judgeByDate(await load(from), await load(day), c, (feature?.checks || []).some((x) => ![...PASSIVE, 'by-date'].includes(x.type)));
   },
   async 'search-query'(c, { ctx, origin }) {
     const sep = c.path.includes('?') ? '&' : '?';
     const { page, thirdParty } = await openPage(ctx, origin, `${c.path}${sep}${c.param || 'q'}=${encodeURIComponent(c.term)}`);
     await page.waitForSelector(c.resultSelector, { timeout: 15000 }).catch(() => {});
-    const results = await page.evaluate(({ s, ts }) => [...document.querySelectorAll(s)].map((el) => {
+    const results = await page.locator(c.resultSelector).evaluateAll((l, ts) => l.map((el) => {
+      const { els, content } = window.stardustRead; const inside = (q) => els(el).slice(1).find((x) => x.matches(q));
       const squash = (x) => String(x || '').replace(/\s+/g, ' ').trim();
-      const t = ts ? el.querySelector(ts) : (el.matches('a, h1, h2, h3, h4') ? el : el.querySelector('h1, h2, h3, h4, [class*="title" i], a'));
-      return { title: squash((t || el).textContent), text: squash(el.textContent), href: el.getAttribute('href') || el.querySelector('a')?.getAttribute('href') || '' };
-    }), { s: c.resultSelector, ts: c.titleSelector || null });
+      const t = ts ? inside(ts) : (el.matches('a, h1, h2, h3, h4') ? el : inside('h1, h2, h3, h4, [class*="title" i], a'));
+      return { title: squash(content(t || el)), text: squash(content(el)), href: el.getAttribute('href') || inside('a')?.getAttribute('href') || '' };
+    }), c.titleSelector || null);
     await page.close();
     const { pass, detail } = compareSearchResults(results, c);
     return { pass, detail, thirdParty };
@@ -379,25 +421,25 @@ const RUNNERS = {
       const scope = c.form || 'form'; const press = () => page.click(`${scope} ${c.submit}`, { timeout: 8000 });
       lock.on(); await press();
       await settle(600);
-      const emptyStatus = await page.evaluate((s) => (document.querySelector(s)?.textContent || '').trim().slice(0, 80), c.statusSelector || `${scope} [class*="status" i], ${scope} [class*="error" i], ${scope} [aria-live]`);
+      const status = page.locator(c.statusSelector || `${scope} [class*="status" i], ${scope} [class*="error" i], ${scope} [aria-live]`); const emptyStatus = await status.count() ? await status.first().evaluate((e) => window.stardustRead.content(e).trim().slice(0, 80)) : '';
       const emptyPosted = sent.length;
-      const invalid = await page.evaluate((s) => !!document.querySelector(`${s} :invalid`), scope);
+      const invalid = await page.locator(`${scope} :invalid`).count() > 0;
       const emptyRefused = emptyPosted === 0 && (invalid || emptyStatus.length > 0);
       for (const [name, value] of Object.entries(c.fill || {})) {
         const sel = `${scope} [name="${name}"]`;
-        const kind = await page.evaluate((s) => { const el = document.querySelector(s); return el ? `${el.tagName.toLowerCase()}:${el.type || ''}` : ''; }, sel);
+        const field = page.locator(sel); const kind = await field.count() ? await field.first().evaluate((el) => `${el.tagName.toLowerCase()}:${el.type || ''}`) : '';
         if (kind.startsWith('select')) await page.selectOption(sel, String(value)).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel).catch(() => {}); else await page.fill(sel, String(value)).catch(() => {});
       }
       await press();
       await settle(2000);
-      const text = (await page.evaluate(() => document.body.innerText)).toLowerCase();
+      const text = (await page.evaluate(() => window.stardustRead.text(document.body))).toLowerCase();
       return { ...judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()) }, c), thirdParty };
     } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
   async 'video-plays'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
     if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
-    const iframe = await page.evaluate((s) => !!document.querySelector(s), c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe');
+    const iframe = await page.locator(c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe').count() > 0;
     const videoSel = c.videoSelector || 'video';
     const video = await sampleVideo(page, videoSel);
     let reduced = null;
@@ -453,7 +495,7 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 export async function replay({ origin, parity, contract = null, authHeader = null, headed = false }) {
   const features = featuresOf(parity, contract);
   const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); return c; };
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); return c; };
   const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = [];
   for (const f of features) {
@@ -462,7 +504,7 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       const runner = RUNNERS[c.type];
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
-      else { try { r = await runner(c, { ctx, origin, fresh }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      else { try { r = await runner(c, { ctx, origin, fresh, feature: f }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
       results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null });
       console.error(`[dynamics-check] ${r.pass ? 'PASS' : 'FAIL'} ${f.feature} · ${c.type} — ${r.detail}`);
     }

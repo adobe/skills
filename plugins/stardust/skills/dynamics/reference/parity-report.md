@@ -28,7 +28,7 @@ site *do* now?".
 ```
 
 Check types (closed set, all replayable): `fetch-json` · `dom-count` · `click-dialog` · `click-changes` ·
-`new-entry` · `search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
+`new-entry` · `by-date` · `search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
 `martech.md`) · `no-page-errors` — fields in the
 script header. A feature with no checks is listed under "features without checks" with its status
 and owner; `decided-out` rows belong there.

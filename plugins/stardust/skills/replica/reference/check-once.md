@@ -151,7 +151,9 @@ pictures beside it. Ours are in `actions-here/`.
 **Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a
 player), `author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry`
 check: it adds a made-up entry to that address's answer, in the browser only, and the page must show it. A list that
-updates itself on the source and is typed here is `interim`, with what the owner must provide.
+updates itself on the source and is typed here is `interim`, with what the owner must provide. A list that only moves on
+with the calendar gets a `by-date` check; a typed list without any behaviour is content, not a feature: leave it out. What
+has a control on the source is used through that control, whatever else it does.
 
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
