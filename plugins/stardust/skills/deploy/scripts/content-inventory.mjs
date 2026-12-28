@@ -74,11 +74,19 @@ export function inventory(args) {
   const probe = document.createElement('span');
   probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;font-size:48px';
   document.body.appendChild(probe);
-  const widthOf = (text, family, weight) => {
-    probe.style.fontFamily = family; probe.style.fontWeight = weight;
-    probe.textContent = text || 'Agw1996';
-    return Math.round(probe.getBoundingClientRect().width);
+  const measure = (el, text, family, weight) => {
+    el.style.fontFamily = family; el.style.fontWeight = weight;
+    el.textContent = text || 'Agw1996';
+    return Math.round(el.getBoundingClientRect().width);
   };
+  // A text that changes in the page makes the browser ask its rules again: with :has() rules several ms each time, minutes on a page with many texts.
+  // In a shadow root of its own no rule of the page is asked. What the page gives the probe is copied; where the two still differ, the probe in the page measures.
+  const shell = document.createElement('div'); shell.style.cssText = 'all:initial;position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;contain:strict;visibility:hidden';
+  const inner = probe.cloneNode(); shell.attachShadow({ mode: 'open' }).append(inner); document.body.appendChild(shell);
+  const given = getComputedStyle(probe);
+  for (const k of ['font-size', 'font-style', 'font-stretch', 'font-variant', 'font-feature-settings', 'font-variation-settings', 'font-kerning', 'font-optical-sizing', 'font-size-adjust', 'letter-spacing', 'word-spacing', 'text-transform', 'text-indent', 'text-rendering', 'direction', 'writing-mode', 'zoom', '-webkit-locale', 'box-sizing', 'min-width', 'max-width', 'padding-left', 'padding-right', 'border-left', 'border-right']) inner.style.setProperty(k, given.getPropertyValue(k));
+  const same = ['Agw1996', 'office waffle, tāva & “to” 50%'].every((t) => ['serif', 'monospace'].every((f) => measure(probe, t, f, '400') === measure(inner, t, f, '400')));
+  const widthOf = (text, family, weight) => measure(same ? inner : probe, text, family, weight);
   const namedFamily = (ff) => {
     const m = ff.match(/"([^"]+)"|'([^']+)'/);
     return (m && (m[1] || m[2])) || ff.split(',')[0].trim();
@@ -190,7 +198,7 @@ export function inventory(args) {
     else item.role = 'body';
     out.push(item);
   });
-  probe.remove();
+  probe.remove(); shell.remove();
   return { items: out, imgCount, consentText };
 }
 
