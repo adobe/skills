@@ -13,6 +13,9 @@
  * and footer included, the page indexes, the redirects and the code files. What differs has to be published or pushed.
  * On the preview host the pictures named in each page's head are opened too (og:image, twitter:image, icons): one that does not
  * answer, or answers with something that is no picture, is left, and so is a picture file in the repository that is none.
+ * The social picture of each page's document (the Image row of its metadata) is held against the captured page (stardust/current/pages/): the original
+ * names one = the row holds a picture; it names none = the row is there and empty. Without the row the platform names a picture of its own choice.
+ * Whether it is the same picture is not compared.
  * Every page has to be, now, what its last check judged: one whose document, blocks or shared code (styles, scripts, fonts, head, menu, footer,
  * fragments) changed since is left, until a check without --only judged it or found that it draws the same.
  * A file the live host still has in its cache from before a push is a note, not a gap: it goes by itself within two hours.
@@ -67,6 +70,32 @@ export function headPictures(html, base) {
   const head = html.split(/<body[\s>]/i)[0]; const at = (tag, n) => { const m = new RegExp(`\\s${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag); return m ? (m[1] ?? m[2]).replaceAll('&#x26;', '&').replaceAll('&amp;', '&').trim() : ''; };
   const urls = (head.match(/<(meta|link)\s[^>]*>/gi) || []).map((t) => (/^<link/i.test(t) ? (/icon/i.test(at(t, 'rel')) ? at(t, 'href') : '') : /^(og:image(:url|:secure_url)?|twitter:image(:src)?)$/i.test(at(t, 'property') || at(t, 'name')) ? at(t, 'content') : ''));
   return [...new Set(urls.filter((u) => u && !u.startsWith('data:')).map((u) => { try { const x = new URL(u, base); return /^\/(media_|default-meta-image)/.test(x.pathname) || /\.aem\.(live|page)$/.test(x.host) ? new URL(x.pathname + x.search, base).href : x.href; } catch { return null; } }).filter(Boolean))];
+}
+/** What the Image row of a document's metadata holds: 'picture' (or an address), 'empty', or null without the row. Pure. */
+export function imageRow(doc) {
+  const at = doc.search(/<div[^>]*class\s*=\s*["'](?:[^"']*\s)?metadata[\s"']/i); if (at < 0) return null;
+  const cell = /<div>\s*(?:<p>)?\s*image\s*(?:<\/p>)?\s*<\/div>\s*<div>([\s\S]*?)<\/div>/i.exec(doc.slice(at)); if (!cell) return null;
+  return /<img\s[^>]*src\s*=\s*["'][^"']/i.test(cell[1]) || cell[1].replace(/<[^>]+>|&nbsp;/g, '').trim() ? 'picture' : 'empty';
+}
+/** What is wrong with a page's social picture, or null. `named`: the original names one. Pure. */
+export function socialFault(named, doc) {
+  const row = imageRow(doc);
+  if (named) return row === 'picture' ? null : `the original names one, the Image row ${row ? 'is empty' : 'is missing'}`;
+  return row === 'empty' ? null : `the original names none, the Image row ${row ? 'holds one' : 'is missing: it has to be there, empty'}`;
+}
+/** Every page's social picture against its capture. pages [{ slug, path }] → { gaps, notes } */
+export function socialPictures(pages, { content = 'content', captured = 'stardust/current/pages' } = {}) {
+  const wrong = new Map(); const unread = [];
+  for (const p of pages) {
+    const file = [`${p.path.replace(/\/$/, '')}.html`, join(p.path, 'index.html')].map((f) => join(content, f)).find((f) => existsSync(f)); if (!file) continue; // 'no document' names it
+    const live = readJson(join(captured, `${p.slug}.json`)); if (!live || !live.og) { unread.push(p.path); continue; }
+    const html = existsSync(join(captured, `${p.slug}.html`)) ? readFileSync(join(captured, `${p.slug}.html`), 'utf8') : '';
+    const twitter = (html.match(/<meta\s[^>]*>/gi) || []).some((t) => /["']twitter:image(:src)?["']/i.test(t) && /\scontent\s*=\s*["']?[^"'\s>]/i.test(t));
+    const why = socialFault(!!live.og.image || twitter, readFileSync(file, 'utf8')); if (why) wrong.set(why, [...(wrong.get(why) || []), p.path]);
+  }
+  const some = (l) => `${l.length} — ${l.slice(0, 12).join(', ')}${l.length > 12 ? ', …' : ''}`;
+  return { gaps: [...wrong].map(([why, l]) => `social picture (${why}): ${some(l)}`),
+    notes: ['social pictures: whether a page names one was compared, the picture itself was not', ...(unread.length ? [`social picture not compared, no captured page in ${captured}: ${some(unread)}`] : [])] };
 }
 /** An index's rows, whatever their order; when a row was written may differ. */
 const rowsOf = (text) => { try { const j = JSON.parse(text); return JSON.stringify([j.total, ...(j.data || []).map((r) => JSON.stringify(Object.entries(r).filter(([k]) => k !== 'lastModified').sort())).sort()]); } catch { return null; } };
@@ -156,6 +185,7 @@ async function main() {
   const left = gaps({ pages: coverage(), checked: await checkedNow(), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
   const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
   if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map((p) => p.path) }); left.push(...same.gaps); notes = same.notes; }
+  const social = socialPictures(coverage(), { content: arg('content') || 'content' }); left.push(...social.gaps); notes = [...notes, ...social.notes];
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;
   writeFileSync(join(OUT, 'left.json'), `${JSON.stringify({ writtenAt: new Date().toISOString(), live, verified: n, pages: coverage().length, left, notes }, null, 1)}\n`);
   console.log(`record-delivery: ${n} of ${coverage().length} page(s) verified on ${live}`);

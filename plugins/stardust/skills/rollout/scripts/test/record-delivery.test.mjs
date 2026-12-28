@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as gateAll from '../../../replica/scripts/gate-all.mjs';
-import { compareHosts, gaps, headPictures, plain, siteOf } from '../record-delivery.mjs';
+import { compareHosts, gaps, headPictures, imageRow, plain, siteOf, socialFault, socialPictures } from '../record-delivery.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'record-delivery.mjs'); let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message}`); } };
@@ -41,6 +41,21 @@ await check('the pictures named in a page\'s head are opened on the preview host
   const side = { '/a': head('/media_1.png?w=1'), '/b': head('/media_2.png?w=1'), '/c': head('/default-meta-image.png'), '/d': head(''), '/nav': head('/default-meta-image.png') };
   const r = await compareHosts({ preview: P, live: L, docs: Object.keys(side), pages: ['/a', '/b', '/c', '/d'], get: hosts(side, side), bytes: async (u) => { const b = files[new URL(u).pathname]; return b ? { status: 200, body: b } : { status: 404 }; } });
   assert.deepEqual(r.gaps.map((g) => g.split(' — ')[0]), ['a picture named in the head is none: 2']); assert.match(r.gaps[0], /\/media_2\.png on \/b \(a text, not a picture: Busy\)/); assert.match(r.gaps[0], /\/default-meta-image\.png on \/c \(404\)/);
+});
+await check('social picture: named and there, named and missing, named while ours would take the first picture of the page, none named with an empty row, none named without it', () => {
+  const page = (row, body = '<p>Hi</p>') => `<main><div>${body}</div><div><div class="metadata"><div><div>Title</div><div>A</div></div>${row}</div></div></main>`;
+  const pic = '<div><div>Image</div><div><picture><img src="https://content.test/a.png" alt=""></picture></div></div>'; const empty = '<div><div><p>Image</p></div><div></div></div>';
+  assert.equal(socialFault(true, page(pic)), null); assert.match(socialFault(true, page('')), /names one, the Image row is missing/); assert.match(socialFault(true, page(empty)), /is empty/);
+  const first = '<div class="cards"><div><div>Image</div><div><img src="/first.png"></div></div></div>'; assert.match(socialFault(true, page('', first)), /is missing/); // a block's own row is no metadata
+  assert.equal(socialFault(false, page(empty)), null); assert.match(socialFault(false, page('')), /names none, the Image row is missing/); assert.match(socialFault(false, page(pic)), /holds one/);
+  assert.equal(imageRow(page('<div><div>Image</div><div><a href="https://a.test/x.png">https://a.test/x.png</a></div></div>')), 'picture'); assert.equal(imageRow('<main></main>'), null);
+  const cwd = mkdtempSync(join(tmpdir(), 'social-')); const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); };
+  put('c/index.html', page('')); put('c/a.html', page(pic)); put('c/b.html', page(pic)); put('c/t.html', page(empty)); put('c/new.html', page('')); const og = (image) => JSON.stringify({ og: { image } });
+  put('p/home.json', og('https://x.test/i.png')); put('p/a.json', og('https://x.test/i.png')); put('p/b.json', og(null)); put('p/b.html', '<meta property="og:image" data-next-head=""><meta name="twitter:image" data-x="">');
+  put('p/t.json', og(null)); put('p/t.html', '<meta content="https://x.test/t.png" name="twitter:image">');
+  const r = socialPictures([{ slug: 'home', path: '/' }, { slug: 'a', path: '/a' }, { slug: 'b', path: '/b' }, { slug: 't', path: '/t' }, { slug: 'new', path: '/new' }, { slug: 'none', path: '/none' }], { content: join(cwd, 'c'), captured: join(cwd, 'p') });
+  assert.deepEqual(r.gaps, ['social picture (the original names one, the Image row is missing): 1 — /', 'social picture (the original names none, the Image row holds one): 1 — /b', 'social picture (the original names one, the Image row is empty): 1 — /t']);
+  assert.match(r.notes[0], /the picture itself was not/); assert.match(r.notes[1], /no captured page .*: 1 — \/new/); rmSync(cwd, { recursive: true, force: true });
 });
 await check('an index: the order and the time of a row are no difference; an old copy in the cache is a note, a missing entry a gap', async () => {
   const ix = (...rows) => JSON.stringify({ total: rows.length, data: rows.map((path, i) => ({ path, lastModified: `${i}` })) }); const go = (live, page = { '/i.json': ix('/x', '/y') }) => compareHosts({ preview: P, live: L, docs: [], indexes: ['/i.json'], get: hosts(page, live) });
