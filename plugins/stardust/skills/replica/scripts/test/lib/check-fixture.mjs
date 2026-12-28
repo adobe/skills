@@ -2,7 +2,7 @@
  * A small site for the tests of check-once.mjs that need a real Chrome: a live host, a build host that serves the project's own style
  * file, and a project between them. siteFixture({ slugs, body(slug, side), css, files: { name: Buffer }, code: { path: text }, width }) → { run, record, steps, get, put, page, loads, check, end }, or null.
  * code = scripts and fragments (nav.plain.html) both hosts serve, ours from the project's own file; loads[side] = how often a page was asked for
- * (buildHost = another address for ours; status(slug, side) = what a page answers with). null where playwright is not installed.
+ * (buildHost = another address for ours; status(slug, side) = what a page answers with; waits = { path: ms } our host takes for a file of `code`). null where playwright is not installed.
  */
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..'); const G = 'stardust/replica/gates/check';
-export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', status = () => 200 }) {
+export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', status = () => 200, waits = {} }) {
   let modules; try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { console.log(`skip  ${name} (playwright or pixelmatch not importable from the scripts dir)`); return null; }
   const cwd = mkdtempSync(join(tmpdir(), `${name}-`)); let failed = 0; const hosts = []; const loads = { live: 0, build: 0 }; const local = (p) => (p.endsWith('.plain.html') ? `content/${p.replace('.plain.html', '.html')}` : p);
   const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); }; const get = (f) => readFileSync(join(cwd, f), 'utf8');
@@ -22,7 +22,7 @@ export async function siteFixture(name, { slugs, body, css, env = {}, files = {}
       const p = q.url.split('?')[0].slice(1); if (p === 'never.png') return; // never answered
       if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(styles()); return; }
       if (files[p]) { r.setHeader('content-type', 'video/webm'); r.setHeader('content-length', files[p].length); r.end(files[p]); return; }
-      if (code[p] !== undefined) { r.setHeader('content-type', p.endsWith('.js') ? 'text/javascript' : 'text/html'); r.end(side === 'live' ? code[p] : get(local(p))); return; }
+      if (code[p] !== undefined) { r.setHeader('content-type', p.endsWith('.js') ? 'text/javascript' : 'text/html'); const say = () => r.end(side === 'live' ? code[p] : get(local(p))); if (side === 'build' && waits[p]) setTimeout(say, waits[p]); else say(); return; }
       r.setHeader('content-type', 'text/html'); if (!slugs.includes(p)) { r.statusCode = 404; r.end('none'); return; } loads[side] += 1; r.statusCode = status(p, side);
       r.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${q.headers.host}/${p}"><link rel="stylesheet" href="/styles/styles.css"></head><body class="${side} ${p}">${body(p, side)}</body></html>`);
     });

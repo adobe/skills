@@ -38,7 +38,8 @@ A page of yours is photographed as soon as it is still: no open request, no bloc
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in
 `gates/check/log.jsonl` says why): a script of yours that changes the page all the time, or a request without an answer.
 Reading a page stops after 30 s, is tried once more, and then the page counts as `not read`: it passes nowhere and uses
-up no round. Look for the same two causes.
+up no round. Look for the same two causes. Where a text, link or alt text is missing, the page is read once more, whole, when
+it is still, after 12 s at most: a block that comes late is no fault (`read again` in the log: seconds waited, how many came).
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly
 wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
