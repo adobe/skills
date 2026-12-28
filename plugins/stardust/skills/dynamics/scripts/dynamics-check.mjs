@@ -33,7 +33,7 @@
  *                  (an address on the origin or an API) answers, in the browser only, and the page must show it. The entry is a copy
  *                  of the newest one with another title and link; `set` overrides columns (a date, a category the page filters on),
  *                  `rows` is the path to the array when it is not `data`. Nothing is published. A typed list fails: it never
- *                  asks for the index. Also says how many entries the page has without JavaScript.
+ *                  asks for the index. An index on another host is first read by the page itself: refused there = it fails, whatever a made-up answer shows. Also says how many entries the page has without JavaScript.
  *   by-date        { path*, watch*, at*, gone*, comes*, from? }     a list that moves on with the calendar and has no control, on the source neither: the
  *                  page is opened today (or with the clock at `from`) and with the clock at `at` ("2027-03-02T12:00:00Z"); the entry `gone` must be
  *                  shown first and not then, `comes` then and not first, as on the source at these dates. When the list has a control here, another check must use it too
@@ -50,7 +50,7 @@
  *                  are not looked at
  *   --require-operated   numbers the live page changes by itself: the same text with other digits, or no number, in another frozen look (replica/gates). Each is
  *                  loaded here by a feature with a check on that page, or named in parity.json's own list `fixed: [{ value, on: "/path",
- *                  source }]`, which the report gives to the owner; else it FAILS. Not found: a number equal in all looks or of one digit, one
+ *                  source }]`, which the report gives to the owner; else it FAILS. Not found: a number equal in all looks or of one digit, two small ones like "1 / 5", one
  *                  hidden at a width, a price or date that changes by the day
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
@@ -352,28 +352,36 @@ const RUNNERS = {
     await page.close();
     return { pass: n >= c.min, detail: `${n} × ${c.selector} (min ${c.min})`, thirdParty };
   },
-  async 'new-entry'(c, { ctx, origin }) {
-    const target = new URL(c.index, origin); let asked = 0; let added = 0; let links = [];
+  async 'new-entry'(c, { ctx, origin, real = () => {} }) {
+    const target = new URL(c.index, origin); let asked = 0; let added = 0; let links = []; const isIndex = (u) => u.origin === target.origin && u.pathname === target.pathname;
+    const down = async (page, until) => { for (let i = 0; i < 12 && !(await until()); i += 1) { await page.evaluate((y) => window.scrollTo(0, y), i * 800); await settle(400); } };
+    // Another host first gives its own answer, to the page itself: an answer made here reaches the page whatever the service allows, and a request beside the page can get another one than the browser.
+    let refused = '';
+    if (target.origin !== new URL(origin).origin) {
+      const page = await ctx.newPage(); let answered = false; const mine = (q) => isIndex(new URL(q.url()));
+      page.on('requestfinished', (q) => { if (mine(q)) answered = true; });
+      page.on('requestfailed', (q) => { const why = q.failure()?.errorText || 'no answer'; if (mine(q) && why !== 'net::ERR_ABORTED') refused = why; }); page.on('response', (r) => { if (mine(r) && r.status() >= 400) refused = `it answers ${r.status()}`; });
+      try { await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {}); await down(page, () => answered || !!refused); } finally { await page.close(); } real();
+    }
     const page = await ctx.newPage();
     try {
-      await page.route((u) => u.origin === target.origin && u.pathname === target.pathname, async (route) => {
+      await page.route(isIndex, async (route) => {
         asked += 1;
         const res = await route.fetch(); const json = await res.json().catch(() => null);
         const more = json && !(Number(new URL(route.request().url()).searchParams.get('offset')) > 0) ? withTestEntry(json, c) : null;
         if (!more) { await route.fulfill({ response: res }); return; }
         links = at(json, c.rows).map((r) => r.path || r.url || r.link || r.href).filter((x) => typeof x === 'string' && x.length > 1); added += 1;
-        await route.fulfill({ response: res, json: more });
+        const from = await route.request().headerValue('origin'); await route.fulfill({ response: res, json: more, ...(from && { headers: { ...res.headers(), 'access-control-allow-origin': from, 'access-control-allow-credentials': 'true' } }) });
       });
       await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
-      let seen = false;
-      for (let i = 0; i < 12 && !seen; i += 1) {
-        await page.evaluate((y) => window.scrollTo(0, y), i * 800); await settle(400);
-        seen = await page.locator(c.within || 'body').evaluateAll((l, { title, slug }) => l.some((e) => window.stardustRead.text(e).toLowerCase().includes(title.toLowerCase()) || window.stardustRead.els(e).some((x) => x.matches(`a[href*="${slug}"]`) && x.checkVisibility())), TEST_ENTRY);
-      }
+      let seen = false; const look = async () => {
+        seen = await page.locator(c.within || 'body').evaluateAll((l, { title, slug }) => l.some((e) => window.stardustRead.text(e).toLowerCase().includes(title.toLowerCase()) || window.stardustRead.els(e).some((x) => x.matches(`a[href*="${slug}"]`) && x.checkVisibility())), TEST_ENTRY); return seen;
+      }; await down(page, look); if (!seen) await look();
       const html = await (await ctx.request.get(origin + c.path)).text(); const served = new Set(links.filter((l) => html.includes(`"${l}"`))).size;
       const plain = links.length ? ` · ${served} entr${served === 1 ? 'y' : 'ies'} without JavaScript` : '';
+      if (seen && refused) return { pass: false, detail: `${target.host} does not give our page ${target.pathname} (${refused}): a new entry shows up only when this check answers itself` };
       if (seen) return { pass: true, detail: `a new entry in ${target.pathname} shows up${plain}` };
-      return { pass: false, detail: !asked ? `the page never asks for ${target.pathname}: the list is typed, or fed by something else` : !added ? `${target.pathname} has no entries to copy (rows: ${c.rows || 'data'})` : `a new entry in ${target.pathname} does not show up${plain}` };
+      return { pass: false, mine: true, detail: !asked ? `the page never asks for ${target.pathname}: the list is typed, or fed by something else` : !added ? `${target.pathname} has no entries to copy (rows: ${c.rows || 'data'})` : `a new entry in ${target.pathname} does not show up${plain}` };
     } finally { await page.close(); }
   },
   async 'click-dialog'(c, { ctx, origin }) {
@@ -512,9 +520,9 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 const ANSWERED_HERE = ['form-flow', 'new-entry', 'by-date'];
 
 /** replay every check of every feature; returns results with per-check third-party statuses */
-export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null }) {
+export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null }) {
   const features = featuresOf(parity, contract); const takes = [];
-  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
+  const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
   const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = [];
@@ -524,13 +532,14 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       const runner = RUNNERS[c.type];
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
-      else { try { r = await runner(c, { ctx, origin, fresh, feature: f }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
-      const asked = takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made: ANSWERED_HERE.includes(c.type) })); if (takes.length > 1) takes.length = 1;
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
+      const asked = []; const take = (made) => { asked.push(...takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made }))); }; // what a check answers itself is made up; before that it can call real()
+      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false) }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${r.pass ? 'PASS' : 'FAIL'} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }
-  await browser.close().catch(() => {});
+  if (shared) await ctx.close().catch(() => {}); else await browser.close().catch(() => {});
   return results;
 }
 
@@ -545,8 +554,8 @@ export function roundOf(f, seenOn = null) {
 const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1'); } catch { return null; } };
 
 /**
- * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, one after the
- * other. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
+ * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
+ * side. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
  */
 async function otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed }) {
   const from = watch.source;
@@ -559,17 +568,18 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   const looked = (state.pages || []).filter((p) => p.url && p.slug && !p.duplicateOf).map((p) => ({ path: herePath(p.url), looks: looksOf('stardust/replica/gates', p.slug) })).filter((p) => p.looks.length > 1).map((p) => ({ path: p.path, values: changing(p.looks) })); const pages = looked.filter((p) => p.values.length);
   const look = await lookAtPages({ origin, paths, authHeader, headed, ...watch, keep: pages.map((p) => p.path) }); const fixed = parity?.fixed || [];
   results.push(...judgeChanging({ pages: pages.map((p) => ({ ...p, html: look.documents.get(p.path) })), features: parity?.features, fixed }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
-  results.push({ feature: 'numbers that change', type: 'looks-compared', pass: true, thirdParty: '', ms: 0, detail: `${looked.length} page(s) with two or more frozen looks, ${pages.length} with a changing number. NOT SEEN, look yourself: a number equal in all looks or of one digit, one hidden at a width, a price or date that changes by the day` }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
+  results.push({ feature: 'numbers that change', type: 'looks-compared', pass: true, thirdParty: '', ms: 0, detail: `${looked.length} page(s) with two or more frozen looks, ${pages.length} with a changing number. NOT SEEN, look yourself: a number equal in all looks or of one digit, two small ones like "1 / 5", one hidden at a width, a price or date that changes by the day` }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
   if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
   const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
-  const uses = sourceUses('stardust/current/pages'); const owners = (r) => { const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
+  const uses = sourceUses('stardust/current/pages'); const owners = (r) => { if (r.mine) return false; const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
   for (const r of results) if (!r.pass && owners(r)) r.owner = true;
-  const again = outside.map((f) => roundOf(f, seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
-  for (const [o, n] of outside.length ? [[origin, 2], ...(live && live !== origin ? [[live, 1], [live, 2]] : [])] : []) {
-    const at = on(o, n); tried.push(`${at.where} ${n}`); console.error(`[dynamics-check] features with another host, ${at.where} ${n}`);
-    for (const r of await replay({ origin: o, parity: { features: again }, authHeader, headed, watch })) {
-      seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${n})`, owner: owners(r) });
-    }
+  const only = (f) => (results.some((r) => r.id === f.id && r.owner) ? { ...f, checks: (f.checks || []).map(({ path }) => ({ type: 'load', path })) } : f); // refused already: its checks would only wait
+  const again = outside.map((f) => roundOf(only(f), seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
+  const rounds = outside.length ? [on(origin, 2), ...(live && live !== origin ? [on(live, 1), on(live, 2)] : [])] : [];
+  if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
+    console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`); const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
+    const made = await Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser }))).finally(() => browser.close().catch(() => {}));
+    rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
@@ -608,7 +618,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
     await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed });
-    for (const r of results) delete r.asked;
+    for (const r of results) { delete r.asked; delete r.mine; }
   }
   const out = arg('out', 'stardust/qa');
   const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const failed = results.length - pass - owner;

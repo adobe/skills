@@ -23,6 +23,14 @@ check('a number in one look and nothing in another is found; hidden there, a wor
   for (const [a, b] of [[count('8,092'), count(null)], [count('Since 1999'), count('')], [count('5'), count('')], [count('8,092', { list: 1 }), count('')], [count('8,092'), count('8,092')]]) assert.deepEqual(changing([a, b]), []);
   assert.deepEqual(changing([count('105'), count('142'), count('')]).length, 1, 'named once');
 });
+const digits = (t) => ({ nodes: [...t].map((own) => ({ own })), dom: ['p', null, -1, ...[...t].map((x, i) => ['span', null, i])] });
+check('what goes by the width is no change: a carousel\'s position, the links of a pager; a text with words is', () => {
+  for (const [a, b] of [['1 / 5', '1 / 3'], ['1/12', '1/4'], ['2 of 3', '2 of 6'], ['1–4', '1–2']]) assert.deepEqual(changing([look(a), look(b)]), [], a);
+  assert.deepEqual(changing([digits('12345'), digits('123')]), []); assert.equal(changing([look('6 of 7 available'), look('4 of 7 available')]).length, 1);
+});
+check('a running number with one element per digit is found, as one number', () => {
+  assert.deepEqual(changing([digits('1.77407962%'), digits('1.77408038%')]), [['1.77407962%', '1.77408038%']]); assert.deepEqual(changing([digits('1.774%'), digits('1.774%')]), []); assert.equal(changing([digits('8092'), digits('8114')]).length, 1);
+});
 check('the looks of a page are found in both places, and those of a page with a longer name are not taken', () => {
   const g = mkdtempSync(join(tmpdir(), 'looks-')); for (const d of ['all-360/a', 'a-1440', 'a-b-1440', 'all-360/a-b']) { mkdirSync(join(g, d), { recursive: true }); writeFileSync(join(g, d, 'live-snapshot.json'), JSON.stringify(look(d))); }
   assert.deepEqual(looksOf(g, 'a').map((l) => l.dom.children[0].own).sort(), ['a-1440', 'all-360/a']); rmSync(g, { recursive: true });

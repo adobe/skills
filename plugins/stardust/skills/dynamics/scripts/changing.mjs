@@ -2,7 +2,7 @@
 /**
  * changing.mjs — numbers the live page changes by itself, found in the looks check-once has frozen, one load per width (dynamics-check --require-operated).
  * The same text with other digits at another width = the number is not the page's own text: a share count, "6 of 7 available". So is an element that
- * holds a number in one look and nothing in another. Missed: a number that was the same in all looks, and what changes by the day (a price, a date): the person who types it has to know.
+ * holds a number in one look and nothing in another, and a counter with one element per digit. A bare position ("1 / 5") goes by the width and is left out. Missed: a number that was the same in all looks, and what changes by the day (a price, a date): the person who types it has to know.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +12,13 @@ function textsOf(node, out = new Set()) {
   if (Array.isArray(node)) node.forEach((x) => textsOf(x, out));
   else if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) if (typeof v !== 'string') textsOf(v, out); else if (['text', 'own', 'vt'].includes(k) && v.length < 200 && /\d/.test(v)) out.add(clean(v));
   return out;
+}
+const POSITION = /^\d{1,2} ?[^\d\s.,:]{1,3} ?\d{1,2}$/; // "1 / 5", "2 of 3": how many a carousel shows is the layout's
+/** Numbers with one element per character, as counters have them, put together: "1.774%". The links 1 2 3 of a pager are none. */
+function spelled(look) {
+  const out = []; const own = (n) => (n[2] >= 0 ? clean(look.nodes?.[n[2]]?.own || '') : '');
+  const walk = (n) => { if (!Array.isArray(n)) return; const kids = n.slice(3).filter(Array.isArray); const l = kids.map(own).filter(Boolean); const t = l.join(''); kids.forEach(walk); if (l.length > 2 && l.every((x) => x.length === 1) && /\d.*\d/.test(t) && !'1234567890'.startsWith(t)) out.push(t); };
+  walk(look.dom); return out;
 }
 /** Elements that hold nothing but a number of two digits or more in one look, and in another are empty or missing beside the same parent. One digit is left to moving drawings. */
 function comeAndGo(looks) {
@@ -29,7 +36,7 @@ function comeAndGo(looks) {
 /** looks: one snapshot per width. → the values each changing text had, [['105', '142'], …]; of texts inside each other the shortest; a number that comes and goes has one or more. Pure. */
 export function changing(looks) {
   const seen = new Map(); // text without its digits → per look, what stood there
-  looks.forEach((look, i) => { for (const t of textsOf(look)) { const k = t.toLowerCase().replace(NUMBER, '#'); const by = seen.get(k) || seen.set(k, new Map()).get(k); by.set(i, [...(by.get(i) || []), t]); } });
+  looks.forEach((look, i) => { for (const [t, own] of [...[...textsOf(look)].map((x) => [x, '']), ...[...new Set(spelled(look))].map((x) => [x, 'counter'])]) if (!POSITION.test(t)) { const k = own || t.toLowerCase().replace(NUMBER, '#'); const by = seen.get(k) || seen.set(k, new Map()).get(k); by.set(i, [...(by.get(i) || []), t]); } });
   const hits = [...seen].filter(([, by]) => by.size > 1 && [...by.values()].every((l) => l.length === 1) && new Set([...by.values()].flat().map((t) => t.toLowerCase())).size > 1);
   const found = hits.filter(([k]) => !hits.some(([x]) => x !== k && k.includes(x))).map(([, by]) => [...new Set([...by.values()].flat())]);
   return [...found, ...comeAndGo(looks).filter((l) => !found.some((f) => f.some((t) => l.includes(t))))];

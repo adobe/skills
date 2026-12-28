@@ -36,7 +36,7 @@ const outcome = (e, status, allows) => (!e || (e.canceled && !e.blocked && !e.co
 export async function watchOutside(ctx, { ours, source = null }) {
   let seen = []; const make = ctx.newPage.bind(ctx); const own = new Set(ours);
   ctx.newPage = async () => {
-    const page = await make(); const cdp = await ctx.newCDPSession(page); const frames = new Map(); const asked = new Map();
+    const page = await make(); const cdp = await ctx.newCDPSession(page); const frames = new Map(); const asked = new Map(); const early = new Map();
     const mine = (id) => { const f = frames.get(id); if (!f) return false; return f.host ? own.has(f.host) : !f.parent || mine(f.parent); };
     const add = (id, f) => frames.set(id, { ...frames.get(id), ...f });
     const end = (id, r) => { const q = asked.get(id); if (q && !q.end) q.end = r; }; // its answer's headers can come later than its end
@@ -45,11 +45,14 @@ export async function watchOutside(ctx, { ours, source = null }) {
     const ask = (id, url, type, frameId) => {
       const u = urlOf(url); asked.delete(id); if (!u || !/^(https?|wss?):$/.test(u.protocol) || type === 'Document' || !mine(frameId)) return;
       if (own.has(u.host) || PLATFORM.includes(u.host) || !(KINDS.includes(type) || isOld(u.host, source))) return;
-      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '' }; asked.set(id, q); seen.push(q);
+      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '' }; asked.set(id, q); seen.push(q); if (early.has(id)) { headers(q, early.get(id)); early.delete(id); }
     };
     cdp.on('Network.requestWillBeSent', (e) => { if (e.redirectResponse) end(e.requestId, {}); ask(e.requestId, e.request.url, e.type, e.frameId); });
     cdp.on('Network.responseReceived', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.response.status; if (q.type === 'EventSource') end(e.requestId, {}); } }); // an event stream has no end
-    cdp.on('Network.responseReceivedExtraInfo', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.statusCode; q.allows = Object.entries(e.headers).find(([n]) => n.toLowerCase() === 'access-control-allow-origin')?.[1] || ''; } });
+    // the headers of an answer come on their own, before the request is named or after its end: without them a refusal has no name
+    const headers = (q, e) => { q.status = e.statusCode; q.allows = Object.entries(e.headers).find(([n]) => n.toLowerCase() === 'access-control-allow-origin')?.[1] || ''; };
+    cdp.on('Network.responseReceivedExtraInfo', (e) => { const q = asked.get(e.requestId); if (q) headers(q, e); else early.set(e.requestId, e); });
+    const close = page.close.bind(page); page.close = async (o) => { for (let i = 0; i < 20 && [...asked.values()].some((q) => q.end?.cors && q.allows === undefined); i += 1) await new Promise((k) => { setTimeout(k, 50); }); return close(o); };
     cdp.on('Network.loadingFinished', (e) => end(e.requestId, {}));
     cdp.on('Network.loadingFailed', (e) => end(e.requestId, { failed: true, canceled: e.canceled, cors: e.corsErrorStatus?.corsError || '', blocked: e.blockedReason || '', error: e.errorText }));
     cdp.on('Network.webSocketCreated', (e) => ask(e.requestId, e.url, 'WebSocket', [...frames.keys()][0]));
