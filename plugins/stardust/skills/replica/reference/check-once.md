@@ -53,7 +53,9 @@ A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 
 **Fix by cause, not by page.** Check every type once, then read all failures together and group them. Fix every
-cause once, publish once, check once. A change in a block's own file touches fewer pages than one in `styles.css`:
+cause once, publish once, check once. **While a few pages still fail, check only those** (`--only <slug,…>`), until they
+pass; then everything once, without `--only`. The output and `record-delivery` name the pages that were not checked with the
+code of now. A change in a block's own file touches fewer pages than one in `styles.css`:
 prefer it when the cause is in the block.
 
 **What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the
@@ -135,7 +137,8 @@ width, or when it fails a second time, the home page's in its first check alread
 round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a
 script can break without a pixel changing. When only `styles/` changed since the page passed, it is `actions owed`: not
 passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
-itself, so end with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+itself, but not while a page that was set aside still has its `--again` (the home page's it uses all the same). So end
+with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.

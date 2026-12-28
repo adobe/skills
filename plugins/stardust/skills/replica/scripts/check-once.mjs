@@ -1002,8 +1002,9 @@ async function check(o) {
   for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), by: process.pid, why: undefined });
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
+  const older = new Set(); // pages that passed and that a check of all pages would judge again
   const summarize = () => {
-    const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
+    const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now();
     const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
@@ -1185,6 +1186,15 @@ async function check(o) {
   };
   if (o.stage !== 'prototype' && o.widths.some(wants)) await settle();
 
+  // a check with --only does not judge the pages whose shared code it saw change: they are named, and record-delivery does not take them as checked
+  if (o.only && o.stage !== 'prototype') {
+    const entries = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) });
+    for (const p of pagesOf({ ...o, only: null }, gateAll).pages) {
+      const x = readJson(pageFile(p.slug)); if (!x || pages.some((r) => r.slug === p.slug) || !Object.values(x.widths || {}).some((r) => r.pass || r.owed)) continue;
+      const local = entries(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); const build = buildOf(p); const doc = docOf(build);
+      if (!now || !Object.keys(x.widths).every((w) => (recordOf(o, { p, w: Number(w), prev: x, now, build, gateAll, doc }) || {}).same)) older.add(p.slug);
+    }
+  }
   // 7. the detailed probes, on what was flagged. The verdicts are written already
   summarize();
   const uses = [...used.values()].filter((u) => u.ok).length; const flagged = pages.filter((r) => !r.pass && !r.owed); const owing = pages.filter((r) => r.owed); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
@@ -1205,6 +1215,7 @@ async function check(o) {
   if (owing.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(owing.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${pages.length - flagged.length - owing.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
   const later = o.stage !== 'prototype' && dueAgain(pages.length - flagged.length - owing.length, pages.length); if (later) console.log(later); sayClosed();
+  if (older.size) console.log(`not checked with the code of now: ${some([...older])}. They passed before it changed: when these pages pass, one check without --only, before you finish`);
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: pages.length - flagged.length - owing.length, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
