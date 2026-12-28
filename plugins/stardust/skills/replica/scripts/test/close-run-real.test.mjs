@@ -23,7 +23,7 @@ const host = await serve((q, r) => { const p = q.url.split('?')[0]; const f = [j
 const source = await serve((q, r) => { r.statusCode = q.url.includes('gone') ? 404 : 200; r.end('x'); });
 const MENU = "document.querySelector('.menu button').onclick = () => { const l = document.querySelector('.menu p'); l.hidden = !l.hidden; };";
 for (const n of ['a', 'b']) put(`content/${n}.html`, page(n)); put('blocks/menu/menu.js', MENU); put('blocks/menu/menu.css', '.menu{}'); put('styles/styles.css', 'body{}'); put('stardust/blocks.md', '| Block | Variants | For |\n|---|---|---|\n| menu | - | the list |\n');
-put('stardust/state.json', { site: { originUrl: source.at }, pages: ['a', 'b'].map((slug) => ({ slug, type: 't', url: `${source.at}/${slug}` })) });
+put('stardust/current/pages/a.html', '<main><p>a</p></main>'); put('stardust/state.json', { site: { originUrl: source.at }, pages: ['a', 'b'].map((slug) => ({ slug, type: 't', url: `${source.at}/${slug}` })) });
 put('stardust/dynamics/parity.json', { features: [{ id: 'menu', feature: 'menu', class: 'navigation', status: 'done', updates: { source: 'nobody', here: 'nobody' }, checks: [{ type: 'click-changes', path: '/a', trigger: '.menu button', watch: '.menu' }] }] });
 const draw = (box) => { const p = new PNG({ width: 360, height: 600 }); p.data.fill(255); if (box) for (let y = box[1]; y < box[1] + box[3]; y += 1) for (let x = box[0]; x < box[0] + box[2]; x += 1) { const k = (y * 360 + x) * 4; p.data[k] = (x * 7 + y * 3) % 200; p.data[k + 1] = 40; } return PNG.sync.write(p); };
 /** What check-once leaves: both pages judged as they are now, /b failed or not. */
