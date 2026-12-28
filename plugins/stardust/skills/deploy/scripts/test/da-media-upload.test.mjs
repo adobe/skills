@@ -34,8 +34,10 @@ const FUTURE_JWT = jwt({ exp: Math.floor(Date.now() / 1000) + 3600, sub: 'x' });
 const SECRETS = [TOKEN, EXPIRED_JWT, FUTURE_JWT];
 const ORG = 'test-org'; const REPO = 'test-repo';
 let failed = 0;
+const picture = (n) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(n - 8)]); // what no file named .png may lack
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const allOutput = [];
+const BUSY = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n<HTML><HEAD><TITLE>ERROR: The request could not be satisfied</TITLE></HEAD></HTML>'; // the recorded case: saved as a picture
 
 // ---- fake DA + fake source origin --------------------------------------------------------------------
 const requests = [];
@@ -81,6 +83,7 @@ const server = createServer((req, res) => {
       if (url.endsWith('/big.mp4')) { res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(VIDEO_MAX_BYTES + 1) }); res.end(Buffer.alloc(VIDEO_MAX_BYTES + 1)); return; }
       if (url.endsWith('/bigchunked.mp4')) { res.writeHead(200, { 'content-type': 'video/mp4' }); res.write(Buffer.alloc(VIDEO_MAX_BYTES)); res.end(Buffer.alloc(1)); return; }
       if (url.endsWith('.mp4')) { res.writeHead(200, { 'content-type': 'video/mp4' }); res.end(randomBytes(700)); return; }
+      if (url.endsWith('/busy.webp')) { res.writeHead(200, { 'content-type': 'image/webp' }); res.end(BUSY); return; }
       res.writeHead(200, { 'content-type': 'image/png' }); res.end(FILES.ok); return;
     }
     // fake admin.hlx.page: preview/live of an uploaded video; a path containing `undelivered` answers 404
@@ -109,7 +112,7 @@ await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
 // ---- fixtures ---------------------------------------------------------------------------------------
-const FILES = { a: randomBytes(2048), b: randomBytes(1500), c: randomBytes(900), ok: randomBytes(700), svg: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10z"/></svg>') };
+const FILES = { a: picture(2048), b: picture(1500), c: picture(900), ok: picture(700), svg: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10z"/></svg>') };
 const assets = join(proj, 'assets');
 mkdirSync(join(assets, 'nested'), { recursive: true });
 writeFileSync(join(assets, 'a.png'), FILES.a); writeFileSync(join(assets, 'b.jpg'), FILES.b); writeFileSync(join(assets, 'nested', 'c.webp'), FILES.c);
@@ -237,9 +240,23 @@ await check('re-run skips every uploaded file (same path and size) without a req
   assert.equal(requests.length, before + 1); assert.equal(ledger()['media/brand/b.jpg'].size, 1510);
 });
 
+await check('a file that is no picture is refused by its first bytes, whatever its name, type or status say: not saved, not uploaded, and an earlier upload does not count', async () => {
+  writeFileSync(join(assets, 'social.webp'), BUSY); const before = ledger(); const key = 'media/brand/social.webp';
+  writeFileSync(LEDGER, JSON.stringify({ ...before, [key]: { status: 'uploaded', file: 'assets/social.webp', size: BUSY.length } }));
+  writeFileSync(join(proj, 'busy.json'), JSON.stringify([{ file: 'assets/social.webp', source: `${BASE}/src/busy.webp` }, { file: 'assets/dl/busy.webp', source: `${BASE}/src/busy.webp` }]));
+  const r = await run(['--scope', 'brand', '--manifest', 'busy.json']); assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^FAIL assets\/social\.webp not-a-picture \(a text, not a picture: ERROR: The request could not be satisfied .*\/src\/busy\.webp\)$/m);
+  assert.match(r.out, /^FAIL assets\/dl\/busy\.webp not-a-picture \(\S+\/src\/busy\.webp answered 200 with a text, not a picture: ERROR: .* — not saved; ask again later\)$/m);
+  assert.ok(!existsSync(join(assets, 'dl', 'busy.webp'))); assert.ok(!requests.some((q) => q.method === 'PUT' && /social|busy/.test(q.url))); assert.equal(ledger()[key].status, 'failed');
+  rmSync(join(assets, 'social.webp')); writeFileSync(LEDGER, JSON.stringify(before));
+  const kinds = { 'x.jpg': [0xff, 0xd8, 0xff, 0xe0], 'x.gif': [...Buffer.from('GIF89a')], 'x.webp': [...Buffer.from('RIFF0000WEBPVP8 ')], 'x.avif': [0, 0, 0, 0x20, ...Buffer.from('ftypavif')], 'x.svg': [...Buffer.from('<?xml version="1.0"?><!-- html --><svg viewBox="0 0 1 1"/>')] };
+  for (const [n, b] of Object.entries(kinds)) assert.equal(classify(n, Buffer.from(b)).ok, true, n);
+  assert.equal(classify('live.jpg', Buffer.from(kinds['x.webp'])).ok, true, 'a webp named .jpg is a picture'); for (const b of ['', '<html><svg></svg></html>', '{"error":1}']) assert.equal(classify('x.svg', Buffer.from(b)).fail, 'not-a-picture', b);
+});
+
 // ---- manifest: source fetch 403 vs 404, PUT 404, svg safety, missing local -----------------------------
 await check('manifest: source 2xx is downloaded and uploaded; 403 = bot wall (not missing); 404 = missing; PUT 404; unsafe svg; no local+no source', async () => {
-  writeFileSync(join(assets, 'notfound.png'), randomBytes(100));
+  writeFileSync(join(assets, 'notfound.png'), picture(100));
   writeFileSync(join(assets, 'bad.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p"><image href="data:image/png;base64,iVBORw0KGgo="/></pattern></defs></svg>');
   const manifest = join(proj, 'manifest.json');
   writeFileSync(manifest, JSON.stringify([
@@ -271,7 +288,7 @@ await check('manifest: source 2xx is downloaded and uploaded; 403 = bot wall (no
   assert.equal(l['media/brand/notfound.png'].httpStatus, 404);
 });
 await check('5xx is retried up to --retries then reported as FAIL with the attempt count', async () => {
-  writeFileSync(join(assets, 'flaky.png'), randomBytes(50)); writeFileSync(join(assets, 'flaky2.png'), randomBytes(50));
+  writeFileSync(join(assets, 'flaky.png'), picture(50)); writeFileSync(join(assets, 'flaky2.png'), picture(50));
   writeFileSync(join(proj, 'flaky.json'), JSON.stringify([{ file: 'assets/flaky.png' }])); writeFileSync(join(proj, 'flaky2.json'), JSON.stringify([{ file: 'assets/flaky2.png' }]));
   const r1 = await run(['--scope', 'brand', '--manifest', 'flaky.json', '--retries', '1']);
   assert.equal(r1.code, 1, r1.out + r1.err); assert.match(r1.out, /^FAIL assets\/flaky\.png 503 \(unavailable; 2 attempts\)$/m);
@@ -279,7 +296,7 @@ await check('5xx is retried up to --retries then reported as FAIL with the attem
   assert.equal(r2.code, 0, r2.out + r2.err); assert.match(r2.out, /^OK assets\/flaky2\.png -> \S+ \(after 3 attempts\)$/m);
 });
 await check('a 401 that persists on the first upload halts the batch (after the retries): exit 3, nothing marked failed, ledger checkpointed, remaining files not attempted, one stderr line with the re-run command', async () => {
-  for (const n of ['expired.png', 'z1.png', 'z2.png']) writeFileSync(join(assets, n), randomBytes(40));
+  for (const n of ['expired.png', 'z1.png', 'z2.png']) writeFileSync(join(assets, n), picture(40));
   writeFileSync(join(proj, 'halt.json'), JSON.stringify([{ file: 'assets/expired.png' }, { file: 'assets/z1.png' }, { file: 'assets/z2.png' }]));
   const before = requests.filter((q) => q.method === 'PUT').length;
   const r = await run(['--scope', 'brand', '--manifest', 'halt.json', '--concurrency', '1', '--retries', '0']);
@@ -320,7 +337,7 @@ await check('an expired JWT in DA_TOKEN exits 3 before any request, naming the e
 // ---- the 401 rule: burst on a valid token, first upload alone, persistent 401 after acceptance ---------
 await check('a burst of 401s on a valid token does not halt: the first upload retries its 401 like a 429 and every file lands', async () => {
   const names = ['burst1.png', 'burst2.png', 'burst3.png'];
-  for (const n of names) writeFileSync(join(assets, n), randomBytes(40));
+  for (const n of names) writeFileSync(join(assets, n), picture(40));
   writeFileSync(join(proj, 'burst.json'), JSON.stringify(names.map((n) => ({ file: `assets/${n}` }))));
   const before = requests.length;
   const r = await run(['--scope', 'brand', '--manifest', 'burst.json', '--concurrency', '4', '--retries', '3', '--backoff-ms', '1']);
@@ -334,7 +351,7 @@ await check('a burst of 401s on a valid token does not halt: the first upload re
   for (const n of names) assert.equal(l[`media/brand/${n}`].status, 'uploaded');
 });
 await check('a 401 that persists after the token was accepted halts too (exit 3): finished files in the ledger, in-flight upload finishes, the rest not attempted, nothing marked failed', async () => {
-  for (const n of ['burst4.png', 'expired.png', 'z3.png']) writeFileSync(join(assets, n), randomBytes(40));
+  for (const n of ['burst4.png', 'expired.png', 'z3.png']) writeFileSync(join(assets, n), picture(40));
   writeFileSync(join(proj, 'late401.json'), JSON.stringify([{ file: 'assets/burst4.png' }, { file: 'assets/expired.png' }, { file: 'assets/z3.png' }]));
   const before = requests.length;
   const r = await run(['--scope', 'brand', '--manifest', 'late401.json', '--concurrency', '1', '--retries', '2', '--backoff-ms', '1']);
@@ -352,7 +369,7 @@ await check('a 401 that persists after the token was accepted halts too (exit 3)
   // In flight at the halt: with the pool open at 2, the slow upload beside expired.png is allowed to finish
   // (OK, in the ledger) while the files queued behind them are not attempted; a re-run resumes from there.
   const names = ['burst5.png', 'expired.png', 'slow-first.png', 'z4.png', 'z5.png'];
-  for (const n of names) writeFileSync(join(assets, n), randomBytes(40));
+  for (const n of names) writeFileSync(join(assets, n), picture(40));
   writeFileSync(join(proj, 'late401b.json'), JSON.stringify(names.map((n) => ({ file: `assets/${n}` }))));
   const before2 = requests.length;
   const r2 = await run(['--scope', 'late', '--manifest', 'late401b.json', '--concurrency', '2', '--retries', '2', '--backoff-ms', '1']);
@@ -369,7 +386,7 @@ await check('a 401 that persists after the token was accepted halts too (exit 3)
 });
 await check('the first upload runs alone: no other PUT arrives while it is in flight, the rest use the pool concurrency', async () => {
   const names = ['slow-first.png', 'par1.png', 'par2.png', 'par3.png', 'par4.png'];
-  for (const n of names) writeFileSync(join(assets, n), randomBytes(40));
+  for (const n of names) writeFileSync(join(assets, n), picture(40));
   writeFileSync(join(proj, 'alone.json'), JSON.stringify(names.map((n) => ({ file: `assets/${n}` }))));
   const before = requests.length;
   const r = await run(['--scope', 'brand', '--manifest', 'alone.json', '--concurrency', '4']);
@@ -386,7 +403,7 @@ await check('the first upload runs alone: no other PUT arrives while it is in fl
 
 // ---- token source: --token-env <NAME>, --token-file <path> --------------------------------------------
 await check('--token-env <NAME> reads the token from that variable (DA_TOKEN ignored); the expiry, HALT and re-run lines name the variable; an unset variable is a usage error', async () => {
-  writeFileSync(join(assets, 'env1.png'), randomBytes(40));
+  writeFileSync(join(assets, 'env1.png'), picture(40));
   writeFileSync(join(proj, 'env.json'), JSON.stringify([{ file: 'assets/env1.png' }]));
   const r = await run(['--scope', 'brand', '--manifest', 'env.json', '--token-env', 'MEDIA_TOKEN'], { token: null, extraEnv: { MEDIA_TOKEN: TOKEN } });
   assert.equal(r.code, 0, r.out + r.err); assert.match(r.out, /^OK assets\/env1\.png -> /m);
@@ -401,7 +418,7 @@ await check('--token-env <NAME> reads the token from that variable (DA_TOKEN ign
 });
 await check('--token-file <path> reads the token from the file once at start (trailing newline ignored; DA_TOKEN ignored); the expiry, HALT and re-run lines name the file and carry no variable; both flags, a missing or an empty file are usage errors; a dry run reads no file', async () => {
   const tokenFile = join(proj, 'da-token'); writeFileSync(tokenFile, `${TOKEN}\n`);
-  writeFileSync(join(assets, 'file1.png'), randomBytes(40)); writeFileSync(join(proj, 'file.json'), JSON.stringify([{ file: 'assets/file1.png' }]));
+  writeFileSync(join(assets, 'file1.png'), picture(40)); writeFileSync(join(proj, 'file.json'), JSON.stringify([{ file: 'assets/file1.png' }]));
   const r = await run(['--scope', 'brand', '--manifest', 'file.json', '--token-file', tokenFile], { token: null });
   assert.equal(r.code, 0, r.out + r.err); assert.match(r.out, /^OK assets\/file1\.png -> /m);
   assert.equal(requests.filter((q) => q.method === 'PUT').at(-1).headers.authorization, `Bearer ${TOKEN}`, 'the file value without its newline');
@@ -510,7 +527,7 @@ await check('video: an over-limit mp4 fetched from a manifest source is SKIP vid
 });
 await check('video: a 401 that persists on the preview POST halts the batch (exit 3, HALT, not failed, the rest not attempted)', async () => {
   const v5 = join(proj, 'videos5'); mkdirSync(v5, { recursive: true });
-  writeFileSync(join(v5, 'a-unauth.mp4'), randomBytes(400)); writeFileSync(join(v5, 'b-unauth.mp4'), randomBytes(400)); writeFileSync(join(v5, 'c.png'), randomBytes(300));
+  writeFileSync(join(v5, 'a-unauth.mp4'), picture(400)); writeFileSync(join(v5, 'b-unauth.mp4'), picture(400)); writeFileSync(join(v5, 'c.png'), picture(300));
   const r = await run(['--scope', 'home', '--dir', 'videos5', '--ledger', 'video-ledger.json', '--retries', '1']);
   assert.equal(r.code, 3, r.out + r.err);
   assert.match(r.out, /^HALT videos5\/a-unauth\.mp4 preview 401 \(unauthorized through 2 attempts/m);

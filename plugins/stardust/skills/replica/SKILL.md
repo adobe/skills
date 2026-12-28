@@ -61,8 +61,11 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Blocks **move** the author's elements into place; they do not rebuild them from text, or the page cannot be edited in
   place.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
-  401 there is normal. The platform serves an image 2000 px wide, or 750 below a 600 px viewport; where the source
+  401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
+  it again. The platform serves an image 2000 px wide, or 750 below a 600 px viewport; where the source
   serves other sizes, use `createOptimizedPicture` from `aem.js`.
+- The social picture is the `Image` row of the page's metadata. A page whose live original names none gets the row with an
+  empty cell: without the row the platform names `/default-meta-image.png`, a file the repository does not have.
 - Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the

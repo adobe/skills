@@ -28,7 +28,8 @@ const BASE = realpathSync(mkdtempSync(join(tmpdir(), 'media-reconcile-test-')));
 const seen = [];
 const server = createServer((req, res) => {
   seen.push(req.url);
-  if (req.url === '/ok.jpg') { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end('jpg'); }
+  if (req.url === '/ok.jpg') { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0])); }
+  else if (req.url === '/busy.jpg') { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end('<html><title>Failed to contact the origin</title></html>'); }
   else { res.writeHead(404); res.end(); }
 });
 await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
@@ -205,6 +206,11 @@ test('ledger shapes: an entries wrapper or a bare array are read too; only statu
     const rows = rowsOf(await run(['--file', file, '--media-ledger', ledger, '--json'], dir));
     assert.equal(rows[`${CDN}/hero.jpg`].ledger, 'uploaded'); assert.equal(rows[`${CDN}/failed.jpg`].ledger, 'missing');
   }
+});
+
+test('an address that answers 200 with an error page holds no picture: unresolved, never kept', async () => {
+  const dir = project(); const r = await run(['--file', page(dir, [img(`${EXT}/busy.jpg`)]), '--deploy-host', SITE], dir);
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /\? manual {3}\[200\] \S+\/busy\.jpg \(a text, not a picture: Failed to contact the origin\)/);
 });
 
 test('regression + --apply: optimize / keep [200] / rewrite / omit [404] as before; omit removed, hosted intact', async () => {

@@ -11,7 +11,8 @@
  *               from an existing ledger = gate fail. Only a ledger-verified URL is hosted:
  *               with no ledger at all the URL is `unresolved` (reason: no media ledger —
  *               pass --media-ledger <file>) — an unverified content-host image never passes
- *   keep      — external, resolves 200; reference as-is but skip block optimization
+ *   keep      — external, resolves 200 with a picture's bytes; reference as-is but skip block optimization
+ *   (200 with something else, an error page for example: `unresolved`, with what it is)
  *   rewrite   — repairable break (missing ?-delimiter, wrong host) → suggested URL
  *   omit      — unresolvable; drop the <img> (render gracefully), never ship about:error
  *
@@ -35,6 +36,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pictureFault } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -75,11 +77,14 @@ function repairUrl(u) {
   return null;
 }
 
+let fault = null; // what the last 200 answer held instead of a picture
 async function resolve(u) {
+  fault = null;
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 15000);
   try {
     const r = await fetch(u, { method: 'GET', signal: ac.signal, headers: { 'user-agent': 'stardust-media-reconcile' } });
+    fault = r.status === 200 ? pictureFault(Buffer.from(await r.arrayBuffer())) : null;
     return r.status; // 0 is reserved for network error / timeout
   } catch (e) { return 0; } finally { clearTimeout(t); }
 }
@@ -172,13 +177,15 @@ for (const u of collect(html)) {
     else decision = 'hosted';
   } else {
     status = await resolve(u);
-    if (status === 200) {
+    if (status === 200 && fault) {
+      decision = 'unresolved'; reason = fault;
+    } else if (status === 200) {
       decision = 'keep';
     } else {
       const fixed = repairUrl(u);
       if (fixed) {
         const fstatus = await resolve(fixed);
-        if (fstatus === 200) { decision = 'rewrite'; suggested = fixed; status = fstatus; }
+        if (fstatus === 200 && !fault) { decision = 'rewrite'; suggested = fixed; status = fstatus; }
       }
       // only a definitive 4xx (gone/forbidden/not-found) is safe to auto-omit;
       // a 0 (network/timeout) or 5xx is transient — flag 'unresolved' for a human,

@@ -16,7 +16,9 @@
  *   images: jpg/jpeg/png/webp/gif/avif and small pure-vector svg. An svg that
  *       embeds raster data or exceeds 40 KB fails every page preview that
  *       references it (409 from the content bus, no per-asset error) and is
- *       refused here as FAIL svg-unsafe.
+ *       refused here as FAIL svg-unsafe. A file whose first bytes are no picture (the
+ *       error page of a busy server saved as x.webp) is refused as FAIL not-a-picture,
+ *       also when an earlier run uploaded it.
  *   mp4 video up to 36 MB (deploy SKILL.md #161, amending #103): the content.da.live
  *       URL of a video is never authored (it reaches the page verbatim and
  *       answers 401 to every visitor). After the PUT the file ITSELF is
@@ -121,7 +123,7 @@ if (!CONTRACTS) {
   console.error('da-media-upload: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { daTokenSource, readDaToken, jwtExpiry } = await import(CONTRACTS.href);
+const { daTokenSource, readDaToken, jwtExpiry, pictureFault } = await import(CONTRACTS.href);
 // deploy-batch and the tests take the expiry decode from here, as before it moved to lib/da-token.mjs.
 export { jwtExpiry };
 
@@ -274,6 +276,7 @@ export function classify(name, bytes) {
     if (/<image[\s>]|data:image\//i.test(text)) return { ok: false, fail: 'svg-unsafe', why: 'embeds raster data — extract it to a png and author that (every referencing page would fail preview with 409)' };
     if (bytes.length > SVG_MAX_BYTES) return { ok: false, fail: 'svg-unsafe', why: `${bytes.length} bytes exceeds the ~40KB pipeline limit — rasterize to png` };
   }
+  const no = bytes && pictureFault(bytes); if (no) return { ok: false, fail: 'not-a-picture', why: `${no} — get the file again from its address on the live site and look at it before you use it` };
   return { ok: true, type };
 }
 
@@ -459,6 +462,7 @@ async function main() {
     const skipOn = (c) => { counts.skipped += 1; counts.tooLarge += 1; say(`SKIP ${e.file} ${c.skip} (${c.why})`); };
     const local = bytes && classify(e.name, bytes);
     if (local && local.skip) { skipOn(local); return; }
+    if (local && local.fail === 'not-a-picture') { recordFailure(e, local.fail, `${local.why}${e.source ? `: ${e.source}` : ''}`); return; } // before the ledger: an earlier run may have uploaded it
     // A video counts as done only once delivered (previewed, and published unless --no-publish).
     const delivered = !pre.video || (rec.delivered || []).includes(opts.publish ? 'live' : 'preview');
     if (bytes && rec.status === 'uploaded' && rec.file === e.file && rec.size === bytes.length && delivered) { counts.skipped += 1; say(`SKIP ${e.file} already uploaded (ledger) -> ${rec.authorUrl || rec.contentUrl || authorUrl}`); return; }
@@ -479,7 +483,8 @@ async function main() {
       if (got.kind === 'not-media-response') { fail(`source ${got.status}`, `answered ${got.contentType}, not ${pre.video ? 'video' : 'image'} bytes`); return; }
       if (got.kind !== 'ok') { fail(`source ${got.status || got.kind}`, got.why || 'fetch failed'); return; }
       if (!got.bytes) { skipOn(classify(e.name, { length: got.size })); return; }
-      bytes = got.bytes;
+      bytes = got.bytes; const no = pre.video ? null : pictureFault(bytes);
+      if (no) { fail('not-a-picture', `${e.source} answered ${got.status} with ${no} — not saved; ask again later`); return; }
       mkdirSync(dirname(resolve(e.file)), { recursive: true });
       writeFileSync(e.file, bytes);
     }

@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareHosts, gaps, plain, siteOf } from '../record-delivery.mjs';
+import { compareHosts, gaps, headPictures, plain, siteOf } from '../record-delivery.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'record-delivery.mjs'); let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message}`); } };
@@ -32,6 +32,14 @@ await check('two hosts: their names and one-time script code are no difference; 
   const same = await compareHosts({ preview: P, live: L, docs: ['/a', '/a', '/draft'], get: hosts({ '/a': html(P) }, { '/a': html(L, 'hello', 'BBB=') }) }); assert.deepEqual(same, { gaps: [], notes: [] });
   const other = await compareHosts({ preview: P, live: L, docs: ['/a', '/nav', '/b'], get: hosts({ '/a': html(P, 'new'), '/nav': 'menu', '/b': 'b' }, { '/a': html(L, 'old'), '/b': 401 }) });
   assert.deepEqual(other.gaps, ['not on both hosts, publish: 2 — /nav (preview 200, live 404), /b (preview 200, live 401)', 'the live host has another version than the one judged, publish again: 1 — /a']);
+});
+await check('the pictures named in a page\'s head are opened on the preview host: a missing one and an error page are left; an empty tag names none', async () => {
+  const head = (...m) => `<html><head>${m.map((u) => `<meta property="og:image" content="${u}"><meta name="twitter:image" content="${u}">`).join('')}<link rel="icon" href="/favicon.ico"></head><body><meta property="og:image" content="/in-the-text.png"></body></html>`;
+  assert.deepEqual(headPictures(head('https://www.example.org/media_1.png?width=1200&#x26;format=pjpg', `${L}/icons/a.png`, 'https://cdn.test/x.png', ''), `${P}/a`), [`${P}/media_1.png?width=1200&format=pjpg`, `${P}/icons/a.png`, 'https://cdn.test/x.png', `${P}/favicon.ico`]);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]); const files = { '/media_1.png': png, '/media_2.png': Buffer.from('<html><title>Busy</title></html>'), '/favicon.ico': Buffer.from([0, 0, 1, 0]) };
+  const side = { '/a': head('/media_1.png?w=1'), '/b': head('/media_2.png?w=1'), '/c': head('/default-meta-image.png'), '/d': head(''), '/nav': head('/default-meta-image.png') };
+  const r = await compareHosts({ preview: P, live: L, docs: Object.keys(side), pages: ['/a', '/b', '/c', '/d'], get: hosts(side, side), bytes: async (u) => { const b = files[new URL(u).pathname]; return b ? { status: 200, body: b } : { status: 404 }; } });
+  assert.deepEqual(r.gaps.map((g) => g.split(' — ')[0]), ['a picture named in the head is none: 2']); assert.match(r.gaps[0], /\/media_2\.png on \/b \(a text, not a picture: Busy\)/); assert.match(r.gaps[0], /\/default-meta-image\.png on \/c \(404\)/);
 });
 await check('an index: the order and the time of a row are no difference; an old copy in the cache is a note, a missing entry a gap', async () => {
   const ix = (...rows) => JSON.stringify({ total: rows.length, data: rows.map((path, i) => ({ path, lastModified: `${i}` })) }); const go = (live, page = { '/i.json': ix('/x', '/y') }) => compareHosts({ preview: P, live: L, docs: [], indexes: ['/i.json'], get: hosts(page, live) });
