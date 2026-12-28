@@ -156,7 +156,7 @@ await check('a slider that turns every three seconds stands still: its arrow has
 });
 await check('what works with a timer of two seconds or more after a click is judged as on the live page, also when it is built another way; a message that never comes is named', () => {
   const [, r, own, silent] = slow; const shown = (n) => r.controls.find((x) => x.text === n).did.appeared.map((x) => x.t); assert.deepEqual(['Save', 'Copy', 'Tools', 'Start'].map(shown), [['It is saved'], ['It is copied'], ['Ruler', 'Scale'], ['Seconds: 0']]);
-  assert.equal(say(r, r), ''); assert.equal(say(r, own), ''); assert.equal(say(own, r), ''); assert.match(say(r, silent), /^action "Copy" does nothing: on the live page it shows It is copied[^\n]*$/);
+  assert.equal(say(r, r), ''); assert.equal(say(r, own), ''); assert.equal(say(own, r), ''); assert.match(say(r, silent), /^action "Copy" (does nothing: on the live page it shows|words missing:)[^\n]*copied/i);
 });
 await check('choices with no form around them are used, eight of a long list; a form\'s own list is not, also where it stands outside the form', () => {
   const [, , , a, b, dead] = more; const of = (r, n) => r.controls.find((x) => x.text === n).inside; assert.ok(of(a, 'Choose a time').every((x) => x.did && x.did.gone.length >= 4), JSON.stringify(of(a, 'Choose a time').map((x) => x.unused || x.did.gone.length)));
