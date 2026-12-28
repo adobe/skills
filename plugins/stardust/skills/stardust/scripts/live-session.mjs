@@ -1679,10 +1679,22 @@ export function consentAnswerInPage(el) {
 }
 
 /**
+ * Runs IN THE PAGE: is this pressed button gone for a visitor? Hidden or detached, or faded out in its place (opacity 0 on it or around it keeps the
+ * box), or moved out of the window with its fixed bar. A button that went is remembered on the element. `before`: did it go by an earlier press, and is
+ * it still gone? One that is not shown YET, a banner that fades in, is not: it is pressed when it comes.
+ */
+export function consentGoneInPage(el, before = false) {
+  const b = el.getBoundingClientRect(); let gone = !el.isConnected || !b.width || !b.height || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  if (!gone && (b.right <= 0 || b.bottom <= 0 || b.left >= window.innerWidth || b.top >= window.innerHeight)) for (let n = el; n && !gone; n = n.parentElement || (n.getRootNode() || {}).host) gone = getComputedStyle(n).position === 'fixed';
+  if (before) return gone && el.stardustAnswered === true;
+  if (gone) el.stardustAnswered = true; return gone;
+}
+
+/**
  * The consent pass every live instrument shares (dismissOverlays, crawl.mjs, dynamics settlePage).
  * Candidates in list order, each resolved to its first VISIBLE match (CMPs repeat the accept
- * class in a hidden preference panel); a click is credited only once that control is hidden or
- * detached, else the next candidate is tried (a second layer, a manager still initialising).
+ * class in a hidden preference panel); a click is credited only once that control is gone
+ * for a visitor (consentGoneInPage), else the next candidate is tried (a second layer, a manager still initialising).
  * One union probe first, so a page with no consent control costs one round trip.
  * A generic candidate (words, not a vendor's id or class) is pressed only where consentAnswerInPage says that it answers a
  * cookie question: the banner is often gone when this runs again, and a card of the page has the words too. What was
@@ -1697,24 +1709,26 @@ export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { set
     try {
       const label = await btn.evaluate((e) => (e.innerText || e.getAttribute('aria-label') || e.tagName).replace(/\s+/g, ' ').trim().slice(0, 80));
       await btn.click({ timeout: 3000 }); pressed.add(label);
-      await btn.waitForElementState('hidden', { timeout: 3000 }); pressed.delete(label);
+      for (const until = Date.now() + 3000; !(await btn.evaluate(consentGoneInPage));) { if (Date.now() > until) return false; await new Promise((ok) => { setTimeout(ok, 50); }); }
+      pressed.delete(label);
       await page.waitForTimeout(settleMs);
       if (saveState && typeof page.url === 'function') await persistLiveStorageState(page, page.url(), { waitForRateLimit: true });
       return true;
     } catch { return false; /* still showing after the click, or gone before it: try next */ }
   };
+  const answered = (btn) => btn.evaluate(consentGoneInPage, true).catch(() => false); // a faded button still counts as visible for the browser's driver
   const pass = async () => {
     const vendor = candidates.filter((sel) => !isGenericConsent(sel)); const generic = candidates.filter(isGenericConsent);
     for (const sel of vendor) {
       const loc = page.locator(sel).locator('visible=true').first();
       const btn = await loc.count().catch(() => 0) ? await loc.elementHandle({ timeout: 1000 }).catch(() => null) : null;
-      if (btn && await press(sel, btn)) return sel;
+      if (btn && !await answered(btn) && await press(sel, btn)) return sel;
     }
     // a whole answer of any candidate before a label that needs its surroundings, before one that accepts less
     for (const kind of [1, 2, 3]) {
       for (const sel of generic) {
         for (const btn of await page.locator(sel).locator('visible=true').elementHandles().catch(() => [])) {
-          if (await btn.evaluate(consentAnswerInPage).catch(() => 0) !== kind) continue;
+          if (await btn.evaluate(consentAnswerInPage).catch(() => 0) !== kind || await answered(btn)) continue;
           if (await press(sel, btn)) return sel;
           break;
         }

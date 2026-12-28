@@ -2,7 +2,7 @@
  * A small site for the tests of check-once.mjs that need a real Chrome: a live host, a build host that serves the project's own style
  * file, and a project between them. siteFixture({ slugs, body(slug, side), css, files: { name: Buffer }, code: { path: text }, width }) → { run, record, steps, get, put, page, loads, check, end }, or null.
  * code = scripts and fragments (nav.plain.html) both hosts serve, ours from the project's own file; loads[side] = how often a page was asked for
- * (buildHost = another address for ours; head(slug, side, host) = more for its head; status(slug, side) = what a page answers with; waits = { path: ms } our host takes for a file of `code`). null where playwright is not installed.
+ * (buildHost, liveHost = another address for ours, for the live side; head(slug, side, host) = more for its head; status(slug, side) = what a page answers with; waits = { path: ms } our host takes for a file of `code`). null where playwright is not installed.
  */
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..'); const G = 'stardust/replica/gates/check';
-export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', status = () => 200, waits = {}, head = () => '' }) {
+export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', liveHost = '127.0.0.1', status = () => 200, waits = {}, head = () => '' }) {
   let modules; try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { console.log(`skip  ${name} (playwright or pixelmatch not importable from the scripts dir)`); return null; }
   const cwd = mkdtempSync(join(tmpdir(), `${name}-`)); let failed = 0; const hosts = []; const loads = { live: 0, build: 0 }; const local = (p) => (p.endsWith('.plain.html') ? `content/${p.replace('.plain.html', '.html')}` : p);
   const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); }; const get = (f) => readFileSync(join(cwd, f), 'utf8');
@@ -28,7 +28,7 @@ export async function siteFixture(name, { slugs, body, css, env = {}, files = {}
     });
     hosts.push(srv); srv.listen(0, at, () => ok(`http://${at}:${srv.address().port}`));
   });
-  put('styles/styles.css', css); for (const [p, t] of Object.entries(code)) put(local(p), t); const live = await serve('live', () => css); const page = await serve('build', () => get('styles/styles.css'), buildHost);
+  put('styles/styles.css', css); for (const [p, t] of Object.entries(code)) put(local(p), t); const live = await serve('live', () => css, liveHost); const page = await serve('build', () => get('styles/styles.css'), buildHost);
   mkdirSync(join(cwd, 'stardust/scripts'), { recursive: true }); symlinkSync(modules, join(cwd, 'node_modules'));
   for (const k of ['replica', 'stardust', 'diff', 'dynamics', 'rollout', 'deploy', 'extract']) cpSync(join(SKILLS, k, 'scripts'), join(cwd, 'stardust/scripts', k), { recursive: true, filter: (f) => !/\/test$/.test(f) });
   for (const p of slugs) put(`content/${p}.html`, `<main><div>${p}</div></main>`);

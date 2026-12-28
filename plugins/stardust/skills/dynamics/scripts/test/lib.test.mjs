@@ -29,7 +29,7 @@ function stubPage(locator) {
   return page;
 }
 const none = { locator: () => none, count: async () => 0 };
-const button = { evaluate: async () => 'Accept', click: async () => {}, waitForElementState: async () => {} };
+const button = { evaluate: async (_, before) => (before ? false : 'Accept'), click: async () => {} }; // not answered before; its label, and gone after the click
 const found = { locator: () => found, first: () => found, count: async () => 1, elementHandle: async () => button };
 const OPTS = { settleMs: 0, maxScroll: 0 };
 

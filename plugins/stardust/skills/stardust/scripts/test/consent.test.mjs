@@ -49,6 +49,16 @@ await check('inside an open shadow root', async () => {
   await page.evaluate(() => { const h = document.querySelector('cookie-note'); h.attachShadow({ mode: 'open' }).innerHTML = '<p>Hello.</p><button>Accept and go on</button>'; h.shadowRoot.querySelector('button').onclick = () => h.remove(); });
   assert.ok(await acceptConsent(page, undefined, { settleMs: 0, saveState: false })); assert.equal(await page.locator('cookie-note').count(), 0);
 });
+await check('a banner that only fades, or slides out of the window, is gone: nothing said, not pressed again, also when it faded in late', async () => {
+  const how = (css, script = "document.querySelector('.bar').classList.add('off')") => `<style>.bar{transition:all .2s} .off{${css}}</style><main><h1>x</h1></main><div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="${script}">Accept</button></div><button class="tab">Cookie settings</button>`;
+  for (const css of ['opacity:0;pointer-events:none', 'opacity:0', 'transform:translateY(100%)']) { const from = Date.now(); const r = await pressed(how(css), 3); assert.deepEqual(r.hit, ['Accept'], css); assert.deepEqual(r.says, [], css); assert.ok(Date.now() - from < 2500, `${css}: ${Date.now() - from} ms`); }
+  const late = await pressed(how('opacity:0;pointer-events:none').replace('class="bar"', 'class="bar off" id="b"').concat("<img src='x:' onerror=\"setTimeout(() => document.querySelector('.bar').classList.remove('off'), 600)\">"), 2); assert.deepEqual(late.hit, ['Accept']); assert.deepEqual(late.says, []);
+});
+await check('a banner that comes back is answered again; one that is only half faded, or scrolled away with the page, did not go', async () => {
+  const back = await pressed('<style>.off{opacity:0}</style><div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="const b = this.parentElement; b.classList.add(\'off\'); if (!window.once) { window.once = 1; setTimeout(() => b.classList.remove(\'off\'), 200); }">Accept</button></div>', 1); assert.deepEqual(back.hit, ['Accept']); assert.deepEqual(back.says, []);
+  await page.waitForTimeout(400); await acceptConsent(page, undefined, { settleMs: 0, saveState: false }); assert.equal(await page.evaluate(() => window.hit.length), 2);
+  for (const body of ['<div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="this.style.opacity = .4">Accept</button></div>', '<div id="cookies"><button data-stays="1" onclick="scrollTo(0, 2000)">Accept</button></div><div style="height:5000px"></div>']) assert.equal((await pressed(body, 1)).says.length, 1, body);
+});
 await check('pressed and still there: said with its label, no answer credited', async () => {
   const r = await pressed('<div><button data-stays="1">Accept</button></div>', 1); assert.ok(r.hit.length > 0); assert.equal(r.says.length, 1); assert.match(r.says[0], /cookie step: pressed "Accept" and it did not go away/);
 });
