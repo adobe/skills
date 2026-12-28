@@ -149,6 +149,9 @@ own): the check cannot tell what it does. Use each one on the live page and on o
 say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
 by CSS alone, goes on: beside it "does something" can be wrong for a control that does nothing, and no line says so.
+A text counts only where a visitor sees it at that width: `it is in our page, but a visitor does not see it` means it is
+hidden, see-through, folded shut or beside the page. A text without two letters or digits in a row (`<`, `1`, `...`) is
+never asked for: only the picture shows that it is missing.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -263,14 +263,9 @@ check('a frozen reference is reused by the prototype stage; the crawl screenshot
   assert.match(notLive({ instrument: 'crawl-fullpage', note: 'freeze exit 124' }, 768), /not captured.*freeze exit 124/);
   assert.equal(notLive({ instrument: 'stitch-live' }, 768), null); assert.equal(notLive({ instrument: 'crawl-fullpage' }, 1440, true), null, 'a blocked site keeps its one screenshot');
 });
-check('shadowText reads open and nested shadow roots, never hidden parts, styles or an unrendered host', () => {
-  const el = (tagName, innerText = '', { hidden = false, attrs = {}, shadow = null } = {}) => ({ nodeType: 1, tagName, innerText, checkVisibility: () => !hidden, getAttribute: (a) => attrs[a] ?? null, attrs, shadowRoot: shadow });
-  const root = (...els) => ({ childNodes: els, querySelectorAll: (s) => (s === '*' ? els : els.filter((e) => ['alt', 'aria-label', 'title'].some((a) => e.attrs?.[a]))) });
-  const inner = el('X-INNER', '', { shadow: root(el('P', 'Nested')) });
-  const host = el('X-CARD', '', { shadow: root(el('STYLE', 'p{}'), el('P', 'Opening hours'), el('P', 'Hidden', { hidden: true }), el('IMG', '', { attrs: { alt: 'Map' } }), inner) });
-  const off = el('X-OFF', '', { hidden: true, shadow: root(el('P', 'Closed')) });
-  const had = globalThis.document; globalThis.document = root(host, off, el('P', 'Light'));
-  try { assert.deepEqual(shadowText().split('\n'), ['Opening hours', 'Map', 'Nested']); } finally { globalThis.document = had; }
+check('a missing text that our page holds without showing it is named with that', () => {
+  const live = { url: 'https://a.example/x', items: ['Opening hours', 'Plan a visit'].map((text) => ({ kind: 'heading', text, state: 'visible', y: 1, h: 1 })), full: [], cuts: null }; const read = { overflow: 0, text: 'Welcome', held: 'Welcome Opening hours', links: [], alts: [], url: 'https://b.example/x' };
+  const { missing } = textRead(live, read); assert.deepEqual(missing.map((m) => !!m.held), [true, false]); assert.match(widthResult({ pass: true, pct: 0 }, { overflow: 0, missing, content: [] }).reasons.join(), /missing text 2: "opening hours" \(it is in our page, but a visitor does not see it at this width\), "plan a visit"$/i);
 });
 check('--help answers in an empty directory and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'check-once-help-'));

@@ -362,7 +362,7 @@ export function widthResult(row, read) {
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
-  if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"`).join(', ')}`);
+  if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error }; }
   r.reasons.push(...r.content.slice(0, 6).map((p) => say[p.kind](p))); if (r.content.length > 6) r.reasons.push(`and ${r.content.length - 6} more content differences`);
   r.pass = r.reasons.length === 0;
@@ -551,20 +551,36 @@ async function freeze(o) {
   return bad ? 2 : 0;
 }
 
-/** In the page: the visible text of open shadow roots, nested ones included. The live snapshot reads them, innerText does not. */
-export function shadowText() {
-  const shown = (e) => !/^(STYLE|SCRIPT|TEMPLATE)$/.test(e.tagName) && (e.checkVisibility ? e.checkVisibility() : true);
-  const out = [];
-  const visit = (root) => root.querySelectorAll('*').forEach((host) => {
-    if (!host.shadowRoot) return;
-    if (shown(host)) {
-      for (const n of host.shadowRoot.childNodes) if (n.nodeType === 3) out.push(n.data); else if (n.nodeType === 1 && shown(n)) out.push(n.innerText ?? n.textContent);
-      host.shadowRoot.querySelectorAll('[alt],[aria-label],[title]').forEach((e) => { if (shown(e)) out.push(...['alt', 'aria-label', 'title'].map((a) => e.getAttribute(a))); });
-    }
-    visit(host.shadowRoot);
-  });
-  visit(document);
-  return out.filter((t) => t && t.trim()).join('\n');
+/**
+ * In the page: what a visitor sees of it, as text. innerText is no answer: of a link that is not displayed it gives the whole text, and it reads
+ * what is see-through, folded shut or beside the page. Left out here, as on the live side (content-presence): what is not displayed or hidden,
+ * opacity 0, a box closed to nothing, what stands beside the page where nobody can scroll to. Kept: text for screen readers, text cut by its box
+ * (contentProblems tells that), open shadow roots, the choices of a list field.
+ * → { text, alts: names of pictures and controls, then the text of each link, button and cell, links: [{ text, href }], held: all text it has, hidden too }
+ */
+export function shownInPage() {
+  const width = document.documentElement.clientWidth; const alts = []; const own = []; const links = []; const cut = (v) => /hidden|clip|scroll|auto/.test(v);
+  const forReaders = (e, cs, b) => (cs.clipPath && cs.clipPath !== 'none') || (cs.clip && cs.clip !== 'auto') || (b.width <= 1 && b.height <= 1 && cut(cs.overflowX));
+  // up = what holds for the element around it: { reader, scroller, shut: the closed box it stands in }
+  const read = (e, up) => {
+    if (/^(script|style|noscript|template|title|textarea)$/i.test(e.tagName)) return ''; const cs = getComputedStyle(e); const none = cs.display === 'contents';
+    if (cs.display === 'none' || Number(cs.opacity) === 0 || (!none && e.checkVisibility && !e.checkVisibility())) return '';
+    const b = e.getBoundingClientRect(); const reader = up.reader || (!none && forReaders(e, cs, b)); let { shut } = up;
+    if (shut && (cs.position === 'fixed' || (cs.position === 'absolute' && !shut.contains(e.offsetParent)))) shut = null; // it stands outside the box that is closed
+    if (!none && !/^inline$/.test(cs.display) && (cut(cs.overflowX) || cut(cs.overflowY)) && ((e.clientWidth || b.width) <= 2 || (e.clientHeight || b.height) <= 2)) shut = e;
+    const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && (reader || (!shut && !beside));
+    const down = { reader, scroller: up.scroller || /scroll|auto/.test(cs.overflowX), shut }; let text = '';
+    if (e.localName === 'br') return '\n'; if (e.localName === 'select') text = seen ? [...e.options].map((x) => x.text).join('\n') : '';
+    else for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) if (n.nodeType === 3) text += seen ? n.data : ''; else if (n.nodeType === 1) text += read(n, down);
+    const at = (k) => e.getAttribute(k); const names = [at('alt'), at('aria-label'), at('title'), e.localName === 'input' && /^(submit|button)$/.test(e.type) ? e.value : ''].filter(Boolean); if (seen && names.length) alts.push(names.join('\n'));
+    // one by one too: neighbours without a space between them read as one word ("AboutNews")
+    if (text.trim() && /^(a|button|summary|label|li|th|td)$/.test(e.localName)) own.push(text);
+    if (e.localName === 'a' && e.hasAttribute('href') && (seen || text.trim()) && e.getRootNode() === document) links.push(...[text, at('aria-label'), at('title'), (e.querySelector('img') || {}).alt].filter((t) => t && t.trim()).map((t) => ({ text: t, href: e.href })));
+    return /^(inline|contents)/.test(cs.display) ? text : `\n${text}\n`;
+  };
+  const text = read(document.body, { reader: false, scroller: false, shut: null }); const held = []; const all = document.createTreeWalker(document.body, 4);
+  while (all.nextNode()) if (all.currentNode.data.trim() && !/^(script|style|noscript|template)$/i.test(all.currentNode.parentElement.tagName)) held.push(all.currentNode.data);
+  return { text: [text, ...alts, ...own].join('\n'), alts: [...alts, ...own], links, held: held.join(' ') };
 }
 
 /** Load the build page once at one width: horizontal overflow and everything it shows. */
@@ -609,7 +625,7 @@ export function lookInPage(refused = []) {
 /** What repeats every two seconds or more stands still while our page is read and used, as in its picture and on the live side (stitch-shot installTimerHold). */
 const READ_HOLD_MS = 2000;
 /** How our page is read: a record that was made another way is no record of a pass. */
-const READ_WAY = `held-${READ_HOLD_MS}`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
+const READ_WAY = `held-${READ_HOLD_MS}-seen`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
 export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
@@ -633,23 +649,19 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       let prev = sig(); let still = 0;
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
-    const shadow = await page.evaluate(shadowText);
+    const said = await page.evaluate(shownInPage);
     const seen = await page.evaluate(() => {
-      const extra = [...document.querySelectorAll('[alt],[aria-label],[title],input[type=submit],input[type=button]')].filter((e) => e.checkVisibility ? e.checkVisibility() : true).map((e) => [e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.type === 'submit' || e.type === 'button' ? e.value : ''].filter(Boolean).join('\n'));
-      // one by one too: innerText joins inline-block neighbours without a space ("AboutNews")
-      extra.push(...[...document.querySelectorAll('a,button,summary,label,li,th,td')].map((e) => e.innerText));
       const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
       const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
       const out = overflow ? [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !clipped(e); }) : [];
       const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
-      const links = [...document.querySelectorAll('a[href]')].flatMap((a) => [a.innerText, a.getAttribute('aria-label'), a.getAttribute('title'), a.querySelector('img') && a.querySelector('img').alt].filter((t) => t && t.trim()).map((text) => ({ text, href: a.href })));
-      return { overflow, wide, links, alts: extra, text: `${document.body.innerText}\n${extra.join('\n')}` };
+      return { overflow, wide };
     });
     const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
     const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
     const drawn = smoothing ? await page.evaluate(smoothing).catch(() => null) : null;
-    const read = { ...seen, ...(drawn ? { smoothing: drawn } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts, text: `${seen.text}\n${shadow}` };
+    const read = { ...said, ...seen, ...(drawn ? { smoothing: drawn } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
     return use ? { ...read, used: await use(page, read, () => [...code, ...parts].sort()) } : read;
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await within(ctx.close().catch(() => {}), 10000); }
 }
@@ -727,7 +739,7 @@ export function liveSide(o, slug, w) {
 
 /** What a read of the page says besides its picture: overflow, missing text, other content differences. */
 export function textRead(live, read, allowed = []) {
-  const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
+  const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const held = haystack(read.held || ''); const missing = missingText(live.items, read.text, but).map((m) => (held.spaced.includes(` ${words(m.text).join(' ')} `) ? { ...m, held: true } : m));
   const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
   return { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
 }
