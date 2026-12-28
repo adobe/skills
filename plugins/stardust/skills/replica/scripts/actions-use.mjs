@@ -10,13 +10,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, installActions } from './actions-in-page.mjs';
-import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf } from './actions-compare.mjs';
+import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 2; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 3; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
-const FORMS = ['field', 'choice', 'send'];
+const FORMS = ['field', 'choice', 'send']; const CHOICES = 8; // how many entries of one list outside a form are used; the others are listed
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const near = (a, b, d = 3) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
 const most = (list) => { const n = new Map(); list.forEach((v) => n.set(v, (n.get(v) || 0) + 1)); return ([...n].sort((p, q) => q[1] - p[1])[0] || [0])[0]; };
@@ -31,6 +31,8 @@ export function changes(a, b, restless = new Set()) {
   const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
   return { appeared: only(b, a), gone: only(a, b), moved, scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
 }
+/** The rows that differ between two looks, each once, as { k, t }; `of`: only these. Pure. */
+export const movers = (a, b, of = null) => { const c = changes(a, b); const out = new Map(); [...c.appeared, ...c.gone, ...c.moved.map((m) => b.rows[m.id])].filter((r) => !of || of.has(r.id)).forEach(({ k, t }) => out.set(`${k} ${t}`, { k, t })); return [...out.values()]; };
 /** Did nothing happen? Pure. */
 export const nothing = (c) => !c.appeared.length && !c.gone.length && !c.moved.length && Math.abs(c.scroll) < 3 && !c.media.length && !c.path;
 const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y: Math.min(...rows.map((r) => r.y)), r: Math.max(...rows.map((r) => r.x + r.w)), b: Math.max(...rows.map((r) => r.y + r.h)) } : null);
@@ -63,8 +65,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const see = () => page.evaluate(() => ({ rows: window.__sdAct.rows(), state: window.__sdAct.state() }));
   const still = async (max = 1800) => { await act('calm', max); return see(); };
   const park = () => page.mouse.move(Math.round(width / 2), 896);
-  const restless = new Set(); // what moves without anybody touching the page
-  const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); return b; };
+  const restless = new Set(); let moving = []; // what moves without anybody touching the page: the rows, and their names
+  const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); moving = movers(a, b); return b; };
   const controls = (among) => act('controls', among ?? null); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
@@ -86,7 +88,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (let i = 0; i < 3 && nothing(d) && !nav && !popup; i += 1) { // some answer only after a second
       await sleep(500); d = changes(a, await see(), restless); if (!nothing(d)) { by = 'press, late'; d = changes(a, await still(), restless); }
     }
-    return { by, d };
+    // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
+    const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
+    return { by, d, unclear };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -117,25 +121,28 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [] }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup,
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
   // a long list whose entries nobody can reach: after three of them the others are not tried
   const missed = new Map(); const reached = (c, yes) => missed.set(c.among, yes ? -99 : (missed.get(c.among) || 0) + 1);
-  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) ? UNUSED.form : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
+  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) && !c.free ? (c.loose && !c.inForm ? UNUSED.choice : UNUSED.form) : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
 
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
     const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id)); const out = [];
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
+    const inForm = path.some((p) => p.action); let free = 0; // the list of a form's own field often stands outside the form: then its button tells
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
-      out.push(c); c.unused = skip(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.did && !o.did.none).length >= few) c.unused = UNUSED.like;
+      if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
+      out.push(c); c.unused = skip(c) || (free > CHOICES && c.free ? UNUSED.like : null); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.did && !o.did.none).length >= few) c.unused = UNUSED.like;
       if (c.unused) continue; delete c.unused; attempts += 1; alive();
-      let r = await press(c, false).catch(() => null);
-      for (let i = 0; !r && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
+      const shut = c.free && !await act('shows', c.id); // the choice before it has closed the list: it is opened again at once
+      let r = shut ? null : await press(c, false).catch(() => null);
+      for (let i = 0; !r && !shut && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
       if (!r && !c.lies) { // behind another panel: the way there once more
         await back(path[0].id, path[0].d); let ok = true;
         for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) { ok = false; break; } }
@@ -171,8 +178,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   await park(); await act('calm', 2500, 300); // a header that is just coming back to its full height is not the same yet
   const header = createHash('sha256').update(await act('header')).digest('hex').slice(0, 16); const twin = await earlier(header, width); if (!twin) limit *= 2;
-  // with nothing to use there is nothing to tell apart from what moves by itself
-  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? await watch() : await see(); const known = new Set(all.map((c) => c.id)); all.forEach((c, i) => { c.n = i + 1; });
+  // with nothing to use there is nothing to tell apart from what moves by itself. The way back to the top starts moves of its own, a header that
+  // slides back: they end first, or their rows count as restless on every action
+  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); const known = new Set(all.map((c) => c.id)); all.forEach((c, i) => { c.n = i + 1; });
   const shown = Object.values(rest.rows); const height = rest.state.height;
   const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
   // the header first; what closes or lengthens the page last; a slider's way forward before its way back
@@ -185,10 +193,10 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: unusedOf(tried, UNUSED.time), restless: restless.size, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
+    late: unusedOf(tried, UNUSED.time), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
   };
 }
-const tidy = ({ id, among, seen, lies, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many controls, those in panels included, were not used for this reason. Pure. */
 export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused === why) + unusedOf(c.inside || [], why), 0);
 
@@ -197,7 +205,7 @@ export function actionsText(r) {
   const out = [`# What a visitor can use: ${r.url} at ${r.width} px`, '', `${r.controls.length} controls, ${r.used} uses. Places are px in the page: left, top, width × height. Pictures are beside this file.`, ''];
   const line = (c, pad) => {
     const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`);
-    const did = c.unused ? `not used: ${c.unused}` : d.none ? 'nothing happens' : [
+    const did = c.unused ? `not used: ${c.unused}` : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
     ].filter(Boolean).join('; ');

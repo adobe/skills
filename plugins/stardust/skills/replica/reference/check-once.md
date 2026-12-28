@@ -144,6 +144,9 @@ script can break without a pixel changing. When only `styles/` changed since the
 passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
 itself, but not while a page that was set aside still has its `--again` (the home page's it uses all the same). So end
 with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
+own): the check cannot tell what it does. Use each one on the live page and on ours, repair ours where it does less, and
+say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.

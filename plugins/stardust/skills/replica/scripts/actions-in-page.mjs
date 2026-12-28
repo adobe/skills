@@ -208,6 +208,7 @@ export function installActions() {
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
         foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to) } : goes(a) ? { href: a.href } : {}),
       }];
     });
@@ -224,6 +225,7 @@ export function installActions() {
 
   // ---- pressing
   const intoView = (e, b, side) => e.scrollIntoView({ block: b.height > innerHeight ? 'start' : 'center', inline: side ? 'center' : 'nearest', behavior: 'instant' });
+  S.shows = (i) => { fresh(); const e = S.els[i]; return !!e?.isConnected && !!shown(e); };
   S.here = (i) => !!S.els[i]?.isConnected;
   S.bring = (i) => {
     const e = S.els[i]; if (!e?.isConnected) return false; const b = e.getBoundingClientRect(); const mid = b.left + b.width / 2; const side = mid < 0 || mid > innerWidth;
@@ -281,9 +283,9 @@ export function installActions() {
   const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
   const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
   const fresher = () => { const n = trees.length; roots(); return trees.length > n; }; // a shadow root can be given to an element without any change
-  S.calm = async (max = 1800, hold = 100) => {
+  S.calm = async (max = 1800, hold = 100, more = 2000) => { // more: ms on top while the page still scrolls
     const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
-    while (performance.now() - t < max + (performance.now() - rolled < 200 ? 2000 : 0)) {
+    while (performance.now() - t < max + (performance.now() - rolled < 200 ? more : 0)) {
       if (known !== changed) roots(); const at = boxes(was.keys()); moved = moving(was, at); if (moved.length) { shifted = performance.now(); at.forEach((b, e) => was.set(e, b)); }
       const moves = trees.flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
       if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = trees.some((r) => [...(r.images || r.querySelectorAll('img'))].some(loading)) && performance.now() - t < max - 60;
