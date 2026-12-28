@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+/* eslint-disable max-len, no-bitwise, object-curly-newline, no-restricted-syntax, no-continue, no-nested-ternary, no-await-in-loop */
+/**
+ * skills/replica/scripts/page-file.mjs — a frozen page of the source as one short text file, and what is off in ours, as one short list.
+ *
+ * Usage: node page-file.mjs [<slug> …] [--all] [--widths 360,768,1024,1440,2560]     no slug = every frozen page
+ *          → stardust/replica/page-files/<slug>.md. Reads the frozen captures only: no browser, no request.
+ *          Every text, picture, control and coloured box of the page, in its order: words, address, type, and its box at every width.
+ *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
+ *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
+ *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, one line for all widths, the first
+ *          LINES of them (--all: every one). Opens our page once per width. It helps to find a cause; the judge is check-once.mjs
+ *
+ * Exit 0 = written, or nothing is off; 2 = something is off, or the page is not frozen; 125 = usage.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
+const NEAR = { text: 1.5, picture: 1 }; // px: the record's text lines are whole px
+const INLINE = new Set('a abbr b bdi br cite code data del dfn em font i ins kbd label mark q s small span strong sub sup time u var wbr'.split(' '));
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim(); const num = (v) => String(Math.round(v * 10) / 10);
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+// ---- one capture ------------------------------------------------------------------------------------------------------
+const kidsOf = (node) => (node ? node.slice(3) : []);
+/** A capture → its elements in page order: { tag, sel, box, own, style, attrs, … }. `dom` holds no shadow trees: their words are the record's, cut at 60. */
+export function readSide({ width, elements, nodes, landmarks = [], dom }) {
+  const { rows } = elements; const tree = [];
+  const stack = [dom]; while (stack.length) { const n = stack.pop(); if (n[2] >= 0) tree[n[2]] = n; for (const k of kidsOf(n)) if (typeof k !== 'string') stack.push(k); }
+  const els = rows.map(([end, parent, , sel, x, y, w, h, flags], i) => {
+    const node = tree[i] || null; const said = nodes[i] || null; const attrs = (node && node[1]) || {}; const tag = (/^[\w-]+/.exec(sel) || [''])[0];
+    const shaped = !!(flags & 2) && w > 2 && h > 2; const on = !!(flags & 1) && (!(flags & 2) || shaped); // a clip-path: words for a screen reader are a pixel large, a picture in a shape is not
+    const own = node ? flat(kidsOf(node).filter((k) => typeof k === 'string').join(' ')) : (said && said.own) || '';
+    return { i, end, parent, sel, tag, box: [x, y, w, h], flags, node, said, on, shaped, attrs, own, aloud: !!(flags & 1) && !on, role: said ? said.role : shaped && /^(img|svg|video|iframe)$/.test(tag) ? 'image' : null,
+      state: x + w <= 0 || x >= width || y + h <= 0 ? 'beside' : flags & 4 ? 'closed' : flags & 8 ? 'cut off' : '' };
+  });
+  // closed = an ancestor is closed to nothing. One without any box (display: contents, 0,0,0,0) closes nothing: records from before that was known say so
+  for (const e of els) {
+    if (e.shaped) e.state ||= 'in a shape'; else if (e.state === 'closed' || !e.state) { let shut = false; for (let p = els[e.parent]; p && !shut; p = els[p.parent]) { if (p.shaped) { e.state = 'in a shape'; break; } shut = !!e.state && (p.box[2] <= 2 || p.box[3] <= 2) && p.box.some(Boolean); if (!shut && p.parent < 0 && e.state === 'closed') e.state = ''; } }
+  }
+  const main = els.find((e) => e.tag === 'main'); // the page's own header and footer, the outermost ones
+  const chrome = landmarks.filter((l) => !landmarks.some((o) => o.n < l.n && l.n <= rows[o.n][0]) && !(main && l.n > main.i && l.n <= main.end));
+  for (const l of chrome) for (let n = l.n; n <= rows[l.n][0]; n += 1) els[n].chrome = true;
+  // words that flow inside a paragraph belong to it: an inline element whose type size is the paragraph's
+  const plain = (e) => INLINE.has(e.tag) && e.tag !== 'br' && !(e.said && ((e.flags & 16) || e.role === 'image' || e.role === 'button'));
+  for (const e of els) {
+    const p = els[e.parent]; if (!p || !e.node || !plain(e)) continue; const top = p.within === undefined ? (p.own && p.on ? p : null) : els[p.within]; if (!top || !top.said) continue;
+    let whole = true; for (let n = e.i + 1; n <= e.end && whole; n += 1) whole = els[n].tag === 'br' || !els[n].on || plain(els[n]);
+    const s = e.said; const alike = !s || (s.fs === top.said.fs && s.lh === top.said.lh && s.ff === top.said.ff);
+    if (whole && alike && (!e.on || e.box[2] < top.box[2] - 1)) e.within = top.i;
+  }
+  return { width, els };
+}
+const file = (address) => { let a = String(address || ''); if (!a) return ''; if (a.startsWith('data:')) return cut(a, 30); try { const u = new URL(a, 'https://x'); a = u.searchParams.get('url') || u.pathname; } catch { /* as it stands */ } return basename(a.split('?')[0]) || a; };
+const sourceOf = (e) => e.attrs.src || e.attrs['data-src'] || (e.attrs.srcset || e.attrs['data-srcset'] || e.attrs.poster || '').trim().split(/[\s,]+/)[0] || '';
+
+// ---- the same element at every width -----------------------------------------------------------------------------------
+/** Pairs [a, b] of two lists of keys, in order. Equal ends, then keys that stand once on both sides, then the longest common run. Pure. */
+export function align(a, b) {
+  const pairs = []; const jobs = [[0, a.length, 0, b.length]];
+  while (jobs.length) {
+    let [a0, a1, b0, b1] = jobs.pop();
+    while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) { pairs.push([a0, b0]); a0 += 1; b0 += 1; } while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) { a1 -= 1; b1 -= 1; pairs.push([a1, b1]); }
+    if (a0 === a1 || b0 === b1) continue;
+    const once = (l, from, to) => { const m = new Map(); for (let i = from; i < to; i += 1) m.set(l[i], m.has(l[i]) ? -1 : i); return m; }; const A = once(a, a0, a1); const B = once(b, b0, b1);
+    const both = [...A].filter(([k, i]) => i >= 0 && B.get(k) >= 0).map(([k, i]) => [i, B.get(k)]); const tails = []; const back = both.map(() => -1); // the longest row of them that rises on both sides
+    both.forEach(([, j], n) => { let lo = 0; let hi = tails.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (both[tails[mid]][1] < j) lo = mid + 1; else hi = mid; } back[n] = lo ? tails[lo - 1] : -1; tails[lo] = n; });
+    if (tails.length) { let [i1, j1] = [a1, b1]; for (let n = tails.at(-1); n >= 0; n = back[n]) { const [i, j] = both[n]; pairs.push([i, j]); jobs.push([i + 1, i1, j + 1, j1]); [i1, j1] = [i, j]; } jobs.push([a0, i1, b0, j1]); continue; }
+    const n = a1 - a0; const m = b1 - b0; if (n * m > 4e6) continue; // left as two elements: longer, never wrong
+    const t = new Uint16Array((n + 1) * (m + 1)); for (let i = n - 1; i >= 0; i -= 1) for (let j = m - 1; j >= 0; j -= 1) t[i * (m + 1) + j] = a[a0 + i] === b[b0 + j] ? t[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(t[(i + 1) * (m + 1) + j], t[i * (m + 1) + j + 1]);
+    for (let i = 0, j = 0; i < n && j < m;) if (a[a0 + i] === b[b0 + j]) { pairs.push([a0 + i, b0 + j]); i += 1; j += 1; } else if (t[(i + 1) * (m + 1) + j] >= t[i * (m + 1) + j + 1]) i += 1; else j += 1;
+  }
+  return pairs.sort((x, y) => x[0] - y[0]);
+}
+const keyOf = (e) => `${e.tag}|${e.own}|${e.role === 'image' ? e.attrs.alt || '' : ''}`;
+/** The elements of all sides as one list in page order: [{ at: [element | null per side] }]. */
+export function unite(sides) {
+  let list = sides[0].els.map((e) => [e]);
+  for (let k = 1; k < sides.length; k += 1) {
+    const { els } = sides[k]; const pairs = align(list.map((u) => keyOf(u.find(Boolean))), els.map(keyOf)); const next = []; let i = 0; let j = 0; const lone = (e) => [...Array(k).fill(null), e];
+    for (const [x, y] of [...pairs, [list.length, els.length]]) { for (; i < x; i += 1) next.push([...list[i], null]); for (; j < y; j += 1) next.push(lone(els[j])); if (x < list.length) { next.push([...list[x], els[y]]); i = x + 1; j = y + 1; } }
+    list = next;
+  }
+  return list.map((at) => ({ at }));
+}
+
+// ---- the page as text ---------------------------------------------------------------------------------------------------
+const hex = (c) => { const m = /^rgba?\(([^)]+)\)$/.exec(c || ''); if (!m) return c || ''; const [r, g, b, a] = m[1].split(/[\s,/]+/).map(Number); return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}${a === undefined || a === 1 ? '' : `/${a}`}`; };
+/** One value per width: once where all agree, else `a = = b -` ("=" the width before, "-" not there). */
+const row = (v, sep = ' ') => { const some = v.filter((x) => x !== null); return some.length && new Set(some).size === 1 ? some[0] : v.map((x, k) => (x === null ? '-' : k && x === v[k - 1] ? '=' : x)).join(sep); };
+const isPicture = (e) => e.role === 'image';
+/** Boxes, one per width. The size only where it is another than the last one given; where nobody sees it the word for that, and of a picture its size. */
+const AWAY = { closed: 'closed', beside: 'beside' };
+const places = (at) => { let size = ''; const list = at.map((e) => { if (!e || !e.on) return '-'; const [x, y, w, h] = e.box.map(num); if (AWAY[e.state]) return `${AWAY[e.state]}${isPicture(e) ? ` ${w},${h}` : ''}`; const same = size === `${w},${h}`; size = `${w},${h}`; return `${x},${y}${same ? '' : `,${size}`}`; }); return new Set(list).size === 1 && !/\d/.test(list[0]) ? list[0] : list.join(' | '); };
+
+/** Captures of one page → { items, counts }: what the file shows, and what it does not. `shared(e)` = this line of the header or footer stands on other pages too. */
+export function itemsOf(sides, { shared = () => false } = {}) {
+  const units = unite(sides); const unitOf = sides.map((s) => new Array(s.els.length)); units.forEach((u, n) => { u.n = n; u.at.forEach((e, k) => { if (e) unitOf[k][e.i] = u; }); });
+  const counts = { hidden: 0, shared: 0 };
+  const seen = (u) => u.at.filter((e) => e && e.on);
+  for (const u of units) { const on = seen(u); u.within = on.length > 0 && on.every((e) => e.within !== undefined); }
+  const parent = (u) => { const at = u.at.findIndex((e) => e && e.on); const k = at < 0 ? u.at.findIndex(Boolean) : at; const p = k < 0 ? -1 : u.at[k].parent; return p >= 0 ? unitOf[k][p] : null; };
+  const items = [];
+  for (const u of units) {
+    const on = seen(u); if (!on.length) { const e = u.at.find((x) => x && x.own && !['script', 'style', 'noscript', 'template'].includes(x.tag)); if (e) { if (e.aloud) items.push({ u, kind: 'aloud', e }); else counts.hidden += 1; } continue; }
+    if (u.within) continue; const e = on[0]; const said = on.filter((x) => x.said); const has = (f) => said.some(f);
+    const text = on.some((x) => x.own); const picture = has(isPicture) && !(e.tag === 'picture' && units.slice(u.n + 1, u.n + 1 + e.end - e.i).some((v) => seen(v).some((x) => x.tag === 'img')));
+    const control = has((x) => ['link', 'button', 'heading', 'input'].includes(x.role)); const box = has((x) => x.flags & 16);
+    if (!text && !picture && !control && !box) continue;
+    if (on.every((x) => x.chrome) && (text || picture || control) && shared(e)) { counts.shared += 1; continue; } if (on.every((x) => x.chrome) && !text && !picture && !control && shared(e)) continue;
+    items.push({ u, e, kind: picture ? 'picture' : text ? 'text' : control ? 'control' : 'box' });
+  }
+  const shown = new Set(items.map((x) => x.u)); for (const it of items) { it.depth = 0; for (let p = parent(it.u); p; p = parent(p)) if (shown.has(p)) { it.depth += 1; it.parent ??= p; } }
+  return { items, counts, unitOf, units };
+}
+
+/** The type of an item at every width, as one line: the same line = the same letter. */
+const typeOf = (at, only = null) => { const v = (f) => row(at.map((e) => (e && e.on && e.said ? f(e.said) : null))); const all = { size: v((s) => `${s.fs}/${s.lh || 'normal'}`), weight: v((s) => s.fw), family: v((s) => s.ff), colour: v((s) => hex(s.color)), align: v((s) => s.ta), case: v((s) => s.tt) }; return (only ? only.map((k) => all[k]) : [all.size, all.weight, all.family, all.colour, all.align, ...(all.case === 'none' ? [] : [all.case])]).join(' · '); };
+
+const PART = 10000; const LONG = 40000; // characters: what one reads at a time, and a file one does not read whole
+/** The lines in parts of at most PART characters, cut only between elements that stand side by side. Pure. */
+export function split(lines) {
+  const size = (l) => l.reduce((n, x) => n + x.line.length + 1, 0); if (size(lines) <= PART || lines.length < 2) return [lines];
+  const top = Math.min(...lines.map((x) => x.it.depth)); const groups = []; for (const x of lines) if (!groups.length || x.it.depth === top) groups.push([x]); else groups.at(-1).push(x);
+  if (groups.length === 1) { const [one, ...rest] = split(lines.slice(1)); return [[lines[0], ...one], ...rest]; }
+  const out = []; let open = null; for (const g of groups) if (size(g) > PART) { out.push(...split(g)); open = null; } else if (open && size(open) + size(g) <= PART) open.push(...g); else { open = g; out.push(open); }
+  return out;
+}
+
+/** → { text, items, counts }: the page file. */
+export function pageText(slug, sides, { shared, url = '' } = {}) {
+  const { items, counts, unitOf } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
+  const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
+  const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
+  const words = (u) => { // the words with what flows in them; […] = an element with its own line. Other words at another width are said with it
+    const k = u.at.findIndex((e) => e && e.on && e.own); const said = wordsAt(u, k); const more = new Map(); const flowing = (e, n) => { for (let i = e.i + 1; i <= e.end; i += 1) { const v = unitOf[n][i]; if (v.within && v.at[n].own && !v.at[k]) return true; } return false; };
+    u.at.forEach((e, n) => { if (n > k && e && e.on && e.node && flowing(e, n)) { const w = wordsAt(u, n); more.set(w, [...(more.get(w) || []), widths[n]]); } }); return said + [...more].map(([w, at]) => ` / at ${at.join(' ')}: ${w}`).join('');
+  };
+  const wordsAt = (u, k) => {
+    const top = u.at[k]; if (!top.node) { if (top.own.length >= 60) { short += 1; return `${top.own}…`; } return top.own; }
+    const base = typeOf(u.at, ['weight', 'family', 'colour']);
+    const say = (node) => kidsOf(node).map((c) => {
+      if (typeof c === 'string') return c; if (c[0] === 'br') return ' <br> '; const v = c[2] >= 0 ? unitOf[k][c[2]] : null; if (!v || !v.at.some((e) => e && e.on)) return ''; if (!v.within) return ' […] ';
+      const inner = flat(say(c)); const where = widths.filter((_, n) => u.at[n] && u.at[n].on && !(v.at[n] && v.at[n].on)); const at = v.at.some((e) => e && e.said) ? v.at : null; const differs = at && typeOf(at, ['weight', 'family', 'colour']) !== base && !where.length;
+      const tag = `${c[0] === 'span' ? '' : c[0]}${differs ? ` ${letter(at)}` : ''}${c[1] && c[1].href ? ` → ${c[1].href}` : ''}${where.length ? ` not at ${where.join(' ')}` : ''}`.trim(); const lead = /^\s/.test(c.slice(3).find((x) => typeof x === 'string') || '') ? ' ' : '';
+      return tag && inner ? `${lead}[${tag}: ${inner}]` : `${lead}${inner}${/\s$/.test(c.slice(3).filter((x) => typeof x === 'string').at(-1) || '') ? ' ' : ''}`;
+    }).join('');
+    return flat(say(top.node));
+  };
+  let first = true; const lines = [];
+  for (const it of items) {
+    const { u, e } = it; const { at } = u; const pad = '  '.repeat(it.depth); if (it.kind === 'aloud') { lines.push({ it, line: `${pad}${e.sel} "${flat(e.own)}" (only read aloud)` }); continue; }
+    const box = places(at); const states = at.map((x) => (x && x.on ? (AWAY[x.state] ? '' : x.state) : null)); const state = states.some(Boolean) ? ` (${row(states.map((s) => (s === '' ? 'whole' : s)))})` : '';
+    let line = `${pad}${e.sel}`; const a = e.attrs;
+    if (it.kind === 'picture') {
+      const own = row(at.map((x) => (x && x.on && x.said ? x.said.nat || '' : null))); const fit = row(at.map((x) => (x && x.on && x.said ? x.said.of || '' : null))); const src = file(sourceOf(e));
+      const sources = e.parent >= 0 && sides[at.indexOf(e)].els[e.parent].tag === 'picture' ? kidsOf(sides[at.indexOf(e)].els[e.parent].node).filter((c) => c[0] === 'source' && c[1] && c[1].media).map((c) => [c[1].media, file((c[1].srcset || c[1]['data-srcset'] || '').trim().split(/[\s,]+/)[0])]).filter(([, f]) => f && f !== src).map(([m, f]) => ` ${m}: ${f}`) : [];
+      const large = first && at.some((x) => x && x.on && x.said && x.box[2] > 0.5 * sides[at.indexOf(x)].width && x.box[1] < 900 && x.said.nat); if (large) first = false;
+      const soft = !large && at.some((x) => x && x.on && x.said && x.said.nat && x.box[2] >= 100 && Number(x.said.nat.split('x')[0]) >= 3 * x.box[2]);
+      line += `${src ? ` ${src}` : ''}${own ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft ? ' ASK FOR 2000' : ''}`;
+    } else if (it.kind !== 'box') {
+      if (it.kind === 'text') line += ` ${letter(at)} "${words(u)}"`; else if (a['aria-label']) line += ` aria "${a['aria-label']}"`;
+      if (a.href !== undefined) line += ` → ${a.href}`; if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
+      if (e.tag === 'select') { const o = kidsOf(e.node).filter((c) => c[0] === 'option').map((c) => flat(kidsOf(c).join(' '))); line += ` options ${o.slice(0, 20).join(', ')}${o.length > 20 ? ` and ${o.length - 20} more` : ''}`; }
+    }
+    const bg = colours(at); const deco = at.some((x) => x && x.on && x.said && (x.flags & 16) && !x.said.bg); lines.push({ it, line: `${line}${bg}${deco ? ' DECO' : ''}${state} @ ${box}` });
+  }
+  const html = `stardust/current/pages/${slug}.html`;
+  const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
+    `Made from the frozen captures at ${widths.join(', ')} px. One element per line, in the order of the page, indented below the element that holds it. "## n" starts a part of this file, not of the page.`,
+    `After "@": its box, x,y,width,height in px from the page's top left corner, to 0.1 px, one per width (${widths.join(' | ')}): x,y alone = the size given last, "-" = not drawn there. t1, t2 … = its type, listed below ("=" the same as the width before).`,
+    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR 2000 = the platform\'s 750 px copy looks softer here (SKILL.md).',
+    'Instead of a box: closed = in a panel or menu that is shut there, beside = past the left, right or top edge of the page; one word alone = at every width. Of a picture its size stands with it.',
+    'cut off = a box hides more than half of it, in a shape = seen through a clip-path, whole, in part or not at all.', '',
+    'NOT in this file, ask for it:',
+    `- DECO = the element has a border, a shadow or a background picture or gradient; a box with "bg" can have them too. These, padding, gap, radius, letter spacing, hover and ::before/::after: \`css-rules.mjs <style sheet or ${html}> "<class>"\``,
+    '- type sizes and line heights are whole px here (the record rounds them): the same command has the exact value',
+    `- how elements are nested in the source: \`html-slice.mjs ${html} "<.class>" --outline 4\``,
+    `- what a click or a hover opens and changes: \`stardust/replica/gates/all-<width>/${slug}/actions/record.md\` (the header's: \`header.md\`)`,
+    ...(counts.hidden ? [`- ${counts.hidden} elements with words that are drawn at no width: \`html-slice.mjs ${html} body --text\``] : []),
+    ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
+    ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
+    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`)];
+  const parts = split(lines); const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
+    let at = head.length + parts.length + 2 + (body.join('\n').length > LONG ? 1 : 0); if (body.join('\n').length > LONG) head.splice(2, 0, `LONG (${Math.round(body.join('\n').length / 1000)} KB): read down to "## 1", then one part at a time, when you build it.`);
+    head.push('', '## Parts', ...parts.map((l, n) => { const from = at + 2; at += l.length + 2; const said = l.find((x) => x.it.kind === 'text'); return `${n + 1}: lines ${from}-${at}${said ? ` "${cut(words(said.it.u), 50)}"` : ''}`; }));
+  }
+  return { text: `${[...head, ...body].join('\n')}\n`, items, counts };
+}
+
+// ---- what is off in ours --------------------------------------------------------------------------------------------------
+/** The drawn texts and pictures of one side, with the place of their words (not of their box: a padding on another element moves nothing). */
+function partsOf(side, textBoxes) {
+  const { els } = side; const say = (node) => kidsOf(node).map((c) => (typeof c === 'string' ? c : c[0] === 'br' ? ' ' : c[2] >= 0 && els[c[2]].on && els[c[2]].within !== undefined ? say(c) : ' ')).join('');
+  return els.filter((e) => e.on && e.said && !e.state && e.within === undefined && (e.own || (isPicture(e) && e.tag !== 'picture'))).map((e) => {
+    const [x, y, w, h] = e.box; const pic = isPicture(e); if (pic) return { e, pic, key: `picture|${flat(e.attrs.alt || e.attrs['aria-label']).toLowerCase()}`, name: `picture ${file(sourceOf(e)) || e.sel}`, l: x, t: y, r: x + w, b: y + h };
+    const words = flat(e.node ? say(e.node) : e.own); const lines = textBoxes.filter((b) => b.x + b.w / 2 >= x && b.x + b.w / 2 <= x + w && b.y + b.h / 2 >= y && b.y + b.h / 2 <= y + h); const rows = []; for (const b of lines) if (!rows.some((r) => Math.abs(r - (b.y + b.h / 2)) < b.h / 2)) rows.push(b.y + b.h / 2);
+    const ink = lines.length ? { l: Math.min(...lines.map((b) => b.x)), t: Math.min(...lines.map((b) => b.y)), r: Math.max(...lines.map((b) => b.x + b.w)), b: Math.max(...lines.map((b) => b.y + b.h)) } : { l: x, t: y, r: x + w, b: y + h };
+    const flow = new Map(); for (let n = e.i + 1; n <= e.end; n += 1) if (els[n].on && els[n].said && els[n].within === e.i && els[n].own) flow.set(els[n].own, els[n].said);
+    return { e, flow, key: words.toLowerCase(), name: `"${cut(words, 50)}"`, rows: rows.length, ...ink };
+  });
+}
+const signed = (v) => `${v > 0 ? '+' : ''}${num(v)}`;
+/** One width: → { facts: [{ e, kind, value }], extra: [names], pairs }. e = the source's element. A move that everything below shares is said once, where it starts. Pure. */
+export function offAt(live, ours) {
+  const L = partsOf(live.side, live.textBoxes); const O = partsOf(ours.side, ours.textBoxes); const pairs = align(L.map((p) => p.key), O.map((p) => p.key)).map(([i, j]) => [L[i], O[j]]);
+  const usedL = new Set(pairs.map(([l]) => l)); const usedO = new Set(pairs.map(([, o]) => o));
+  for (const l of L) if (!usedL.has(l)) { const o = O.find((x) => !usedO.has(x) && x.key === l.key); if (o) { pairs.push([l, o]); usedL.add(l); usedO.add(o); } }
+  const facts = []; const say = (e, kind, value) => facts.push({ e, kind, value }); const all = (list) => ` ${list.filter((p) => !p.pic).map((p) => p.key).join(' ')} `; const [inL, inO] = [all(L), all(O)]; let split = 0;
+  for (const l of L) if (!usedL.has(l)) { if (!l.pic && inO.includes(l.key)) split += 1; else say(l.e, 'missing', ''); }
+  const extra = O.filter((o) => !usedO.has(o) && (o.pic || !inL.includes(o.key))).map((o) => o.name);
+  pairs.sort(([a], [b]) => a.t - b.t || a.l - b.l); let moved = 0; const dy = pairs.map(([l, o]) => o.t - l.t);
+  pairs.forEach(([l, o], i) => {
+    const near = l.pic ? NEAR.picture : NEAR.text; const d = dy[i] - moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`); }
+    if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`); return; }
+    const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`);
+    if (l.rows !== o.rows) say(l.e, 'lines', `${o.rows}, source ${l.rows}`);
+    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b)) say(l.e, kind, `${f(b)}, source ${f(a)}`);
+    for (const [words, s] of l.flow) { const t = o.flow.get(words); if (t && hex(t.color) !== hex(s.color)) say(l.e, `colour of "${cut(words, 30)}"`, `${hex(t.color)}, source ${hex(s.color)}`); }
+  });
+  return { facts, extra, split, pairs: pairs.length };
+}
+/** All widths → { lines, compared }: one line per element, in the order of the page. live, ours = [{ side, textBoxes }] in the same order of widths. Pure. */
+export function offList(live, ours) {
+  const units = unite(live.map((x) => x.side)); const unitOf = live.map(() => new Map()); units.forEach((u, n) => { u.n = n; u.at.forEach((e, k) => { if (e) unitOf[k].set(e, u); }); });
+  const found = new Map(); const extra = new Map(); const split = new Set(); const compared = []; const at = (m, k, w) => m.set(k, [...(m.get(k) || []), w]);
+  live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map() }); const { kinds } = found.get(u); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); } for (const n of r.extra) at(extra, n, w); });
+  const every = (ws) => (ws.length === live.length ? '' : ` at ${ws.join(' ')}`);
+  const lines = [...found].sort(([a], [b]) => a.n - b.n).map(([, { e, name, kinds }]) => `${name} (${e.sel}): ${[...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`).join('; ')}`);
+  for (const [n, ws] of extra) lines.push(`only in ours${every(ws)}: ${n}`);
+  return { lines, compared, split: [...split] };
+}
+
+// ---- files, the browser, the command -----------------------------------------------------------------------------------------
+const captureFile = (slug, w) => join(GATES, `all-${w}`, slug, 'live-snapshot.json');
+const frozen = (widths) => [...new Set(widths.flatMap((w) => { const d = join(GATES, `all-${w}`); return existsSync(d) ? readdirSync(d).filter((s) => existsSync(captureFile(s, w))) : []; }))].sort();
+const load = (slug, widths) => widths.filter((w) => existsSync(captureFile(slug, w))).map((w) => JSON.parse(readFileSync(captureFile(slug, w), 'utf8')));
+const lineKey = (e) => `${keyOf(e)}|${e.attrs.href || ''}|${file(sourceOf(e))}`;
+const OTHERS = 3; // pages whose header and footer are read to know what is shared
+
+async function ourSides(url, widths) {
+  const tool = (f) => import([`../../diff/scripts/${f}`, `../diff/${f}`].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
+  const [{ openBrowser, openPage, visit }, { clipInventoryInPage, inPage, morePrelude }, { snapshotTableInPage }] = [await tool('measure-live.mjs'), await tool('clip-probe.mjs'), await tool('live-snapshot-capture.mjs')];
+  const browser = await openBrowser(); const out = [];
+  try {
+    for (const width of widths) {
+      const { ctx, page } = await openPage(browser, { width, stateUrl: url });
+      try {
+        const v = await visit(page, url, { httpError: 'measure', dismiss: false, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
+        const t = await page.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
+        out.push({ side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes });
+      } finally { await ctx.close(); }
+    }
+  } finally { await browser.close(); }
+  return out;
+}
+
+async function main(argv) {
+  const usage = (why) => { console.error(`page-file: ${why}. See --help`); return 125; };
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\/\*\*\n([\s\S]*?)\n \*\//)[1].replace(/^ \* ?/gm, '')); return 0; }
+  const all = argv.includes('--all'); let widths = WIDTHS; const names = [];
+  for (let i = 0; i < argv.length; i += 1) { const a = argv[i]; if (a === '--all') continue; if (a === '--widths') { i += 1; widths = String(argv[i] || '').split(',').map(Number); if (!widths.every((w) => w > 0)) return usage('--widths needs px values, 360,1440'); } else if (a.startsWith('--')) return usage(`unknown flag ${a}`); else names.push(a); }
+  const have = frozen(widths);
+  if (names[0] === 'off') {
+    const [, slug, url] = names; if (!slug || !/^https?:/.test(url || '') || names.length > 3) return usage('off needs <slug> <url of our page>'); const snaps = load(slug, widths); if (!snaps.length) { console.error(`page-file: ${slug} is not frozen (${GATES}/all-<width>/${slug})`); return 2; }
+    const live = snaps.map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes })); const { lines, compared, split } = offList(live, await ourSides(url, snaps.map((s) => s.width)));
+    console.log(`${slug}: ${lines.length ? `${lines.length} texts and pictures are off` : 'nothing is off'}; compared ${snaps.map((s, k) => `${compared[k]} at ${s.width}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''} Not compared: colours of boxes, borders, background pictures.`);
+    if (lines.length) console.log(`"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.\n${(all ? lines : lines.slice(0, LINES)).map((l) => `- ${l}`).join('\n')}`);
+    if (!all && lines.length > LINES) console.log(`… and ${lines.length - LINES} more: --all`); return lines.length ? 2 : 0;
+  }
+  const missing = names.filter((n) => !have.includes(n)); if (missing.length || !have.length) { console.error(`page-file: not frozen: ${missing.join(', ') || 'no page at all'} (${GATES}/all-<width>/<slug>, made by check-once.mjs freeze)`); return 2; }
+  const chrome = new Map(); const chromeOf = (slug) => { if (!chrome.has(slug)) chrome.set(slug, new Set(load(slug, widths).flatMap((s) => readSide(s).els.filter((e) => e.chrome).map(lineKey)))); return chrome.get(slug); };
+  mkdirSync(OUT, { recursive: true });
+  for (const slug of names.length ? names : have) {
+    const snaps = load(slug, widths); const others = all ? [] : have.filter((s) => s !== slug).slice(0, OTHERS).map(chromeOf); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: (e) => others.some((o) => o.has(lineKey(e))) });
+    const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
+  }
+  return 0;
+}
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2)).catch((e) => { console.error(`page-file: ${e.message}`); return 1; });

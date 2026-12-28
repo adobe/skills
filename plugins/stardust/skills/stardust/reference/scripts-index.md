@@ -41,13 +41,13 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --dirs …]` | `--inventory <path…>`
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
-- `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-snapshot <f>]`
+- `replica/chrome-parity.mjs` — header/footer parity — `<liveURL> <buildURL> [--width --live-snapshot <f>]`
 - `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --box --strip]`
 - `replica/css-rules.mjs` — rule blocks by selector regex — `<f.css> "<re>" [--media <re>|--no-media --decl <re>]`
 - `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
-- `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
+- `replica/foundation-freeze.mjs` — frozen foundation — `freeze [--paths a,b]`; `check`
 - `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `recheck`
 - `replica/close-run.mjs` — may the run end — `--source <url> --live <host>`
 - `replica/gate-all.mjs` — pixel tables, run by check-once
@@ -55,19 +55,20 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/gate.sh` — gate round — `<slug> <live> <build> <width> [iter --full --main <sel>]`
 - `replica/html-slice.mjs` — one captured element — `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view — `<f.json> [--path <p> --keys --match k=re --fields a,b]`
-- `replica/measure.mjs` — rects, computed values + renditions — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
-- `replica/motion-compare.mjs` — live vs build motion, advisory — `<live.json> <build.json> [--tolerance-ms]`
+- `replica/measure.mjs` — rects, computed values — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
+- `replica/motion-compare.mjs` — live vs build motion — `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion — `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
+- `replica/page-file.mjs` — frozen page as text — `[<slug>]`; `off <slug> <url>`
 - `replica/page-groups.mjs` — pages built alike, which to build first — `[<html dir>] [--out <f.md>]`
 - `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --mask yA:h]`
-- `replica/reference.mjs` — frozen origin, noise, live snapshot — `freeze <url> <dir> --width <px>`; `status|mask <dir>`
-- `replica/reference-url.mjs` — live URL is the inventory page? (gate.sh) — `<slug> <live-url>`; exit 7 = another rendering
+- `replica/reference.mjs` — frozen origin, live snapshot — `freeze <url> <dir> --width <px>`; `status|mask <dir>`
+- `replica/reference-url.mjs` — live URL is the inventory page? — `<slug> <live-url>`; exit 7 = no
 - `replica/rounds.mjs` — round cap ledger, exit 6 — `check|record|decide|status <dir> --stage <s>`; `count <root>`
 - `replica/row-profile.mjs` — row luminance profile — `<a.png> [<b.png> --color #rrggbb]`
 - `replica/run-bg.mjs` — background jobs, bounded wait — `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
 - `replica/run-capped.mjs` — deadline wrapper, exit 124 — `--timeout <s> -- <cmd>`
 - `replica/section.mjs` — one Markdown section / outline — `<doc.md> --list | "<heading re>" [--all --max-lines]`
-- `replica/sibling-variance.mjs` — template deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
+- `replica/sibling-variance.mjs` — deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
 - `replica/source-spec.mjs` — box/font spec — `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build>`; `view <spec>`
 - `replica/stitch-shot.mjs` — stitched shot — `<url> <out.png> [--width --vh --settle --consent --[no-]dismiss --hide]`
 - `reskin/canon-from-reskin.mjs` — migrate bridge — `<s> [--force]`

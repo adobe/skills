@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, max-len, no-restricted-syntax, no-await-in-loop, object-curly-newline */
+/**
+ * skills/replica/scripts/test/page-file.test.mjs — a frozen page as one text file, and what is off in ours. A page captured with the freeze's own functions, no site.
+ *   node test/page-file.test.mjs
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { clipInventoryInPage, inPage, morePrelude } from '../../../diff/scripts/clip-probe.mjs';
+import { snapshotTableInPage } from '../../../diff/scripts/live-snapshot-capture.mjs';
+import { newContext, newPage, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { align, split } from '../page-file.mjs';
+
+try { await import('playwright'); } catch { console.log('skip  page-file (playwright not importable from the scripts dir)'); process.exit(0); }
+const SCRIPT = fileURLToPath(new URL('../page-file.mjs', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'page-file-'));
+let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message}`); } };
+
+const svg = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#9ad"/></svg>`;
+const page = ({ more = '', card = '', late = '<p id="late">The last words of the page.</p>', own = '' } = {}) => `<!doctype html><style>body{margin:0;font:16px/24px Arial;color:#222}h1,p{margin:0}h1{font-size:40px;line-height:48px}
+  header{height:60px}#gone{display:none}#aloud{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#card{background:#eef;padding:20px;margin:30px}#card strong{color:#a00}#photo{display:block;width:300px;height:200px}
+  #shape{clip-path:polygon(0 0,100% 0,50% 100%);width:200px;height:100px}#phone{display:none}#shut{height:0;overflow:hidden}@media(max-width:600px){#phone{display:block}#photo{width:150px;height:100px}h1{font-size:28px;line-height:32px}}${more}</style>
+  <header><a href="/start">Our shop</a> <span>${own}</span></header><main><section><h1>A page about bread</h1><p id="aloud">Only for a screen reader</p><p id="gone">Never drawn</p><p id="phone">Call us from your phone</p></section>
+  <section id="card"><p id="text">Bread is <strong>baked daily</strong> in <a href="/oven">our oven</a>, by hand.</p>${card}<img id="photo" src="/large.svg" alt="A loaf"></section>
+  <section style="height:300px"><div id="shape"><img src="/small.svg" alt="In a triangle" width="200" height="100"></div><div id="shut"><p>In a shut panel</p></div><div style="display:contents;overflow:hidden"><p>In a slider without a box</p></div><div style="position:absolute;left:3000px"><p>Next slide</p><img src="/small.svg" alt="The next one" width="60" height="40"></div>${late}</section></main>`;
+const PAGES = { '/bread': page(), '/cake': page({ own: 'Cake week' }), '/ours': page({ more: '#card{margin-top:42px}#card strong{color:#00a}', late: '<p>Words nobody wrote</p>' }), '/same': page().replace(/<section id="card">/, '<section id="card" class="other"><div>').replace('alt="A loaf"></section>', 'alt="A loaf"></div></section>') };
+const server = createServer((q, r) => { const s = q.url === '/large.svg' ? svg(1200, 800) : q.url.startsWith('/small.svg') ? svg(200, 100) : null; r.writeHead(s || PAGES[q.url] ? 200 : 404, { 'content-type': s ? 'image/svg+xml' : 'text/html; charset=utf-8' }); r.end(s || PAGES[q.url] || 'none'); });
+await new Promise((done) => { server.listen(0, '127.0.0.1', done); }); const host = `http://127.0.0.1:${server.address().port}`;
+const run = (...a) => new Promise((done) => { const p = spawn(process.execPath, [SCRIPT, ...a, '--widths', '360,1440'], { cwd: dir }); let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out })); });
+
+const browser = await openBrowser({ mode: 'chrome' });
+try {
+  for (const slug of ['bread', 'cake']) for (const width of [360, 1440]) {
+    const ctx = await newContext(browser, { viewport: { width, height: 900 } }); const p = await newPage(ctx); await p.goto(`${host}/${slug}`); const t = await p.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await p.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null))); await ctx.close();
+    const to = join(dir, 'stardust/replica/gates', `all-${width}`, slug); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'live-snapshot.json'), JSON.stringify({ url: `${host}/${slug}`, width, landmarks: t.landmarks, elements: { rows: t.rows }, nodes: t.nodes, dom: t.tree, probes: { contentPresence: { textBoxes } } }));
+  }
+} finally { await browser.close(); }
+const file = (slug) => readFileSync(join(dir, 'stardust/replica/page-files', `${slug}.md`), 'utf8'); const line = (text, has) => text.split('\n').find((l) => l.includes(' @ ') && l.includes(has)) || '';
+
+await check('every text and picture stands in the file with its box at each width, a paragraph as one line with its link and its other colours', async () => {
+  const r = await run(); assert.equal(r.code, 0, r.out); const t = file('bread');
+  assert.match(line(t, 'A page about bread'), /^ *h1 t\d+ "A page about bread" @ 0,60,360,32 \| 0,60,1440,48$/); assert.match(t, /: 28\/32 40\/48 · 700 · Arial · #222222 · start/);
+  assert.match(line(t, 'Bread is'), /"Bread is \[strong t\d+: baked daily\] in \[a t\d+ → \/oven: our oven\], by hand\." @ 50,\d+,260,48 \| 50,\d+,1340,24$/); assert.match(line(t, 'section#card'), /bg #eeeeff @/);
+  assert.match(line(t, 'large.svg'), /own 1200x800 alt "A loaf" ASK FOR 2000 @ 50,[\d.]+,150,100 \| 50,[\d.]+,300,200/);
+});
+await check('what is drawn at one width only, in a shape, in a shut panel or only read aloud is there and says so; what is never drawn is counted', () => {
+  const t = file('bread'); assert.match(line(t, 'from your phone'), /@ 0,[\d.]+,360,24 \| -$/); assert.match(line(t, 'small.svg'), /alt "In a triangle" \(in a shape\)/); assert.match(line(t, 'shut panel'), /@ closed$/); assert.match(line(t, 'Next slide'), /@ beside$/); assert.match(line(t, 'The next one'), /@ beside 60,40 \| beside 60,40$/);
+  assert.match(line(t, 'without a box'), /@ 0,[\d.]+,360,24 \| 0,[\d.]+,1440,24$/);
+  assert.match(t, /"Only for a screen reader" \(only read aloud\)/); assert.ok(!t.includes('Never drawn')); assert.match(t, /- 1 elements? with words that/);
+});
+await check('of the header only what this page alone has; --all has the rest', async () => {
+  assert.ok(!file('cake').includes('Our shop')); assert.match(file('cake'), /"Cake week"/); assert.match(file('cake'), /1 lines of the header/); await run('cake', '--all'); assert.match(file('cake'), /"Our shop" → \/start/);
+});
+await check('a page built otherwise that looks the same is not off', async () => { const r = await run('off', 'bread', `${host}/same`); assert.equal(r.code, 0, r.out); assert.match(r.out, /nothing is off; compared \d+ at 360, \d+ at 1440/); });
+await check('a move is said once, where it starts; another colour, a missing and an extra text are named, one line for all widths', async () => {
+  const r = await run('off', 'bread', `${host}/ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- '));
+  assert.equal(l.filter((x) => /\+12 px/.test(x)).length, 1, r.out); assert.match(l[0], /"Bread is baked daily in our oven, by hand\." \(p#text\): down from here on \+12 px; colour of "baked daily" #0000aa, source #aa0000$/); assert.ok(l.some((x) => /last words.*: missing$/.test(x)), r.out); assert.ok(l.some((x) => x === '- only in ours: "Words nobody wrote"'), r.out);
+});
+await check('a long page comes in parts, named with their lines at the head; a record from before slides without a box were known says the same', async () => {
+  /* eslint-disable no-bitwise */ const from = join(dir, 'stardust/replica/gates/all-1440/bread/live-snapshot.json'); const s = JSON.parse(readFileSync(from, 'utf8')); const n = s.elements.rows.findIndex((r) => r[4] === 0 && r[6] === 0 && r[8] & 1); assert.ok(n > 0); s.elements.rows[n][8] |= 2; s.elements.rows[n + 1][8] |= 4; writeFileSync(from, JSON.stringify(s)); await run('bread'); assert.match(line(file('bread'), 'without a box'), /\| 0,[\d.]+,1440,24$/);
+  const it = (depth) => ({ it: { depth }, line: 'x'.repeat(3000) }); const long = [it(0), it(1), it(2), it(2), it(1), it(1), it(1), it(0)]; const parts = split(long); assert.deepEqual(parts.map((p) => p.length), [4, 3, 1]); assert.deepEqual(parts.flat(), long);
+});
+await check('no such page, no address and an unknown flag are said', async () => { assert.equal((await run('tea')).code, 2); assert.equal((await run('off', 'bread')).code, 125); assert.equal((await run('--fast')).code, 125); assert.match((await run('--help')).out, /Usage: node page-file/); });
+await check('two lists are paired in order, whatever stands between', () => { assert.deepEqual(align([...'abcabc'], [...'abxabc']), [[0, 0], [1, 1], [3, 3], [4, 4], [5, 5]]); assert.deepEqual(align([], ['a']), []); assert.deepEqual(align([...'pqr'], [...'rq']).length, 1); });
+
+server.close(); rmSync(dir, { recursive: true, force: true }); if (failed) { console.log(`${failed} failed`); process.exit(1); } console.log('page-file: all checks passed');
