@@ -7,7 +7,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-file <f>]`; 3 = token, 4 = 429
+- `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-file <f>]`; 3 = token, 4 = 429
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run]`; exit 1 = invalid
@@ -24,10 +24,10 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `diff/live-snapshot.mjs` — the probes' frozen live side: `check|info|html|drift <f>`
 - `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
-- `dynamics/dynamics-check.mjs` — replay parity (results, new entries): `--origin <h> [--require-operated --parity <json>]`
+- `dynamics/dynamics-check.mjs` — replay parity: `--origin <h> [--require-operated --parity <json>]`
 - `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
 - `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
-- `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
+- `dynamics/snapshot-api.mjs` — record own API calls: `--origin <h> --calls calls.json [--out <dir>]`
 - `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
 - `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics]`; 3 = no live page
@@ -49,6 +49,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
 - `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `recheck`
+- `replica/close-run.mjs` — may the run end — `--source <url> --live <host>`
 - `replica/gate-all.mjs` — pixel tables, run by check-once
 - `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check]`; `--unit <slug,…|@file>` = unit close
 - `replica/gate.sh` — gate round — `<slug> <live> <build> <width> [iter --full --main <sel>]`
