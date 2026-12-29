@@ -1319,7 +1319,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       else if (opts.lessMotion) endless = (await page.evaluate(drawingsNow, { keep: false })).filter((a) => a.kind === 'animation');
       else if (opts.moving) {
         await visit(page, opts.moving.filter((a) => !asked || !a.moves), opts.vh); // also where none moves: the live page was taken there
-        if (asked) moves = await measureOurs(page, opts.moving, { ...how, again: async () => { const o = await again([]); if (!opts.noDismiss) await dismissAndLog(o.page, url, opts, true); return { ...o, shot: seeing(o.page) }; } });
+        if (asked) moves = await measureOurs(page, opts.moving, { ...how, again: async () => { const o = await again([]); if (!opts.noDismiss) await dismissAndLog(o.page, url, { ...opts, closed: [] }, true); /* a load of its own: its notes are open again */ return { ...o, shot: seeing(o.page) }; } });
       }
       if (moves || opts.moving) await page.evaluate(() => window.scrollTo(0, 0)); if ((opts.moving || moves || []).length) await pause(300, { quiet: 100 });
     }
