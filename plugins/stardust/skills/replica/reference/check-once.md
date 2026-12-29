@@ -96,6 +96,8 @@ the live page's own (text or a part it may have changed), look before you fix: `
 vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture confirms
 it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is in the
 build. No other way to excuse a difference exists; a written reason does not pass a page.
+A note that opens by itself is closed on both sides: on yours by the words of the one that was closed on the live page,
+whatever you call it. A note only yours has stays, and is a difference.
 
 **A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. After its last round, list it
 first in the report with its widths, numbers and cause. The site is not ready while one is left. When the check says

@@ -1762,6 +1762,38 @@ const MODAL_CLOSE_CANDIDATES = [
   'button:has-text("No, thanks")',
 ];
 
+/** How long a note that was closed on the live page is waited for on ours: it opens after a moment there too. */
+export const NOTE_MS = 3000;
+/** Runs IN THE PAGE on a close control, before it is used: the boxes around it and what they say. */
+function notesBefore(btn) {
+  window.__sdNote = []; for (let e = btn.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) window.__sdNote.push([e, e.innerText || '']);
+}
+/** After it was used: the words of the largest of them that is gone. That is the note, whatever else its container holds. */
+function noteAfter() {
+  const gone = (window.__sdNote || []).filter(([e]) => !e.isConnected || !e.checkVisibility({ visibilityProperty: true }) || !e.getClientRects().length).pop(); delete window.__sdNote;
+  return gone ? gone[1].replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+}
+/**
+ * Runs IN THE PAGE: the control that closes the note with these words, whatever its class; null when no such note shows
+ * or it has nothing to close it with. The smallest box that says the same, at least 4 of 5 words both ways.
+ */
+export function noteCloser(said) {
+  const words = (t) => new Set(t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)); const want = words(said); if (want.size < 3) return null;
+  const shows = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length > 0; let box = null;
+  for (const e of document.body.querySelectorAll('*')) {
+    const n = e.textContent.length; if (n < said.length * 0.6 || n > said.length * 4 + 400 || e.closest('script,style') || !shows(e)) continue;
+    const has = words(e.innerText || ''); const both = [...want].filter((w) => has.has(w)).length;
+    if (both >= 0.8 * Math.max(want.size, has.size) && (!box || box.contains(e))) box = e;
+  }
+  for (let e = box, i = 0; e && e !== document.body && i < 3; e = e.parentElement, i += 1) { // the control may stand beside the words
+    const has = words(e.innerText || ''); if (has.size > want.size * 1.25 + 2) break;
+    const all = [...e.querySelectorAll('button,[role=button],a,[class*="close" i],[aria-label*="close" i]')].filter(shows);
+    const by = all.find((b) => /close|dismiss/i.test(`${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.getAttribute('class') || ''}`) || /^(×|✕|close|no,? thanks)$/i.test((b.innerText || '').trim())) || all.find((b) => b.matches('button,[role=button]') && !(b.innerText || '').trim());
+    if (by) return by;
+  }
+  return null;
+}
+
 /**
  * Dismiss the two overlay classes that corrupt live measurement:
  *   (a) cookie consent — clicked (never removed), acceptConsent above;
@@ -1774,10 +1806,12 @@ const MODAL_CLOSE_CANDIDATES = [
  * `settleMs`: the wait after consent was accepted (a caller that waits for a calm page itself needs less). `saveState`: acceptConsent's.
  * Parks the mouse afterwards (bottom-left — dead space on virtually every
  * layout) so no :hover-styled element under the cursor captures hovered.
- * Returns { extra: [...], consent: <sel|null>, marketing: [...] }.
+ * `notes`: on a page of ours, the words of the notes that were closed on the live page. Then only those are closed, by
+ * their words, whatever class ours gives them; a note the live page did not have stays. null = by class, as on a live page.
+ * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed] }.
  */
-export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true } = {}) {
-  const dismissed = { extra: [], consent: null, marketing: [] };
+export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
+  const dismissed = { extra: [], consent: null, marketing: [], notes: [] };
 
   for (const sel of extra) {
     try {
@@ -1805,11 +1839,12 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
         try {
           const btn = root.locator(sel).first();
           if (!(await btn.count()) || !(await btn.isVisible())) continue;
+          await btn.evaluate(notesBefore).catch(() => {});
           await btn.click({ timeout: 3000 });
           await page.waitForTimeout(800);
           // verify the interstitial actually went away before crediting the click
           if (!(await btn.isVisible().catch(() => false))) {
-            dismissed.marketing.push(sel);
+            dismissed.marketing.push(sel); const said = await page.evaluate(noteAfter).catch(() => ''); if (said) dismissed.notes.push(said);
             acted += 1;
           }
           break;
@@ -1818,14 +1853,26 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
     }
     return acted;
   };
+  const closeKnownNotes = async () => {
+    let acted = 0;
+    for (const said of notes.filter((n) => !dismissed.notes.includes(n))) {
+      const btn = (await page.evaluateHandle(noteCloser, said).catch(() => null))?.asElement(); if (!btn) continue;
+      try {
+        await btn.click({ timeout: 3000 }); await page.waitForTimeout(300);
+        if (!(await btn.isVisible().catch(() => false))) { dismissed.notes.push(said); dismissed.marketing.push(`its words: "${said.slice(0, 40)}"`); acted += 1; }
+      } catch { /* covered: it stays, and shows in the picture */ }
+    }
+    return acted;
+  };
+  const sweep = notes ? closeKnownNotes : closeVisibleDialogs; const over = () => notes && dismissed.notes.length >= new Set(notes).size;
   // timed modals fire late (recorded: ~5–9s post-load) — poll until one is
   // dismissed or the window closes; a page with no interstitial burns the
   // window once, which is the price of not baking a modal into the capture.
   const deadline = Date.now() + lateWindowMs;
-  let acted = await closeVisibleDialogs();
-  while (!acted && Date.now() < deadline) {
-    await page.waitForTimeout(1500);
-    acted = await closeVisibleDialogs();
+  let acted = await sweep();
+  while (!(notes ? over() : acted) && Date.now() < deadline) {
+    await page.waitForTimeout(notes ? 250 : 1500);
+    acted = await sweep();
   }
 
   // park the mouse (rule 10): a dismissal click leaves the virtual cursor at

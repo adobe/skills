@@ -1315,6 +1315,7 @@ async function main() {
     return optsOf.get(p.slug);
   };
   /** When the page's live picture was opened (baseline.json): ours is opened with that clock. Read at the capture: a reference that is just being frozen has none, and needs none. */
+  const refFor = (p, has) => (opts.liveOrigin ? null : [join('stardust/replica/gates', `${p.slug}-${opts.width}`), dir(p)].map((d) => join(d, 'baseline.json')).find((f) => (readJsonSafe(f) || {})[has]) || null);
   const clockFor = (p) => (opts.liveOrigin ? null : clockArg([join('stardust/replica/gates', `${p.slug}-${opts.width}`), dir(p)].map((d) => readJsonSafe(join(d, 'baseline.json'))).find((b) => b && b.clock)?.clock));
   // Every child that opens a browser holds a unit of the job's budget (`browsers`, sized below once the reuse is decided).
   const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail), tail.includes('--still') ? { timeoutMs: STILL_LIMIT_MS } : {})); };
@@ -1441,7 +1442,7 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const at = clockFor(p); const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : [])], optsFor(p));
+    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : [])], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
     const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);

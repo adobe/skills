@@ -229,6 +229,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     record's finalUrl when <url> is a recorded redirect source (gate.sh and gate-all do)
   --build           <url> is the build, not the source: no landing compared, an HTTP error is exit 1 (gate.sh and gate-all
                     pass it on the build capture)
+  --notes <file>    a page of ours: close the notes that were closed on the live page (closedNotes in this baseline.json)
+                    by their words, whatever their class, and no other. Without it, or in a record without closedNotes: by class
   --hold-timers     hold autoplay-class timers from document start, in every document (a reload included); default OFF.
                     A setInterval of --hold-min ms or more never ticks. A setTimeout of that length fires once; the next
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
@@ -320,6 +322,7 @@ export function parseArgs(argv) {
     else if (a === '--clock') { opts.clock = clockOf(rest[i += 1]); if (!opts.clock) throw new UsageError('--clock needs <moment>@<time zone>, as in 2026-05-04T17:05:00.000Z@Europe/London'); }
     else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--build') { opts.build = true; }
+    else if (a === '--notes') { const f = rest[i += 1]; if (!f) throw new UsageError('--notes needs <baseline.json>'); opts.notes = closedNotesIn(f); }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
     else if (a === '--freeze-baseline') { opts.freezeBaseline = true; }
@@ -874,11 +877,16 @@ export function fontCheckLines({ fontsFailed, fontCheck } = {}) {
 const SWEEP_MS = 6000;
 /** Two frames: what a scroll sets off is laid out. */
 const frames = (page) => page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })).catch(() => {});
-async function dismissAndLog(page, url, opts) {
+/** The words of the notes that were closed on the live page (baseline.json closedNotes); null for a record from before they were written down: then ours are closed by their class, as there. */
+export const closedNotesIn = (file) => { try { const n = JSON.parse(readFileSync(file, 'utf8')).closedNotes; return Array.isArray(n) ? n : null; } catch { return null; } };
+async function dismissAndLog(page, url, opts, settled = false) {
   const extra = overlayExtras(opts);
   // late-modal poll window only on live targets — the served prototype's
   // overlays are not timed third-party scripts, they render immediately.
-  const d = await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) && !opts.still ? SWEEP_MS : 0 }); // --still: a timed pop-up of our own page is a timer it announced
+  // --still: a timed pop-up of our own page is a timer it announced; one that was closed on the live page and is not there yet is waited for, once, after the settle
+  const left = opts.notes && opts.notes.filter((n) => !(opts.closed || []).includes(n));
+  const d = await dismissOverlays(page, { extra, notes: left, lateWindowMs: left ? (settled && left.length ? liveSession.NOTE_MS : 0) : isLiveHttpUrl(url) && !opts.still ? SWEEP_MS : 0 });
+  opts.closed = [...new Set([...(opts.closed || []), ...d.notes])];
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
   for (const sel of d.extra) console.log(`overlay dismissed via extra selector ${sel}`);
   for (const sel of d.marketing) console.log(`marketing modal dismissed via ${sel}`);
@@ -1140,7 +1148,7 @@ async function main() {
       // Timed marketing/newsletter modals (CH-1) often fire DURING the settle
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").
-      if (!opts.noDismiss) await dismissAndLog(page, url, opts);
+      if (!opts.noDismiss) await dismissAndLog(page, url, opts, true);
       alive(); if (opts.still && await meetFilms(page)) await pause(800, { quiet: 100 });
     }
 
@@ -1338,7 +1346,7 @@ async function main() {
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), clock, at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

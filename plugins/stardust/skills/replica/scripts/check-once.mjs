@@ -1064,7 +1064,7 @@ async function checkNow(o) {
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
-        if (!o.pass.includes('--no-dismiss')) await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], lateWindowMs: 0, settleMs: 100, saveState: false });
+        if (!o.pass.includes('--no-dismiss')) { const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null; await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false }); }
         const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live && live.first.late ? live.first.tries : 0, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
@@ -1518,6 +1518,9 @@ async function recheck(o) {
   const still = (p) => (p.kind === 'link' ? fresh.items.some((i) => squash(i.text) === squash(p.text) && linkKey(i.href, base.url, [new URL(base.url).host]) === (p.live === '/' ? '' : p.live)) : p.kind === 'words' ? said.some((i) => squash(i.text) === squash(p.text)) : true);
   const gone = visible ? [...(r.missing || []).filter((m) => !shows(visible, m.text)), ...(fresh ? (r.content || []).filter((p) => !still(p)) : [])].map((m) => m.text) : [];
   const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
+  // a note that opened on this load only is closed on ours from now on as well
+  const closed = base.closedNotes && (readJson(join(now, 'baseline.json')) || {}).closedNotes; const more = (closed || []).filter((n) => !base.closedNotes.includes(n));
+  if (more.length) base.closedNotes = [...base.closedNotes, ...more];
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
     const late = ACTION_WIDTHS.includes(w) && !acts; await capture(third, late ? ['--actions'] : []);
     if (!compare(now, third).stable) {
@@ -1543,13 +1546,14 @@ async function recheck(o) {
   const share = Math.round((10000 * d.variable.reduce((n, x) => n + x.h, 0)) / a.height) / 100;
   if (d.action === 'mask' && share > MASK_MAX) { drop(); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
   if (d.action === 'mask') writeJson(join(dir, 'baseline.json'), { ...base, variable: d.variable, maskArg: R.maskArg(d.variable), noiseFloor: Math.max(base.noiseFloor || 0, a.noiseFloor), variableShare: share });
+  if (more.length && ['same', 'text'].includes(d.action)) { writeJson(join(dir, 'baseline.json'), base); if (d.action === 'same') d.action = 'note'; }
   if (gone.length && !['replace', 'state'].includes(d.action)) { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
   writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone, actions: acts }]);
   drop();
   if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it${((r.actions || {}).problems || []).length ? '. Its actions count where both looks at the live page say the same' : ''}`); return 2; }
   // the pictures taken from the old reference go; check measures the page again
   const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png', FAILING]) rmSync(join(t, n), { force: true });
-  console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', state: `the live page loads in more than one layout (heights ${a.heights.join(', ')}): the one the build has is the reference now`, mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
+  console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', state: `the live page loads in more than one layout (heights ${a.heights.join(', ')}): the one the build has is the reference now`, mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, note: `the live page opens a note on some loads ("${(more[0] || '').slice(0, 40)}"): it is closed on both sides from now on`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
   return 0;
 }
 

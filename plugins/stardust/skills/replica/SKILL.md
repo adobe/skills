@@ -111,6 +111,8 @@ the page list exists; write one importer per page type, for all its pages; build
 repair it first when it fails; after the first publication the next step is the check, never a comparison of your own:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round, and every page before any third. No type waits for the menu.
+Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
+and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
 On a site with several designs build the home page's first and nothing of the others: then the home page, publish it, check it.
 All else comes after that or beside it.
 Helpers (agents that build beside you) are fine where many page types have little in common. The first gets the home page as
