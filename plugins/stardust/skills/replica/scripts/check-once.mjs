@@ -225,13 +225,14 @@ function inOrder(all, at, text) {
 }
 /**
  * A drawing made of elements (role="img" with a name): the words in it are part of a picture, as they are for a screen reader. They are left out, and
- * its name is asked for instead, as the alt text of a picture is. A link in it stays; with a heading, a paragraph or a field in it, it is content that is
+ * its name is asked for instead, as the alt text of a picture is. A link in it stays; with a heading, a paragraph, a label, a table or a field in it (as for
+ * the actions: `drawn` in actions-in-page.mjs), it is content that is
  * called a picture by mistake, and all of it stays. items = the snapshot's, dom = its copy of the page. Pure.
  */
 export function pictured(items, dom) {
   const ids = new Map(); const of = new Map(); const text = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.slice(3).map(text).join(' ') : '').replace(/\s+/g, ' ').trim();
   (function find(n) { if (Array.isArray(n)) { if ((n[1] || {}).id) ids.set(n[1].id, n); n.slice(3).forEach(find); } }(dom));
-  const real = (n) => Array.isArray(n) && (/^(h[1-6]|p|button|input|select|textarea)$/.test(n[0]) || n.slice(3).some(real));
+  const real = (n) => Array.isArray(n) && (/^(h[1-6]|p|label|table|blockquote|figcaption|button|input|select|textarea)$/.test(n[0]) || n.slice(3).some(real));
   (function walk(n, inside) {
     if (!Array.isArray(n)) return; const a = n[1] || {}; const name = a.role === 'img' && (text(a['aria-label'] || '') || text((a['aria-labelledby'] || '').split(/\s+/).map((x) => text(ids.get(x) || '')).join(' ')));
     const at = inside || (name && !real(n) ? { name } : null); if (at) of.set(n[2], at); n.slice(3).forEach((k) => walk(k, at));

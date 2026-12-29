@@ -35,7 +35,7 @@ check('pictured: the words of a drawing made of elements are part of a picture; 
     assert.deepEqual(all(live, page('Pay by card shop.example')), ['alt A card form']); assert.deepEqual(all(live, page('Pay by card', ['A card form'])), ['link shop.example']); assert.deepEqual(all(live, page('shop.example', ['A card form'])), ['text Pay by card']);
   }
   const p = page('Pay by card shop.example', ['A card form']); const both = ['text Card number', 'text 4242'];
-  assert.deepEqual(all(side(card({})), p), both); assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, ['h2', null, 7, 'x'])), p), both); assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, ['div', null, 7, ['input', null, 8]])), p), both);
+  assert.deepEqual(all(side(card({})), p), both); for (const real of ['h2', 'p', 'label', 'table', 'blockquote', 'figcaption']) assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, [real, null, 7, 'x'])), p), both, real); assert.deepEqual(all(side(card({ 'aria-label': 'A card form' }, ['div', null, 7, ['input', null, 8]])), p), both);
 });
 check('whole: a superscript inside a text is given back, so a build that keeps it passes and one that drops it does not', () => {
   const dom = ['body', null, 1, ['ul', null, 2, ['li', null, 3, ['span', null, 4, 'Town hall: Monday 26', ['sup', null, 5, 'th'], ' March 2025']]], ['p', null, 6, 'Plain ', ['b', null, 7, 'text']]];
