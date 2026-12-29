@@ -22,4 +22,8 @@ await t.check('the card is named with both widths and fails nothing; not the fir
 });
 await t.check('asked again without a change it still says so', async () => { const r = await t.run(); assert.equal(r.code, 0, r.out); assert.equal((r.out.match(/^REPAIR/gm) || []).length, 1, r.out); });
 await t.check('a card that asks for 2000 is none', async () => { asked = 2000; t.put('content/news.html', '<main><div>news, changed</div></main>'); const r = await t.run(); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /REPAIR/); assert.deepEqual(t.record('news').pictures.soft, []); });
+await t.check('a page that fails for its pixels: the hint stands in that reason, and only there', async () => {
+  assert.doesNotMatch(t.get('stardust/replica/gates/check/summary.md'), /the copies can be one cause/); asked = 750; t.put('styles/styles.css', `${t.get('styles/styles.css')}h1{background:#000}`); t.put('content/news.html', '<main><div>news, changed again</div></main>'); const r = await t.run();
+  assert.equal(r.code, 2, r.out); const x = t.record('news').reasons.filter((y) => y.includes('the copies can be one cause')); assert.equal(x.length, 1, JSON.stringify(t.record('news').reasons)); assert.match(x[0], /^pixel [\d.]+% > 1%.*2400 px wide there, 750 here, in a place of 300 px/);
+});
 t.end();

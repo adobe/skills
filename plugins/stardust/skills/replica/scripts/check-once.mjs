@@ -35,7 +35,7 @@ import { driftHint, exactInPage, exactOf, exactOurs } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featuresBeside } from './features-beside.mjs';
-import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
+import { copyHint, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
 import { asWhole, changingText, forget, keep as keepState, poorer, stateText, statesOf, swap } from './other-state.mjs';
@@ -1498,7 +1498,7 @@ async function checkNow(o) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
           read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...text.content] };
-          const drift = driftHint(readJson(join(td, 'pixel.json')), live, got[w]); if (drift) read.drift = drift; // a hint beside the percentage
+          const hints = [driftHint(readJson(join(td, 'pixel.json')), live, got[w]), copyHint(live.pictures, got[w].pictures, live)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); // beside the percentage
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

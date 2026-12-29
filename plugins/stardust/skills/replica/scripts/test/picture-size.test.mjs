@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline */
 /** Which photos of ours came smaller than the live page's, and look it. No browser.   node test/picture-size.test.mjs */
 import assert from 'node:assert/strict';
-import { isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
+import { copyHint, fileWidth, isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
 const live = (src, nat, box, alt = '') => ({ src, nat, box, alt }); const ours = (src, px, box, alt = '') => ({ src: `https://h.test/${src}?width=750`, px, box, alt });
@@ -32,5 +32,17 @@ check('one line per photo with all its widths, also where it stands twice; what 
 });
 check('the first large picture used once more as a card: the card is named', () => {
   const card = [100, 1200, 300, 200]; const l = [HERO, { ...HERO, box: card }]; const r = tooFewPixels(l, [ours('hero.jpg', 750, HERO.box), ours('hero.jpg', 750, card)], 1440); assert.deepEqual(r.soft.map((x) => x.n), [2]); assert.equal(pictureRepairs({ 1440: { pictures: r } }).length, 1);
+});
+check('how wide the file is that the live page loaded: from the srcset, whichever way it says it, else from the address; without a srcset the browser is right', () => {
+  const set = '/i/a-768x512.png 768w, /i/a.png 1600w'; assert.equal(fileWidth('a-768x512.png', [set], '700x467'), 768); assert.equal(fileWidth('a.png', [null, set], '700x467'), 1600); assert.equal(fileWidth('a@2x.png', ['/a.png 1x, /a@2x.png 2x'], '400x300'), 800);
+  assert.equal(fileWidth('a-1024x683.png', [set], '700x467'), 1024, 'the record cut the long srcset'); assert.equal(fileWidth('b.png', [set], '700x467'), null); assert.equal(fileWidth('a.png', [], '700x467'), null);
+  const page = (srcset) => livePictures({ elements: { rows: [[0, -1, -1, 'img', 0, 900, 700, 467, 1]] }, nodes: { 0: { nat: '700x467' } }, dom: ['img', { src: '/i/a.png', srcset, sizes: '700px' }, 0], probes: { visualDiff: [{ metrics: { images: [{ src: 'a-768x512.png', natural: '700x467', rendered: '700x467' }] } }] } })[0];
+  assert.deepEqual([page(set).px, page(set).sizes], [768, '700px']); assert.equal(page('/i/other.png 900w').px, 768, 'its address says it'); assert.equal(livePictures({ elements: { rows: [[0, -1, -1, 'img', 0, 900, 700, 467, 1]] }, nodes: { 0: { nat: '700x467' } }, dom: ['img', { srcset: set }, 0] })[0].px, 0, 'nobody can tell');
+});
+check('a page that fails for its pixels: pictures drawn from another copy are named in one line, as one cause, with what to ask for. Not: the same copy, a drawing, one nobody can tell, too small a share', () => {
+  const at = (n) => [370, 1000 + n * 600, 700, 480]; const l = [0, 1, 2].map((n) => ({ ...live(`/p${n}.png`, '700x480', at(n), `Step ${n}`), px: 768, sizes: '(max-width: 700px) 100vw, 700px' })); const o = [0, 1, 2].map((n) => ours(`p${n}.png`, n ? 2000 : 768, at(n), `Step ${n}`)); const page = { width: 1440, height: 6000 };
+  assert.equal(copyHint(l, o, page), 'hint: the copies can be one cause: 2 pictures are drawn from a file of another width than on the live page, and every edge in them differs. The first, "Step 1" at y 1600: 768 px wide there, 2000 here, in a place of 700 px. Let the browser choose as there: srcset with "…?width=768 768w" and "…?width=2000 2000w" (one entry for each width the live page loads), sizes "(max-width: 700px) 100vw, 700px"');
+  assert.equal(copyHint(l, l.map((p) => ({ ...p, px: 768 })), page), null); assert.equal(copyHint(l.map((p) => ({ ...p, px: 0 })), o, page), null); assert.equal(copyHint(l, o, { width: 1440, height: 60000 }), null); assert.equal(copyHint([live('/map.svg', '1200x800', at(1))], [ours('map.svg', 300, at(1))], page), null);
+  assert.equal(copyHint([live('/big.jpg', '4000x3000', at(1))], [ours('big.jpg', 2000, at(1))], page), null, 'the platform has no wider one'); assert.equal(copyHint(), null);
 });
 console.log(failed ? `\npicture-size: ${failed} check(s) failed` : '\npicture-size: all checks passed'); process.exitCode = failed ? 1 : 0;
