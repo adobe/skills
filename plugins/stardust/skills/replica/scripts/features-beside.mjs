@@ -34,10 +34,10 @@ export async function brokenFeatures(origin) { if (!DYNAMICS) return []; const u
  */
 export function featuresBeside({ origin, first, ready, home, browsers, children, log, tailMs = TAIL_MS }) {
   if (!DYNAMICS) return async () => [];
-  let child = null; let over = false; const from = Date.now();
+  let child = null; let over = false;
   const work = (async () => {
     await first; if (over || !await ready()) return; const u = await import(join(DYNAMICS, 'used.mjs')); const now = u.featuresNow(origin);
-    if (!now.list) { console.log(noList(u.seenOnSource())); return; } if (!now.due.length) return;
+    if (!now.list) { console.log(noList(u.seenOnSource())); return; } if (!now.due.length) return; const from = Date.now();
     const code = await new Promise((ok) => {
       child = spawn(process.execPath, [join(DYNAMICS, 'dynamics-check.mjs'), '--origin', origin, '--open', ...(home ? ['--home', home] : [])], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, STARDUST_MAX_BROWSERS: String(browsers) } });
       let said = ''; child.stderr.on('data', (d) => { said = (said + d).slice(-2000); }); children.add(child); child.on('error', () => ok(1)); child.on('close', (c) => { children.delete(child); if (![0, 1, 143].includes(c)) console.log(`the features were not used: ${said.trim().split('\n').pop()}`); ok(c); });
