@@ -55,6 +55,11 @@ await check('what is drawn at one width only, in a shape, in a shut panel or onl
 await check('of the header only what this page alone has; --all has the rest', async () => {
   assert.ok(!file('cake').includes('Our shop')); assert.match(file('cake'), /"Cake week"/); assert.match(file('cake'), /1 lines of the header/); await run('cake', '--all'); assert.match(file('cake'), /"Our shop" → \/start/);
 });
+await check('the styles of one part agree with what the browser worked out, at each width', async () => {
+  mkdirSync(join(dir, 'stardust/current/pages'), { recursive: true }); writeFileSync(join(dir, 'stardust/current/pages/bread.html'), PAGES['/bread']); const r = await run('styles', 'bread', 'section#card'); assert.equal(r.code, 0, r.out); const b = await openBrowser({ mode: 'chrome' });
+  try { for (const width of [360, 1440]) { const p = await newPage(await newContext(b, { viewport: { width, height: 900 } })); await p.goto(`${host}/bread`); const v = await p.evaluate(() => { const c = getComputedStyle(document.querySelector('#card')); const i = getComputedStyle(document.querySelector('#photo')); return [c.paddingTop, c.marginTop, i.width, i.height]; }); assert.deepEqual(v, ['20px', '30px', ...(width === 360 ? ['150px', '100px'] : ['300px', '200px'])]); } } finally { await b.close(); }
+  assert.match(r.out, /^section @ [\d,]+ \{ background #eef; margin 30px; padding 20px \}/m); assert.match(r.out, /img @ [\d,]+ \{ height 100px \| 200px from 601; width 150px \| 300px from 601 \}/);
+});
 await check('a page built otherwise that looks the same is not off', async () => { const r = await run('off', 'bread', `${host}/same`); assert.equal(r.code, 0, r.out); assert.match(r.out, /nothing is off; compared \d+ at 360, \d+ at 1440/); });
 await check('a move is said once, where it starts; another colour, a missing and an extra text are named, one line for all widths', async () => {
   const r = await run('off', 'bread', `${host}/ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- '));

@@ -10,6 +10,11 @@
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
  *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, one line for all widths, the first
  *          LINES of them (--all: every one). Opens our page once per width. It helps to find a cause; the judge is check-once.mjs
+ *        node page-file.mjs styles <slug> <part> [--up <n>] [--nth <n>] [--widths …]
+ *          → what is set on the elements of one part, and at which width it switches: layout, padding, gaps, borders, shadows, gradients,
+ *          transitions, hover, ::before and ::after. <part> = a number, "## n" of the page file, or an element as that file prints it
+ *          ("div.card", or words of it); --up 1 = the element around it, --nth 2 = the second of that name. A draft of measured values
+ *          for a block that is written fresh. Reads the record, the saved page and the saved style sheets (stardust/current/assets/css)
  *
  * Exit 0 = written, or nothing is off; 2 = something is off, or the page is not frozen; 125 = usage.
  */
@@ -17,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isLarge, looksSoft } from './picture-size.mjs';
+import { stylesOf } from './page-styles.mjs';
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
 const NEAR = { text: 1.5, picture: 1 }; // px: the record's text lines are whole px
@@ -131,8 +137,8 @@ export function split(lines) {
 }
 
 /** → { text, items, counts }: the page file. */
-export function pageText(slug, sides, { shared, url = '' } = {}) {
-  const { items, counts, unitOf } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
+export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}) {
+  const { items, counts, unitOf, units: itemUnits } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
   const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
   const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
   const words = (u) => { // the words with what flows in them; […] = an element with its own line. Other words at another width are said with it
@@ -176,15 +182,16 @@ export function pageText(slug, sides, { shared, url = '' } = {}) {
     'Instead of a box: closed = in a panel or menu that is shut there, beside = past the left, right or top edge of the page; one word alone = at every width. Of a picture its size stands with it.',
     'cut off = a box hides more than half of it, in a shape = seen through a clip-path, whole, in part or not at all.', '',
     'NOT in this file, ask for it:',
-    `- DECO = the element has a border, a shadow or a background picture or gradient; a box with "bg" can have them too. These, padding, gap, radius, letter spacing, hover and ::before/::after: \`css-rules.mjs <style sheet or ${html}> "<class>"\``,
-    '- type sizes and line heights are whole px here (the record rounds them): the same command has the exact value',
+    '- DECO = the element has a border, a shadow or a background picture or gradient; a box with "bg" can have them too',
+    `- these, layout, padding, gap, radius, letter spacing, transitions, hover and ::before/::after, for one part at a time: \`page-file.mjs styles ${slug} <n of "## n", or an element as it stands here>\``,
+    `- type sizes and line heights are whole px here (the record rounds them), exact: \`css-rules.mjs <style sheet or ${html}> "<class>"\``,
     `- how elements are nested in the source: \`html-slice.mjs ${html} "<.class>" --outline 4\``,
     `- what a click or a hover opens and changes: \`stardust/replica/gates/all-<width>/${slug}/actions/record.md\` (the header's: \`header.md\`)`,
     ...(counts.hidden ? [`- ${counts.hidden} elements with words that are drawn at no width: \`html-slice.mjs ${html} body --text\``] : []),
     ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
     ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
     '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`)];
-  const parts = split(lines); const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
+  const parts = split(lines); if (cutOnly) return { parts, units: itemUnits, widths }; const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
     let at = head.length + parts.length + 2 + (body.join('\n').length > LONG ? 1 : 0); if (body.join('\n').length > LONG) head.splice(2, 0, `LONG (${Math.round(body.join('\n').length / 1000)} KB): read down to "## 1", then one part at a time, when you build it.`);
     head.push('', '## Parts', ...parts.map((l, n) => { const from = at + 2; at += l.length + 2; const said = l.find((x) => x.it.kind === 'text'); return `${n + 1}: lines ${from}-${at}${said ? ` "${cut(words(said.it.u), 50)}"` : ''}`; }));
   }
@@ -258,11 +265,39 @@ async function ourSides(url, widths) {
   return out;
 }
 
+/** The CSS of a saved page in its order: its <style> tags and the linked sheets that are saved → { sheets, missing: [address], scripted }. */
+export function savedSheets(html, base, files) {
+  const blank = html.replace(/<!--[\s\S]*?-->|<(script|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' '); const missing = []; let scripted = 0; const attr = (t, n) => (new RegExp(`\\s${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(t) || []).slice(1).find((x) => x !== undefined) || '';
+  const stem = (f) => f.toLowerCase().replace(/\.css$/, '').replace(/\.min\b/g, '').replace(/[.-](lc-)?[0-9a-f]{16,}(-lc)?/g, ''); const names = files.map((f) => ({ f, name: basename(f), stem: stem(basename(f)) }));
+  const find = (href) => { let u; try { u = new URL(href.replace(/&amp;/g, '&'), base); } catch { return null; } const path = decodeURIComponent(u.pathname); const own = basename(path); const whole = path.replace(/^\/+/, '').replace(/\//g, '_'); const same = names.filter((n) => n.name === own || n.name === whole); if (same.length === 1) return same[0].f; const long = names.filter((n) => n.stem.length > 5 && (stem(whole) === n.stem || stem(whole).endsWith(`_${n.stem}`))).sort((a, b) => b.stem.length - a.stem.length); return (same.length ? same.find((n) => n.name === whole) : null)?.f || (long[0] && (long.length < 2 || long[1].stem.length < long[0].stem.length) ? long[0].f : null); };
+  const read = (href, deep = 0) => { const f = find(href); if (!f) { let u = href.replace(/&amp;/g, '&'); try { u = new URL(u, base).href; } catch { /* as it stands */ } if (!missing.includes(u)) missing.push(u); return []; } const css = readFileSync(f, 'utf8'); return [...(deep < 3 ? imported(css, deep) : []), css]; }; const imported = (css, deep) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)].flatMap((m) => read(m[1], deep + 1)); // eslint-disable-line no-use-before-define
+  const sheets = []; for (const m of blank.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>|<link\b[^>]*>/gi)) { const tag = m[2] === undefined ? m[0] : ` ${m[1]}`; const media = attr(tag, 'media'); let css; if (m[2] !== undefined) { if (!m[2].trim()) { scripted += 1; continue; } css = [...imported(m[2], 0), m[2]]; } else { const href = attr(tag, 'href'); if (!href || !/(^|\s)stylesheet(\s|$)/i.test(attr(tag, 'rel')) || /^print$/i.test(media)) continue; css = read(href); } sheets.push(...css.map((c) => (media && !/^(all|screen)$/i.test(media) ? `@media ${media} {${c}}` : c))); }
+  return { sheets, missing, scripted };
+}
+const cssFiles = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? cssFiles(join(d, f.name)) : f.name.endsWith('.css') ? [join(d, f.name)] : [])) : []);
+/** page-file.mjs styles: prints one part. */
+function styles(slug, part, { widths, up, nth, shared }) {
+  const snaps = load(slug, widths); const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const saved = `stardust/current/pages/${slug}.html`; if (!existsSync(saved)) { console.error(`page-file: ${saved} is not there: its style tags and links are needed`); return 2; }
+  let tops; let within = null; let more = 0; let units; const count = /^#*\s*(\d+)$/.exec(part);
+  if (count) {
+    const cutUp = pageText(slug, sides, { shared, cutOnly: true }); units = cutUp.units; const lines = cutUp.parts[Number(count[1]) - 1]; if (!lines) { console.error(`page-file: ${slug} has ${cutUp.parts.length} part(s), not ${count[1]}`); return 2; }
+    const own = lines.map((l) => l.it).filter((it) => it.kind !== 'aloud'); const here = new Set(own.map((it) => it.u)); tops = own.filter((it) => !here.has(it.parent)).map((it) => it.u); const next = cutUp.parts[Number(count[1])]; const to = next ? next[0].it.u.n : Infinity; const holds = (u) => own.some((it) => u.at.some((e, k) => { const x = it.u.at[k]; return e && x && e.i <= x.i && x.i <= e.end; })); within = new Set(units.filter((u) => u.n >= own[0].u.n && u.n < to && (!u.at.some((e) => e && e.chrome) || holds(u)))); if (up) { console.error('page-file: --up goes with an element, not with the number of a part'); return 125; }
+  } else {
+    units = unite(sides); units.forEach((u, n) => { u.n = n; }); const seen = (u) => u.at.find((e) => e && e.on); const said = flat(part).toLowerCase(); const list = units.filter((u) => seen(u)); let hit = list.filter((u) => seen(u).sel.toLowerCase() === said); if (!hit.length) hit = list.filter((u) => seen(u).own && flat(seen(u).own).toLowerCase().includes(said.replace(/^"|"$/g, ''))); if (!hit.length) { console.error(`page-file: nothing on ${slug} is called ${part}: give an element as the page file prints it, words of it, or the number of a part`); return 2; }
+    const one = hit[nth - 1]; if (!one) { console.error(`page-file: ${hit.length} element(s) are called ${part}, not ${nth}`); return 2; } more = hit.length - 1; let top = one; for (let i = 0; i < up; i += 1) { const k = top.at.findIndex((e) => e && e.on); const p = k < 0 ? -1 : top.at[k].parent; const above = p >= 0 && units.find((u) => u.at[k] && u.at[k].i === p); if (!above) break; top = above; } tops = [top];
+  }
+  const { sheets, missing, scripted } = savedSheets(readFileSync(saved, 'utf8'), snaps[0].url, cssFiles('stardust/current')); const { lines, notes } = stylesOf({ sides, units, tops, within, sheets, height: snaps[0].vh || 900 });
+  console.log(`${slug}, ${count ? `part ${count[1]}` : part}${up ? `, ${up} up` : ''}${more ? ` (number ${nth} of ${more + 1})` : ''}: a draft of measured values. Write the block fresh, in the project's own names and on its base styles, and leave out what it does not need.\nAn element: its words, or its place at ${snaps[0].width} px (x,y,width,height); { what is set }. "a | b from 750" = b from 750 px on, there the source itself switches; "~768" = it was so at 768 px, no rule says where it switches; "-" = nothing is set. "5×" = five side by side, "a / b" = one value for each. "hovered around it" = the pointer is on an element around it. Type, colours and boxes: the page file. Focus, pressed and checked states: nowhere here.\n`);
+  let room = PART; const shown = lines.filter((l) => (room -= l.length + 1) > 0); console.log(shown.join('\n') || 'Nothing is set here beyond type, colours and boxes.');
+  const tell = [shown.length < lines.length && `${lines.length - shown.length} more lines: ask for a smaller element`, ...notes, missing.length && `${missing.length} linked style sheet(s) are not saved, what they set is MISSING here. Save them in stardust/current/assets/css/ under their own names, then ask again:\n  ${missing.slice(0, 12).join('\n  ')}${missing.length > 12 ? `\n  and ${missing.length - 12} more` : ''}`, scripted && `${scripted} style tag(s) are filled by a script: their rules are not in the saved page`].filter(Boolean); if (tell.length) console.log(`\nNot here:\n${tell.map((t) => `- ${t}`).join('\n')}`);
+  return lines.length || !missing.length ? 0 : 2;
+}
+
 async function main(argv) {
   const usage = (why) => { console.error(`page-file: ${why}. See --help`); return 125; };
   if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\/\*\*\n([\s\S]*?)\n \*\//)[1].replace(/^ \* ?/gm, '')); return 0; }
-  const all = argv.includes('--all'); let widths = WIDTHS; const names = [];
-  for (let i = 0; i < argv.length; i += 1) { const a = argv[i]; if (a === '--all') continue; if (a === '--widths') { i += 1; widths = String(argv[i] || '').split(',').map(Number); if (!widths.every((w) => w > 0)) return usage('--widths needs px values, 360,1440'); } else if (a.startsWith('--')) return usage(`unknown flag ${a}`); else names.push(a); }
+  const all = argv.includes('--all'); let widths = WIDTHS; const names = []; const way = { up: 0, nth: 1 };
+  for (let i = 0; i < argv.length; i += 1) { const a = argv[i]; if (a === '--all') continue; if (a === '--widths') { i += 1; widths = String(argv[i] || '').split(',').map(Number); if (!widths.every((w) => w > 0)) return usage('--widths needs px values, 360,1440'); } else if (a === '--up' || a === '--nth') { i += 1; const n = Number(argv[i]); if (!Number.isInteger(n) || n < 1) return usage(`${a} needs a whole number`); way[a.slice(2)] = n; } else if (a.startsWith('--')) return usage(`unknown flag ${a}`); else names.push(a); }
   const have = frozen(widths);
   if (names[0] === 'off') {
     const [, slug, url] = names; if (!slug || !/^https?:/.test(url || '') || names.length > 3) return usage('off needs <slug> <url of our page>'); const snaps = load(slug, widths); if (!snaps.length) { console.error(`page-file: ${slug} is not frozen (${GATES}/all-<width>/${slug})`); return 2; }
@@ -271,11 +306,14 @@ async function main(argv) {
     if (lines.length) console.log(`"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.\n${(all ? lines : lines.slice(0, LINES)).map((l) => `- ${l}`).join('\n')}`);
     if (!all && lines.length > LINES) console.log(`… and ${lines.length - LINES} more: --all`); return lines.length ? 2 : 0;
   }
+  if (names[0] === 'styles' && names.length !== 3) return usage('styles needs <slug> <part>'); const part = names[0] === 'styles' ? names.pop() : null; if (part !== null) names.shift(); else if (way.up || way.nth > 1) return usage('--up and --nth go with styles');
   const missing = names.filter((n) => !have.includes(n)); if (missing.length || !have.length) { console.error(`page-file: not frozen: ${missing.join(', ') || 'no page at all'} (${GATES}/all-<width>/<slug>, made by check-once.mjs freeze)`); return 2; }
   const chrome = new Map(); const chromeOf = (slug) => { if (!chrome.has(slug)) chrome.set(slug, new Set(load(slug, widths).flatMap((s) => readSide(s).els.filter((e) => e.chrome).map(lineKey)))); return chrome.get(slug); };
+  const sharedOn = (slug) => { const others = all ? [] : have.filter((s) => s !== slug).slice(0, OTHERS).map(chromeOf); return (e) => others.some((o) => o.has(lineKey(e))); };
+  if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const others = all ? [] : have.filter((s) => s !== slug).slice(0, OTHERS).map(chromeOf); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: (e) => others.some((o) => o.has(lineKey(e))) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;
