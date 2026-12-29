@@ -102,7 +102,8 @@ detail: loads one failing page at one width and lists, part by part, what the li
   round, or elsewhere: headings, links, buttons, counts of texts and images. For a page whose check does not say why it fails. Judges nothing
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
-  action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
+  action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes), and
+  ours has none with words on it that the live page does not show at that width. No form is
   sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is used again, alone, in another ${ACTION_LIMIT_MS / 1000} s; what is left then is no fault and no pass: the page stays open
   (where the live page's time was over, ours has up to twice the time, to try as many). What the live page had no time for is named in a note.
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type

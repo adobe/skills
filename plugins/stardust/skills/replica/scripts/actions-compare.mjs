@@ -7,7 +7,7 @@
 import { wouldChange } from './actions-in-page.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 15; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 16; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -119,6 +119,17 @@ export function drawnWords(l, b, { read, match }) {
   }
   return least === null ? null : Number(least.toFixed(2));
 }
+/** All that is inside these controls, however deep. */
+const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
+/**
+ * What a visitor can use on our page and not on the live one: a control of ours with words on it, which was used, belongs to none of the live page's, and whose words the live page shows
+ * nowhere at this width: on a control, inside one, on a link, or as a text. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
+ * Not told either: another company's, one that came only later, the header's (its page has it), arrows, dots and Close. Pure.
+ */
+export function onlyOurs(live, build, taken) {
+  const flat = (c) => words(c).join(' '); const shown = new Set([...inner(live.controls), ...live.controls].flatMap((c) => [c.text, c.says, nameOf(c)]).concat((live.links || []).map((x) => x.t), live.words || []).map(flat)); const long = [...shown].join(' | ');
+  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && long.includes(n)); });
+}
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
 const pageOf = (c) => (c.dir || '').split(/[\\/]/).at(-2); // menus used on another page have that page behind them
@@ -161,7 +172,6 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   };
   /** Listed here and not used: a fault, but where the time ran out or an open panel lay over it nobody knows (`time`: neither a fault nor a pass). A panel that stays open here only is a fault of its own (does not close). */
   const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : b.unused === UNUSED.left ? { time: true, left: true } : {}));
-  const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
     const halted = b && [...(l.did?.stopped || []), ...(b.did?.stopped || [])].join(', '); const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => (halted ? note('not compared', `${what}: ${halted} was stopped, and what shows then may be its failure`) : problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) })); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
@@ -236,6 +246,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
+  for (const b of onlyOurs(live, build, new Set(got.values()))) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
   // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
   const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
   if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));
