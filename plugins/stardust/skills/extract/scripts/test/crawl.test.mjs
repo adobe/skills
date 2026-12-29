@@ -1366,6 +1366,7 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
     mkdirSync(join(root, copyDir), { recursive: true });
     mkdirSync(join(root, doorDir, 'lib'), { recursive: true });
     writeFileSync(join(root, doorDir, 'lib', 'same-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), 'utf8')); // beside browser.mjs, as in every layout
+    writeFileSync(join(root, doorDir, 'own-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'own-page.mjs'), 'utf8'));
     const copy = join(root, copyDir, 'crawl.mjs');
     writeFileSync(copy, readFileSync(SCRIPT, 'utf8'));
     const dependencyDir = join(root, 'node_modules', 'playwright');

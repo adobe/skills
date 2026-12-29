@@ -465,6 +465,9 @@ const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
 if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
 if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+// Which site answered (own-page.mjs, same place): asked for now, not after the pages are captured
+const OWN_PAGE = BROWSER && new URL('own-page.mjs', BROWSER);
+if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 let liveSessionModule;
 // the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
 const docUrlOf = async () => { const m = await liveSession(); return typeof m.documentUrl === 'function' ? m.documentUrl : async (page) => page.url(); };
@@ -2145,7 +2148,7 @@ async function main() {
   // A page a sister site answered with (own-page.mjs) is taken again after all others, one at a time; when it stays another site's it is no capture: its
   // files go and it is a failure (OtherSite), so --skip-captured asks for it again.
   async function takeOwnPages() {
-    const own = await import(new URL('own-page.mjs', BROWSER).href);
+    const own = await import(OWN_PAGE.href);
     const record = own.record(args.out);
     const fileOf = (slug) => path.join(outPages, `${slug}.html`);
     const other = (slug) => own.otherHost(own.saidInHtml(readFileSync(fileOf(slug), 'utf8')), args.url);
