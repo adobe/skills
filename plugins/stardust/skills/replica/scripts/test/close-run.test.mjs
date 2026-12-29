@@ -68,7 +68,7 @@ const live = 'https://main--x--y.aem.live'; const said = []; const log = console
   try { return await closeRun(['--source', site, '--live', live], t); } finally { console.log = log; }
 };
 const good = [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: true, detail: '' }]; const last = () => said.at(-1);
-await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0, look_once 0$/); });
+await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0, look_once 0$/); assert.equal(said.filter((l) => /^by hand, fails nothing: not compared yet: pointer/.test(l)).length, 1, 'told, no other answer'); assert.match(JSON.parse(readFileSync('stardust/replica/closing.json', 'utf8')).byHand, /not compared yet/); });
 await check('what is still to repair and fails nothing is named, and changes no answer: a photo that came too small, a widget without a link', async () => {
   const small = { slug: 'n', path: '/n', pass: true, widths: { 360: { pass: true, pictures: { first: null, soft: [{ src: `${site}/card.jpg`, ours: 'https://x.test/media_1.jpg?width=750', shown: 300, live: 2400, px: 750 }] } } } };
   assert.equal(await run([small], [...good, { feature: 'map', id: 'map', type: 'link-without-data', pass: true, repair: true, detail: 'no link to it' }]), 0, said.join('\n'));

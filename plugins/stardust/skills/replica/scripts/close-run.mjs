@@ -24,6 +24,7 @@
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working
  * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link, data for search engines that only the live page has, a menu that does not say where the visitor is). They change no answer.
+ * A line `by hand` says what was compared by hand, what changed since and what nobody has compared (by-hand.mjs). It changes no answer.
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
@@ -43,6 +44,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handNow } from './by-hand.mjs';
 import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
@@ -209,6 +211,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const word = answer({ open, owner, blind, person: f.person, used });
   const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...markRepairs(checked.rows), ...checked.rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths)].map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
+  const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   for (const l of sister.named) console.log(`for the report — ${l}`);
@@ -217,7 +220,7 @@ export async function closeRun(argv, tools = TOOLS) {
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
   const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
   if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), cannotSee: blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), cannotSee: blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

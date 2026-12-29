@@ -70,7 +70,8 @@ prefer it when the cause is in the block.
 **What you compare by hand, you compare once, before the last check.** Swipes without a control, what reacts to the
 pointer, what starts by itself, films, forms (their size, their fields, the address they open) and dialogs, open and
 closed: go through all of it on one page of every type, at 1440 and 360, while the check runs that says so in its first lines (`NOW: this
-check judges a page of every type`, once in a run). That check also names what `blocks-check.mjs` finds. **On
+check judges a page of every type`, once in a run). Enter at once what you compared, before you repair (`by-hand.mjs --did …`): every later
+check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. **On
 the live page a form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button,
 empty or filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
 the faults in one list, fix them together with what the check found, publish once, check once: each late change to

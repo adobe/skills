@@ -31,13 +31,14 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `dynamics/snapshot-api.mjs` — own API calls: `--origin <h> --calls calls.json [--out <dir>]`
 - `dynamics/snapshot-forms.mjs` — live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
-- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics]`; 3 = no live page
+- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --dynamics]`; 3 = no page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
 - `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
 - `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist: `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
+- `replica/by-hand.mjs` — hand comparison: `--did <kinds> --widths <px>`
 - `replica/blocks-check.mjs` — build vs `stardust/blocks.md` — `[<project>] [--draft|--json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --dirs …]` | `--inventory <path…>`
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; exit 2 = FAIL
@@ -97,7 +98,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `content/ | --file <html> [--path </da/path> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
 - `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
-- `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`
+- `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--site-url <u>]`
 - `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
 - `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
 - `rollout/plan.mjs` — conversion plan: `[--out <dir> --pending-only]`

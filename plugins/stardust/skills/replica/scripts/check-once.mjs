@@ -33,6 +33,7 @@ import { MOVE_WIDTHS, moveNotes, moveProblems } from './capture-moves.mjs';
 import { judgeOurs, openToWatch, placesOf, seenFile, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
 import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
+import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featuresBeside } from './features-beside.mjs';
 import { frameLine } from './page-file.mjs';
@@ -1421,8 +1422,8 @@ async function checkNow(o) {
   const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && judged(p.slug));
   const meanwhile = again ? nextType((readJson(o.state) || {}).pages, documents()) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile)); log(o, 'meanwhile', meanwhile); }
   // a page of every type is judged now, or was: what no check sees is compared by hand while this one runs. Said once: found later, it makes every page due again
-  const handFile = join(out, 'by-hand.json'); const typed = (readJson(o.state) || {}).pages || []; const byHand = o.stage !== 'prototype' && typed.length > 0 && !existsSync(handFile) && !nextType(typed, documents().filter((s) => chosen.has(s) || judged(s)));
-  if (byHand) { console.log(byHandLine); writeJson(handFile, { said: new Date().toISOString() }); log(o, 'by hand'); }
+  const typed = (readJson(o.state) || {}).pages || []; const byHand = o.stage !== 'prototype' && typed.length > 0 && !wasSaid() && !nextType(typed, documents().filter((s) => chosen.has(s) || judged(s)));
+  if (byHand) { console.log(byHandLine); log(o, 'by hand'); } if (o.stage !== 'prototype') checkStarts(byHand); // what is compared from now on is compared on this code
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set(); const sums = new Map();
@@ -1698,6 +1699,7 @@ async function checkNow(o) {
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = [...openRepairs(pages), ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
+  if (o.stage !== 'prototype' && !byHand && wasSaid()) console.log(handNow());
   const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? `Start ${FREEZE_JOB}: it uses the live page once more, then check` : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
@@ -1801,7 +1803,7 @@ export function nextType(rows, built) {
 }
 /** Its line, the first of a check that judges the home page again: run-bg.mjs ends its wait at it. Pure. */
 export const meanwhileLine = ({ type, pages, first }) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first`;
-export const byHandLine = 'NOW: this check judges a page of every type. While it runs, compare by hand what no check sees, on one page of each type at 1440 and 360: what the pointer and the keyboard focus change, links that open a new tab, swipes, forms and dialogs (look at them, never send). One list, repaired together with what this check names';
+export const byHandLine = 'NOW: this check judges a page of every type. While it runs, compare by hand what no check sees, on one page of each type at 1440 and 360: what the pointer and the keyboard focus change, links that open a new tab, swipes, forms and dialogs (look at them, never send). One list, repaired together with what this check names. Enter what you compared before you repair it (by-hand.mjs --did, see its --help): every later check then names only what is left';
 /** blocks-check.mjs beside the first check of every type: a block that is not planned or not used is repaired with the other faults, not after the last check. → REPAIR lines */
 const blockRepairs = () => { try { return JSON.parse(spawnSync(process.execPath, [join(HERE, 'blocks-check.mjs'), '--json'], { encoding: 'utf8', timeout: 60000 }).stdout).problems.map((p) => `REPAIR blocks, ${p.kind}: ${p.what}`); } catch { return []; } }; // spec/ is not copied: close-run says it
 /** Two checks in a row may name the same page types: one that nobody builds was given up. */

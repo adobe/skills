@@ -23,5 +23,5 @@ await t.check('a check that leaves a type out says nothing, and does not look at
 await t.check('the check with the last type says it before any result, also where it judges that type alone; an unused block stands with the repairs', async () => {
   r = await t.run('--only', 'contact'); assert.equal(lines(r), 1); assert.ok(r.out.indexOf(byHandLine) < r.out.search(/^(✗|check: )/m)); assert.match(r.out, /^REPAIR blocks, never used: block prices$/m); assert.equal(t.steps('by hand').length, 1); assert.equal(t.record('contact').pass, true);
 });
-await t.check('once in a run', async () => { t.put('content/one.html', '<main><div>one 2</div></main>'); r = await t.run(); assert.equal(lines(r), 0); assert.doesNotMatch(r.out, /REPAIR blocks/); assert.equal(t.steps('by hand').length, 1); });
+await t.check('once in a run', async () => { t.put('content/one.html', '<main><div>one 2</div></main>'); r = await t.run(); assert.equal(lines(r), 0); assert.doesNotMatch(r.out, /REPAIR blocks/); assert.equal(t.steps('by hand').length, 1); assert.match(r.out, /^by hand, fails nothing: not compared yet: pointer/m); });
 t.end();
