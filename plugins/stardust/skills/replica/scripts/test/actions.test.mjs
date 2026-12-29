@@ -254,6 +254,10 @@ await check('entries that were only listed, like their neighbours: told by the n
   const list = (...more) => [c('Menu', { did: did({ appeared: [row('Travel')] }), inside: [c('Travel', { did: did({ appeared: [row('By car'), row('By boat'), row('By train')] }), inside: [c('By car', { did: did({ appeared: [row('Charging')] }) }), ...['By boat', 'By train'].map((t) => c(t, { unused: UNUSED.like })), ...more] })] })];
   const n = compareActions(rec(list()), rec(list()), { place }); assert.deepEqual(n.problems, []); assert.match(tellNotes(n.notes).join('\n'), /^1 list\(s\) compared BY NAME ONLY in part: [^\n]*"Menu › Travel" \(2\)$/); assert.deepEqual(tellNotes(compareActions(rec([c('More', { did: did({ appeared: [row('a')] }) })]), rec([c('More', { did: did({ appeared: [row('a')] }) })]), { place }).notes), []);
 });
+await check('a link of the live page that is a form here: the line says where it leads and that a form is never sent; it does not pass', () => {
+  const form = [c('Get the letter', { kind: 'send', unused: UNUSED.form })]; const live = (goes) => [c('Get the letter', { did: did({ goes }) })];
+  assert.deepEqual(said(live('https://a.example/letter'), form)[0], ["action \"Get the letter\" cannot be used: on the live page it leads to https://a.example/letter: make it a link or button that goes there. A form is never sent here, so it can't pass"]); assert.deepEqual(said(live(null), form)[0], [`action "Get the letter" cannot be used: ${UNUSED.form}`]);
+});
 await check('back inside a panel: its own level has to go, how much of the levels below was open does not count', () => {
   const level = ['Guides', 'News']; const deep = ['Popular', 'Building links']; const menu = (back) => [c('Tools', { did: did({ appeared: level.map((t) => row(t)) }), inside: [c('Back', { did: did(back) })] })]; const gone = (...l) => ({ gone: l.map((t) => row(t)) });
   assert.deepEqual(said(menu(gone(...level, ...deep)), menu(gone(...level)))[0], []); assert.deepEqual(said(menu(gone(...level)), menu(gone(...level, ...deep)))[0], []);
