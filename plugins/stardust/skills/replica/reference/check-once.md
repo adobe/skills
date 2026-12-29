@@ -175,7 +175,7 @@ script; a picture in its place fails. Where the live page stands still for a vis
 (`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
-A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
+Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
 
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
 Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the first box that

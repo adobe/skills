@@ -4,7 +4,8 @@
  *
  * What counts: a canvas (2D or WebGL, also in a shadow root) and an element with a CSS or script animation without an end. Each is photographed twice, a second
  * apart, before the page is frozen for its picture; one that changes too little gets a second pair, three seconds apart. All of it is judged on the cells in which
- * something is drawn: those that change when the element is hidden.
+ * a visitor sees it: those that change when the element is hidden, and over which nothing solid lies. For these pictures only the drawing is shown, with what stands
+ * behind it (aloneInPage): a card in front that changes, or a second drawing, is not its movement. The same on both sides.
  *   live record:  moves [{ name, kind: 'canvas' | 'animation', at: [x, y, w, h], cells, gap, share, fields, moves, colours: [[r, g, b] × 16] × moments, own, still? }]
  *                 cells = the drawn ones, as a hex string; share = the part of them that changed; fields = in how many of the 4 × 4 fields; own = how far the live
  *                 moments lie apart in colour. still (canvas that moves only) = { at, stands, full, replaced, why } from one more load that asks for less motion
@@ -48,11 +49,13 @@ export function drawingsNow({ animations = true, keep = true } = {}) {
   for (const e of all.sort((a, b) => (b.localName === 'canvas') - (a.localName === 'canvas'))) {
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.localName === 'canvas') continue; if (!e.checkVisibility({ visibilityProperty: true })) continue;
     const where = place(e); const { at } = where; const [x, y, w, h] = at; if (w <= 20 || h <= 20 || w * h < 2500 || y + h <= 0) continue;
-    // one inside another counts once
-    if (found.some((f) => { const [u, v, p, q] = f.at; const both = Math.max(0, Math.min(x + w, u + p) - Math.max(x, u)) * Math.max(0, Math.min(y + h, v + q) - Math.max(y, v)); return both >= 0.8 * Math.min(w * h, p * q) && (f.kind === 'animation' || e.localName !== 'canvas'); })) continue;
-    found.push({ e, name: name(e) + (e.localName !== 'canvas' && endless.get(e) ? ` (${endless.get(e)})` : ''), kind: e.localName === 'canvas' ? 'canvas' : 'animation', ...where });
+    // two of a kind that lie on each other are one drawing, and a part of an animation, or what holds a canvas, belongs to it. What only lies on another is a drawing of its own
+    const kind = e.localName === 'canvas' ? 'canvas' : 'animation'; const holds = (a, b) => { for (let p = b; p; p = up(p)) if (p === a) return true; return false; };
+    const on = found.map((f) => { const [u, v, p, q] = f.at; const both = Math.max(0, Math.min(x + w, u + p) - Math.max(x, u)) * Math.max(0, Math.min(y + h, v + q) - Math.max(y, v)); return { f, same: f.kind === kind && both >= 0.8 * Math.max(w * h, p * q), part: both >= 0.8 * Math.min(w * h, p * q) && f.all.some((o) => holds(o, e) || holds(e, o)) }; });
+    if (on.some((o) => o.part)) continue; const twin = on.find((o) => o.same); if (twin) { twin.f.all.push(e); continue; }
+    found.push({ all: [e], name: name(e) + (e.localName !== 'canvas' && endless.get(e) ? ` (${endless.get(e)})` : ''), kind, ...where });
   }
-  if (keep) { window.__sdMoves = found.map((f) => f.e); window.__sdPlace = place; } return found.map(({ e, ...f }) => f);
+  if (keep) { delete window.__sdOurs; window.__sdMoves = found.map((f) => f.all); window.__sdPlace = place; } return found.map(({ all: _, ...f }) => f);
 }
 /** Runs IN THE PAGE, once it is frozen: an animation without an end is shown at its start, on both sides. Frozen where it was, it stood at another moment in every load. One that began before the page (a negative delay) keeps that. */
 export function endlessAtStart() {
@@ -64,12 +67,73 @@ export function endlessAtStart() {
   return n;
 }
 /** Runs IN THE PAGE: where the drawings of these numbers are now. */
-export const placesNow = (which) => which.map((i) => window.__sdPlace(window.__sdMoves[i]).at);
-/** Runs IN THE PAGE: hides the drawings of these numbers, or shows them again. */
-export function hideDrawings({ which, hide }) {
-  for (const i of which) { const e = window.__sdMoves[i]; for (const [k, v] of [['transition', 'none'], ['visibility', 'hidden']]) { const had = `__sd_${k}`; if (hide) { e[had] = [e.style.getPropertyValue(k), e.style.getPropertyPriority(k)]; e.style.setProperty(k, v, 'important'); } else if (e[had]) { if (e[had][0]) e.style.setProperty(k, ...e[had]); else e.style.removeProperty(k); delete e[had]; } } }
+export const placesNow = (which) => which.map((i) => window.__sdPlace(window.__sdMoves[i][0]).at);
+/** Runs IN THE PAGE: hides the drawings of these numbers, or shows them again. `all`: each part of them, for alone (aloneInPage) each was shown by itself. */
+export function hideDrawings({ which, hide, all = false }) {
+  const tree = (e) => [e, ...[...e.children, ...(e.shadowRoot ? e.shadowRoot.children : [])].flatMap(tree)];
+  const parts = which.flatMap((i) => window.__sdMoves[i] || []).flatMap((x) => (all ? tree(x) : [x])).filter((e) => e.style);
+  // shown again first, and only then may it have its transitions back: else it would fade in, and the page would hear of it
+  for (const [k, v] of hide ? [['transition', 'none'], ['visibility', 'hidden']] : [['visibility'], ['transition']]) {
+    const had = `__sd_${k}`; for (const e of parts) if (hide) { e[had] = [e.style.getPropertyValue(k), e.style.getPropertyPriority(k)]; e.style.setProperty(k, v, 'important'); } else if (e[had]) { if (e[had][0]) e.style.setProperty(k, ...e[had]); else e.style.removeProperty(k); delete e[had]; if (!e.getAttribute('style')) e.removeAttribute('style'); }
+    for (const e of parts) void getComputedStyle(e).visibility;
+  }
+}
+/**
+ * Runs IN THE PAGE: shows nothing but the drawings of `list` ([{ i, box in the window }]) and what stands behind them, or all of it again (null). An empty list shows nothing.
+ * What stands behind: their parents, and what the browser finds under them, but nothing that moves by itself. → for each, the numbers of the cells over which something solid lies.
+ * The page hears nothing of it: no attribute but `style` is touched and given back as it was, no transition starts, and what has the focus keeps it (it is only not drawn).
+ */
+export function aloneInPage({ list, cell }) {
+  const roots = [document]; for (const r of roots) for (const e of r.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot); const up = (e) => e.assignedSlot || e.parentElement || (e.getRootNode().host ?? null);
+  const adopt = (css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet]; return () => { for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets].filter((x) => x !== sheet); }; };
+  const was = window.__sdAlone; const back = () => { for (const [e, all] of was.set) { for (const [k, v, p] of all) if (v) e.style.setProperty(k, v, p); else e.style.removeProperty(k); if (!e.getAttribute('style')) e.removeAttribute('style'); } };
+  if (was) { const calm = adopt('*,*::before,*::after{transition:none!important}'); was.drop(); back(); delete window.__sdAlone; void document.documentElement.offsetWidth; if (!list) { calm(); return {}; } calm(); }
+  if (!list) return {};
+  const endless = new Set(roots.flatMap((r) => (r.getAnimations ? r.getAnimations() : [])).filter((a) => a.playState === 'running' && !Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.effect.target));
+  const moves = (e) => { for (let p = e; p; p = up(p)) if (endless.has(p)) return true; return /^(canvas|video|iframe)$/.test(e.localName); };
+  const solids = new Map(); const solid = (e) => { if (!solids.has(e)) { const c = getComputedStyle(e); const m = c.backgroundColor.match(/[\d.]+/g) || []; let o = 1; for (let p = e; p; p = up(p)) o *= Number(getComputedStyle(p).opacity); solids.set(e, o > 0.95 && (/^(img|video|iframe)$/.test(e.localName) || (m.length === 3 || Number(m[3]) > 0.95))); } return solids.get(e); };
+  const show = new Set(); const covered = {}; const probe = adopt('*{pointer-events:auto!important}');
+  for (const { i, box: [x, y, w, h] } of list) {
+    const own = window.__sdMoves[i]; const behind = new Set(); const front = new Set(); const over = []; const cols = Math.max(1, Math.ceil(w / cell)); const rows = Math.max(1, Math.ceil(h / cell)); const mine = (e) => own.some((o) => o === e || o.contains(e));
+    const parents = new Set(); for (const o of own) for (let p = up(o); p; p = up(p)) parents.add(p);
+    for (let r = 0; r < rows; r += 1) for (let c = 0; c < cols; c += 1) {
+      const px = Math.min(x + w - 1, x + (c + 0.5) * cell); const py = Math.min(y + h - 1, y + (r + 0.5) * cell); let hid = false;
+      for (let root = own[0].getRootNode(); root; root = root.host ? root.host.getRootNode() : null) {
+        const stack = root.elementsFromPoint(px, py); const at = stack.findIndex((e) => mine(e) || own.some((o) => { for (let p = o; p; p = p.getRootNode().host) if (p === e) return true; return false; })); if (at < 0) continue;
+        for (const e of stack.slice(0, at)) { front.add(e); if (!parents.has(e) && solid(e)) hid = true; } for (const e of stack.slice(at)) if (!mine(e)) behind.add(e);
+      }
+      if (hid) over.push(r * cols + c);
+    }
+    covered[i] = over; for (const e of behind) if (!front.has(e) && !moves(e)) show.add(e); for (const e of parents) show.add(e);
+    const tree = (e) => { if (getComputedStyle(e).visibility === 'visible') show.add(e); for (const k of [...e.children, ...(e.shadowRoot ? e.shadowRoot.children : [])]) tree(k); }; own.forEach(tree);
+  }
+  probe(); const set = []; const put = (e, all) => { if (!e.style) return; set.push([e, all.map(([k]) => [k, e.style.getPropertyValue(k), e.style.getPropertyPriority(k)])]); for (const [k, v] of all) e.style.setProperty(k, v, 'important'); };
+  let on = document.activeElement; while (on && on.shadowRoot && on.shadowRoot.activeElement) on = on.shadowRoot.activeElement; const seen = [...show].filter((e) => getComputedStyle(e).visibility === 'visible');
+  window.__sdAlone = { set, drop: adopt('*,*::before,*::after{transition:none!important}*{visibility:hidden!important}') }; if (on && on !== document.body && !show.has(on)) put(on, [['visibility', 'visible'], ['opacity', '0']]); for (const e of seen) put(e, [['visibility', 'visible']]); return covered;
+}
+/**
+ * Runs IN THE PAGE of ours: what draws at each of these places. `list` = [{ i, at, own }]: own = the number of the drawing of ours that is like the live one; null = none is: then all that
+ * moves there, by an animation, a script or as a film. `others` = the places of the other live drawings: what stands there is one of those. → how many elements that are
+ */
+export async function drawersNow({ list, others }) {
+  const mine = (window.__sdOurs ??= window.__sdMoves); const out = {}; const loose = list.filter((l) => l.own === null); window.__sdMoves = window.__sdMoves === mine ? [] : window.__sdMoves; for (const l of list) if (l.own !== null) window.__sdMoves[l.i] = mine[l.own];
+  if (loose.length) {
+    const roots = [document]; for (const r of roots) for (const e of r.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot); const all = roots.flatMap((r) => [...r.querySelectorAll('*')]).filter((e) => !/^(script|style|link|meta|title|head|html|body)$/.test(e.localName));
+    const where = (e) => { const b = e.getBoundingClientRect(); return [b.left + scrollX, b.top + scrollY, b.width, b.height]; }; const part = ([x, y, w, h], [u, v, p, q]) => (Math.max(0, Math.min(x + w, u + p) - Math.max(x, u)) * Math.max(0, Math.min(y + h, v + q) - Math.max(y, v))) / Math.max(1, Math.min(w * h, p * q));
+    const like = ([x, y, w, h], [u, v, p, q]) => Math.abs(x - u) <= 0.1 * w + 4 && Math.abs(y - v) <= 200 && Math.abs(p - w) <= 0.2 * w && Math.abs(q - h) <= 0.2 * h;
+    const near = all.filter((e) => { const b = where(e); return b[2] * b[3] >= 100 && loose.some((l) => part(l.at, b) >= 0.5) && e.checkVisibility({ visibilityProperty: true }); });
+    const state = (e) => { const c = getComputedStyle(e); return `${where(e).map((v) => v.toFixed(1))} ${c.transform} ${c.translate} ${c.rotate} ${c.scale} ${c.opacity} ${c.filter} ${c.clipPath} ${c.backgroundPosition} ${c.backgroundImage} ${e.ownerSVGElement ? [...e.attributes].map((a) => a.value) : ''}`; };
+    const before = near.map(state); await new Promise((ok) => { setTimeout(ok, 400); }); const moving = near.filter((e, k) => state(e) !== before[k] || e.localName === 'canvas' || (e.localName === 'video' && !e.paused));
+    for (const l of loose) window.__sdMoves[l.i] = moving.filter((e) => part(l.at, where(e)) >= 0.5 && !others.some((o) => o.i !== l.i && like(o.at, where(e))));
+  }
+  for (const l of list) out[l.i] = window.__sdMoves[l.i].length; return out;
 }
 
+/** Those of one window that lie on each other are photographed one after the other: each round shows one of them. Pure. */
+export function roundsOf(which, box) {
+  const out = []; const on = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  for (const i of which) { const r = out.find((l) => l.every((k) => !on(box.get(k), box.get(i)))); if (r) r.push(i); else out.push([i]); } return out;
+}
 /** The areas that fit into one window, together: → [{ from: scroll position, which: [numbers] }]. A canvas outside the window does not draw. What is fixed in the window is looked at where the page begins. Pure. */
 export function windowsOf(areas, vh) {
   const out = []; const fixed = areas.flatMap((a, i) => (a.fixed ? [i] : [])); if (fixed.length) out.push({ from: 0, which: fixed }); const order = areas.map((a, i) => [a.at, i]).filter(([, i]) => !areas[i].fixed).sort((a, b) => a[0][1] - b[0][1]);
@@ -116,45 +180,71 @@ export function lower(at, ours) {
 }
 
 const settle = (page, to) => page.evaluate(async (y) => { window.scrollTo({ top: y, behavior: 'instant' }); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 500); }); return window.scrollY; }, to);
+/** Only these drawings from here on, or the whole page again (null). */
+const stage = async (page, list) => { const over = await page.evaluate(aloneInPage, { list, cell: CELL }); await page.waitForTimeout(100); return over; };
+/** Whatever happens in between, the page is shown whole again. */
+const whole = async (page, fn) => { try { return await fn(); } catch (e) { const n = await page.evaluate(() => (window.__sdMoves || []).length).catch(() => 0); await page.evaluate(hideDrawings, { which: Array.from({ length: n }, (_, i) => i), hide: false, all: true }).catch(() => {}); await page.evaluate(aloneInPage, { list: null }).catch(() => {}); throw e; } };
 const drawing = async (page) => { await page.waitForTimeout(600); }; // it starts to draw when it comes into view
 /** Photographs the open page at moments counted from the first: `shot` → { width, height, data }. */
 function camera(shot) { let since = 0; return { async at(ms, page) { const wait = since ? since + ms - Date.now() : 0; if (wait > 0) await page.waitForTimeout(wait); const start = Date.now(); const p = await shot(); if (!since) since = start; return p; } }; }
 
 /** The live side, before the page is frozen. → what the record keeps as `moves`; [] = nothing on it moves by itself or could. */
-export async function measureDrawings(page, { shot, vh, animations = true, alive = () => {} }) {
+export const measureDrawings = (page, how) => whole(page, () => drawingsOf(page, how));
+async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} }) {
   await settle(page, 0); const areas = await page.evaluate(drawingsNow, { animations }); const out = [];
   for (const { from, which } of windowsOf(areas, vh)) {
-    const scroll = await settle(page, from); await drawing(page); const cam = camera(shot); alive();
-    const p = [await cam.at(0, page), await cam.at(FIRST, page)]; const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, p[0])]));
-    const seen = which.filter((i) => box.get(i)[2] > CELL && box.get(i)[3] > CELL); const early = new Map(seen.map((i) => [i, changedCells(p[0], p[1], box.get(i))]));
-    if (!seen.length) continue; const all = (i) => new Uint8Array(early.get(i).length).fill(1); const enough = (m) => m.share >= LIVE_SHARE && m.fields >= LIVE_FIELDS;
-    if (seen.some((i) => areas[i].kind === 'canvas' || !enough(movedBy(early.get(i), all(i), box.get(i))))) p.push(await cam.at(LAST, page)); const end = p.at(-1); const late = new Map(seen.map((i) => [i, changedCells(p[1], end, box.get(i))])); alive();
-    await page.evaluate(hideDrawings, { which: seen, hide: true }); await page.waitForTimeout(100); const without = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false });
-    for (const i of seen) {
-      const b = box.get(i); const drawn = changedCells(end, without, b); const own = count(drawn); for (let k = 0; k < drawn.length; k += 1) if (early.get(i)[k] || late.get(i)[k]) drawn[k] = 1; // what passed there
-      if (!count(drawn)) continue; let gap = 1; let by = movedBy(early.get(i), drawn, b);
-      if (!enough(by) && p.length > 2) { gap = 3; by = movedBy(late.get(i), drawn, b); }
-      const colours = p.map((x) => coloursOf(x, b, drawn)); const at = [b[0], b[1] + scroll, b[2], b[3]];
-      out.push({ ...areas[i], n: i, at, cells: packed(drawn), drawn: own, gap, ...by, moves: enough(by), colours, own: Math.max(...colours.flatMap((x, k) => colours.slice(k + 1).map((y) => apart(x, y)))) });
+    const scroll = await settle(page, from); await drawing(page); alive(); const first = await shot(); const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, first)]));
+    for (const seen of roundsOf(which.filter((i) => box.get(i)[2] > CELL && box.get(i)[3] > CELL), box)) {
+      const over = await stage(page, seen.map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)]; alive();
+      const early = new Map(seen.map((i) => [i, changedCells(p[0], p[1], box.get(i))])); const all = (i) => new Uint8Array(early.get(i).length).fill(1); const enough = (m) => m.share >= LIVE_SHARE && m.fields >= LIVE_FIELDS;
+      if (seen.some((i) => areas[i].kind === 'canvas' || !enough(movedBy(early.get(i), all(i), box.get(i))))) p.push(await cam.at(LAST, page)); const end = p.at(-1); const late = new Map(seen.map((i) => [i, changedCells(p[1], end, box.get(i))])); alive();
+      await page.evaluate(hideDrawings, { which: seen, hide: true, all: true }); await page.waitForTimeout(100); const blank = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false, all: true });
+      await stage(page, null); const full = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: true }); await page.waitForTimeout(100); const without = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false });
+      for (const i of seen) {
+        const b = box.get(i); const drawn = changedCells(end, blank, b); const shows = changedCells(full, without, b); const solid = new Set(over[i]);
+        for (let k = 0; k < drawn.length; k += 1) if (solid.has(k) || (drawn[k] && !shows[k])) { drawn[k] = 0; early.get(i)[k] = 0; late.get(i)[k] = 0; } // a visitor does not see it there
+        const own = count(drawn); for (let k = 0; k < drawn.length; k += 1) if (early.get(i)[k] || late.get(i)[k]) drawn[k] = 1; // what passed there
+        if (!count(drawn)) continue; let gap = 1; let by = movedBy(early.get(i), drawn, b);
+        if (!enough(by) && p.length > 2) { gap = 3; by = movedBy(late.get(i), drawn, b); }
+        const colours = p.map((x) => coloursOf(x, b, drawn)); const at = [b[0], b[1] + scroll, b[2], b[3]];
+        out.push({ ...areas[i], n: i, at, cells: packed(drawn), drawn: own, gap, ...by, moves: enough(by), colours, own: Math.max(...colours.flatMap((x, k) => colours.slice(k + 1).map((y) => apart(x, y)))) });
+      }
     }
   }
   return out;
 }
 
+/** The number of the drawing of ours that is like the live one, one of its kind before another; null where none is. Pure. */
+export function alike(live, ours) {
+  const [x, y, w, h] = live.at; const like = (ours || []).map((o, i) => [o, i]).filter(([{ at: [u, v, p, q] }]) => Math.abs(u - x) <= 0.1 * w + 4 && Math.abs(p - w) <= 0.2 * w && Math.abs(q - h) <= 0.2 * h && Math.abs(v - y) <= NEAR);
+  like.sort(([a], [b]) => (b.kind === live.kind) - (a.kind === live.kind) || Math.abs(a.at[1] - y) - Math.abs(b.at[1] - y)); return like.length ? like[0][1] : null;
+}
 /** One look at ours: does it move at the places where the live page does, and through the same colours? `live` = the live ones that do. */
-async function lookOnce(page, live, { shot, vh, alive }) {
-  const ours = await page.evaluate(drawingsNow, { keep: false }); const areas = live.map((a) => ({ at: [a.at[0], a.at[1] + (a.fixed ? 0 : lower(a.at, ours)), a.at[2], a.at[3]], fixed: a.fixed })); const out = [];
-  for (const { from, which } of windowsOf(areas, vh)) {
-    const scroll = await settle(page, from); await drawing(page); const cam = camera(shot); alive(); const p = [await cam.at(0, page), await cam.at(FIRST, page)];
-    if (which.some((i) => live[i].gap === 3)) p.push(await cam.at(LAST, page));
-    const look = new Map(which.map((i) => { const b = inWindow(areas[i].at, scroll, p[0]); const a = live[i]; const [w, h] = [a.at[2], a.at[3]]; const [c, r] = size([0, 0, w, h]); const drawn = unpacked(a.cells, c * r); const fits = b[2] === w && b[3] === h; return [i, { a, b, drawn, fits, distance: Infinity }]; }));
-    const near = (img) => { let open = false; for (const l of look.values()) { if (!l.fits || l.a.kind !== 'canvas') continue; const c = coloursOf(img, l.b, l.drawn); l.distance = Math.min(l.distance, ...l.a.colours.map((x) => apart(x, c))); if (l.distance > colourLimit(l.a.own, l.a.gap)) open = true; } return open; };
-    let open = false; for (const x of p) open = near(x);
-    for (const end = Date.now() + SEARCH_MS; open && Date.now() < end;) { await page.waitForTimeout(SEARCH_STEP); open = near(await shot()); alive(); }
-    for (const [i, l] of look) {
-      if (!l.fits) { out[i] = { at: areas[i].at, share: 0, fields: 0, moved: false, ...(l.a.kind === 'canvas' ? { distance: null, limit: colourLimit(l.a.own, l.a.gap), colour: false } : {}) }; continue; }
-      const by = movedBy(l.a.gap === 3 ? changedCells(p[1], p[2], l.b) : changedCells(p[0], p[1], l.b), l.drawn, l.b);
-      out[i] = { at: areas[i].at, ...by, moved: movesEnough(l.a, by), ...(l.a.kind === 'canvas' ? { distance: l.distance, limit: colourLimit(l.a.own, l.a.gap), colour: l.distance <= colourLimit(l.a.own, l.a.gap) } : {}) };
+/** `every`: all live ones, also those this look does not ask for: what is one of them is not another. */
+const lookOnce = (page, live, how) => whole(page, () => looked(page, live, how));
+async function looked(page, live, { shot, vh, alive, every = live }) {
+  const ours = await page.evaluate(drawingsNow, {}); const own = live.map((a) => alike(a, ours)); const areas = live.map((a, i) => ({ at: [a.at[0], a.at[1] + (a.fixed || own[i] === null ? 0 : ours[own[i]].at[1] - a.at[1]), a.at[2], a.at[3]], fixed: a.fixed })); const out = [];
+  for (const { from, which: here } of windowsOf(areas, vh)) {
+    const scroll = await settle(page, from); await drawing(page); alive(); const img = await shot(); const box = new Map(here.map((i) => [i, inWindow(areas[i].at, scroll, img)])); const others = every.map((a) => ({ i: live.indexOf(a), at: a.at }));
+    for (const which of roundsOf(here, box)) {
+      const found = await page.evaluate(drawersNow, { list: which.map((i) => ({ i, at: areas[i].at, own: own[i] })), others });
+      await stage(page, which.filter((i) => found[i]).map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)];
+      if (which.some((i) => live[i].gap === 3)) p.push(await cam.at(LAST, page));
+      const look = new Map(which.map((i) => { const b = box.get(i); const a = live[i]; const [w, h] = [a.at[2], a.at[3]]; const [c, r] = size([0, 0, w, h]); const drawn = unpacked(a.cells, c * r); const fits = b[2] === w && b[3] === h; return [i, { a, b, drawn, fits, distance: Infinity }]; }));
+      for (const l of look.values()) l.by = l.fits ? movedBy(l.a.gap === 3 ? changedCells(p[1], p[2], l.b) : changedCells(p[0], p[1], l.b), l.drawn, l.b) : null;
+      const near = (x) => { // no moment is looked for of one that does not move: that is its fault already
+        let open = false; for (const [i, l] of look) { if (!l.fits || !found[i] || l.a.kind !== 'canvas') continue; const c = coloursOf(x, l.b, l.drawn); l.distance = Math.min(l.distance, ...l.a.colours.map((y) => apart(y, c))); if (l.distance > colourLimit(l.a.own, l.a.gap) && movesEnough(l.a, l.by)) open = true; } return open; };
+      let open = false; for (const x of p) open = near(x);
+      for (const end = Date.now() + SEARCH_MS; open && Date.now() < end;) { await page.waitForTimeout(SEARCH_STEP); open = near(await shot()); alive(); }
+      await stage(page, null);
+      for (const [i, l] of look) {
+        const canvas = l.a.kind === 'canvas'; const limit = colourLimit(l.a.own, l.a.gap); const none = { at: areas[i].at, share: 0, fields: 0, moved: false };
+        if (!l.fits || !found[i]) { out[i] = { ...none, ...(canvas ? { distance: null, limit, colour: l.fits } : {}) }; continue; } // nothing there that could move: that is what is said, not its colours
+        const { by } = l; const colour = l.distance <= limit;
+        // nothing of ours is like it, and what moves there has not its colours: it is something else
+        if (canvas && own[i] === null && !colour) { out[i] = { ...none, distance: l.distance, limit, colour }; continue; }
+        out[i] = { at: areas[i].at, ...by, moved: movesEnough(l.a, by), ...(canvas ? { distance: l.distance, limit, colour } : {}) };
+      }
     }
   }
   return out;
@@ -165,7 +255,7 @@ export const either = (a, b) => a.map((x, i) => { const y = b[i]; if (!y) return
 export async function measureOurs(page, live, { shot, vh, alive = () => {}, again }) {
   const list = live.filter((a) => a.moves); if (!list.length) return []; const first = await lookOnce(page, list, { shot, vh, alive });
   const bad = first.map((x, i) => (x.moved && x.colour !== false ? -1 : i)).filter((i) => i >= 0); if (!bad.length) return first;
-  const other = await again(); try { const second = await lookOnce(other.page, bad.map((i) => list[i]), { shot: other.shot, vh, alive }); const out = [...first]; bad.forEach((i, k) => { [out[i]] = either([first[i]], [second[k]]); }); return out; } finally { await other.close(); }
+  const other = await again(); try { const second = await lookOnce(other.page, bad.map((i) => list[i]), { shot: other.shot, vh, alive, every: list }); const out = [...first]; bad.forEach((i, k) => { [out[i]] = either([first[i]], [second[k]]); }); return out; } finally { await other.close(); }
 }
 /** A page of ours at a width where nothing is asked: it is taken to the same places, so that both sides have been there equally often. */
 export async function visit(page, live, vh) { for (const { from } of windowsOf(live, vh)) { await settle(page, from); await drawing(page); } }
