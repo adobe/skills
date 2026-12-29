@@ -2,16 +2,16 @@
 /* eslint-disable no-console, max-len */
 /** own-page.mjs: did a sister site on the same server answer for this page? Pure, but for the record in a folder.   node test/own-page.test.mjs */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.STARDUST_OTHER_SITE_MS = '40';
-const { TRIES, differ, loadAgain, namesOwn, oddOnes, otherHost, otherSiteLines, record, saidInDom, saidInHtml, savedPages } = await import('../own-page.mjs');
+const { TRIES, differ, dropSaved, loadAgain, namesOwn, oddOnes, otherHost, otherSiteLines, record, refused, saidInDom, saidInHtml, savedPages } = await import('../own-page.mjs');
 let failed = 0; const check = async (n, f) => { try { await f(); console.log(`✓ ${n}`); } catch (e) { failed += 1; console.log(`✗ ${n}\n  ${e.message}`); } };
 const AT = 'https://www.garden.example/a'; const SISTER = 'shop.example';
 const html = ({ og, canonical = AT, title = 'A', body = '' } = {}) => `<!doctype html><html><head>${og ? `<meta content='${og}' property="og:url">` : ''}<link href="${canonical}" rel="canonical"><title>${title}</title></head><body>${body}</body></html>`;
-const say = (x) => saidInHtml(html(x));
+const say = (x) => saidInHtml(html(x)); const far = say({ og: `https://${SISTER}/a`, canonical: `https://${SISTER}/a` });
 
 await check('the host a page names: www makes no difference, one of both marks is enough, a page without them says nothing', () => {
   assert.equal(otherHost(say(), AT), null); assert.equal(otherHost(say({ canonical: 'http://garden.example/' }), AT), null); assert.equal(otherHost(say({ og: `https://${SISTER}/a` }), AT), SISTER); assert.equal(otherHost(say({ canonical: `https://www.${SISTER}/a` }), AT), SISTER);
@@ -37,12 +37,20 @@ await check('loaded again one at a time, three times at most, never sooner than 
 });
 const dir = mkdtempSync(join(tmpdir(), 'own-page-'));
 await check('a page that rightly names another host needs three loads that name the same one, and a reason in words', () => {
-  const r = record(dir); const row = (host, reason) => ({ otherHost: { host, reason } }); const why = 'the source links to the shop'; assert.equal(r.accepted(row(SISTER, why), 'a', SISTER), null, 'never loaded again');
-  r.put('a', 1440, { url: AT, host: SISTER, tries: [SISTER, 'third.example', SISTER], open: true }); assert.equal(r.accepted(row(SISTER, why), 'a', SISTER), null, 'not the same one each time');
+  const r = record(dir); const row = (host, reason) => ({ otherHost: { host, reason } }); const why = 'the source links to the shop'; assert.equal(r.accepted(row(SISTER, why), 'a', SISTER, far, AT), null, 'never loaded again');
+  r.put('a', 1440, { url: AT, host: SISTER, tries: [SISTER, 'third.example', SISTER], open: true }); assert.equal(r.accepted(row(SISTER, why), 'a', SISTER, far, AT), null, 'not the same one each time');
   r.put('a', 1440, { url: AT, host: SISTER, tries: Array(TRIES).fill(SISTER), open: true }); assert.equal(r.rows().length, 1);
-  for (const x of [null, {}, row(SISTER), row(SISTER, 'ok'), row('third.example', why)]) assert.equal(r.accepted(x, 'a', SISTER), null); assert.equal(r.accepted(row(SISTER, why), 'b', SISTER), null); assert.equal(r.accepted(row(`www.${SISTER}`, why), 'a', SISTER).kept, why);
+  for (const x of [null, {}, row(SISTER), row(SISTER, 'ok'), row('third.example', why)]) assert.equal(r.accepted(x, 'a', SISTER, far, AT), null); assert.equal(r.accepted(row(SISTER, why), 'b', SISTER, far, AT), null); assert.equal(r.accepted(row(`www.${SISTER}`, why), 'a', SISTER, far, AT).kept, why);
   const w = (width, reason) => r.meant({ otherWords: { width, reason } }, 360); assert.equal(w(360, why), why); assert.equal(w(768, why), null); assert.equal(w(360, 'ok'), null); assert.equal(r.meant({}, 360), null);
   r.put('a', '1440', null); assert.deepEqual(r.rows(), []);
+});
+await check('no reason counts for a page that names the asked host itself, in one of its two marks: it is refused, and what was kept so is dropped', () => {
+  const row = { slug: 'about', url: AT, otherHost: { host: SISTER, reason: 'one CMS serves both of them' } }; const tries = Array(TRIES).fill(SISTER); const at = mkdtempSync(join(tmpdir(), 'own-page-kept-')); const r = record(at); r.put('about', 'saved', { url: AT, host: SISTER, tries, kept: 'one CMS serves both of them' });
+  const wrong = [say({ og: `https://${SISTER}/a` }), say({ og: AT, canonical: `https://${SISTER}/a` }), say({ og: `https://${SISTER}/a`, canonical: '/a' })]; for (const x of wrong) { assert.equal(r.accepted(row, 'about', SISTER, x, AT), null); assert.match(refused(row, SISTER, x, AT), /refused: the page itself names garden\.example .* asked for again/); }
+  for (const x of [far, say({ og: `https://${SISTER}/a`, canonical: '' })]) { assert.equal(r.accepted(row, 'about', SISTER, x, AT).kept, 'one CMS serves both of them'); assert.equal(refused(row, SISTER, x, AT), null); } assert.equal(refused({}, SISTER, wrong[0], AT), null);
+  mkdirSync(join(at, 'pages')); const put = (slug, x) => { for (const e of ['html', 'json']) writeFileSync(join(at, `pages/${slug}.${e}`), html(x)); }; put('about', { og: `https://${SISTER}/a` }); put('b', {}); put('c', {}); const saved = savedPages(join(at, 'pages'));
+  assert.deepEqual(dropSaved(at, saved, [row], AT, () => true), []); assert.deepEqual(dropSaved(at, saved, [row], AT).map((x) => [x.slug, x.url, x.host, !!x.why]), [['about', AT, SISTER, true]]); assert.deepEqual(readdirSync(join(at, 'pages')).sort(), ['b.html', 'b.json', 'c.html', 'c.json']); assert.ok(!saved.has('about')); assert.deepEqual(r.rows(), [{ slug: 'about', at: 'saved', url: AT, host: SISTER, tries: [], open: true }]);
+  put('about', { og: `https://${SISTER}/a`, canonical: `https://${SISTER}/a` }); r.put('about', 'saved', { url: AT, host: SISTER, tries, kept: 'its shop page' }); assert.deepEqual(dropSaved(at, savedPages(join(at, 'pages')), [row], AT), []); rmSync(at, { recursive: true, force: true });
 });
 await check('close-run: what is not captured is open, once for all its widths; what is kept or says two things is only named', () => {
   const tries = Array(TRIES).fill(SISTER); const l = otherSiteLines([{ slug: 'a', at: 360, url: AT, host: SISTER, tries, open: true }, { slug: 'a', at: 'saved', url: AT, host: SISTER, tries, open: true }, { slug: 'b', at: 360, url: AT, host: SISTER, tries, kept: 'its own shop page' }, { slug: 'c', at: 'saved', url: AT, words: { here: ['a@x.example'], there: ['b@x.example'] } }, { slug: 'd', at: 2560, url: AT, open: true, words: { here: ['a@x.example'], there: ['b@x.example'] } }]);

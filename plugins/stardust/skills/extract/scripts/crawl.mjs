@@ -166,8 +166,9 @@
  *                                  above), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (above)
  *                                  (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
- * A page that names another host (canonical, og:url) than the site's others came from a sister site on the same server: loaded again after all others, three times at most and two
- * minutes apart; when it stays, its files go, it is a crawl.failures row (OtherSite) and a row of <out>/other-site.json. A page that rightly does: `otherHost` in its state.json row.
+ * A page that names another host (canonical, og:url) than the site's others came from a sister site on the same server: loaded again after all others, three times at most and five
+ * minutes apart; when it stays, its files go, it is a crawl.failures row (OtherSite) and a row of <out>/other-site.json. Only for a page that lives on the other site, and names no
+ * other: `otherHost` in its state.json row.
  * Every url is classified at capture time (redirect, AuthWall, SoftNotFound): playwright-recipe.md § Response validation.
  * Not captured here: page images and videos (recorded as URLs under `media`, never downloaded),
  * stylesheets, font files, the logo and the rest of the brand surface — those belong to the
@@ -2160,10 +2161,16 @@ async function main() {
     for (const [idx, r] of results.entries()) {
       if (!r) continue;
       const host = sure ? other(r.slug) : null;
-      const kept = host && record.accepted(rows.find((p) => p && p.slug === r.slug), r.slug, host);
+      const page = host && own.saidInHtml(readFileSync(path.join(outPages, `${r.slug}.html`), 'utf8'));
+      const row = rows.find((p) => p && p.slug === r.slug);
+      const kept = host && record.accepted(row, r.slug, host, page, r.url);
+      if (host && own.refused(row, host, page, r.url)) console.log(`[crawl] ${r.slug}: ${own.refused(row, host, page, r.url)}`);
       if (!host || kept) record.put(r.slug, 'saved', kept || null);
       else waiting.push({ idx, slug: r.slug, url: r.url, host, at: r.at, tries: [] });
     }
+    // pages of an earlier crawl that may not be used: not in this run's list, so only named
+    const mine = new Set(results.filter(Boolean).map((r) => r.slug));
+    for (const x of own.dropSaved(args.out, own.savedPages(outPages), rows, args.url, (slug) => mine.has(slug))) console.log(`NOW: the saved page ${x.slug} was a page of ${x.host} and is removed: do not take its content from it. Crawl it again: --pages ${x.url}${x.why ? `. ${x.why}` : ''}`);
     const drop = (x) => {
       for (const k of ['degraded', 'slashRetries', 'failures']) if (log.crawl[k]) log.crawl[k] = log.crawl[k].filter((d) => d.slug !== x.slug);
       results[x.idx] = null;

@@ -126,8 +126,9 @@ at most, until the widths agree. It names each capture it replaced, `summary.md`
 
 **A server that holds several sites** answers now and then with a sister site's page: nearly the same words, other colours, another
 address in `canonical` or `og:url`. The crawl and `freeze` ask for such a page again after all others, three times, five minutes apart, and
-never use it. A `NOW` line says when only that is left: go on with the other pages, do not wait for it. One that stays wrong is not captured and `close-run.mjs` names it as open: start the crawl for it and `freeze` once more before
-the report. A page that rightly names another host (all three loads named the same one) is used when its row in `state.json` says why:
+never use it. A `NOW` line says when only that is left: go on with the other pages, do not wait for it. One that stays wrong is not captured:
+start the crawl for it and `freeze` once more before the report, then report it as open, which is no fault of yours or of the page. The one
+exception is a page that lives on the other site and the source links to it, so that nothing in it names the asked host. Its row in `state.json` says why:
 `"otherHost": { "host": "shop.example.com", "reason": "the shop's own page, the source links to it" }`, then the same command again.
 A width that says another title, e-mail address or phone number than most others is asked for again the same way. When it stays so, it is not
 captured either: the page is judged at its other widths and cannot pass. One that means it so: `"otherWords": { "width": 360, "reason":

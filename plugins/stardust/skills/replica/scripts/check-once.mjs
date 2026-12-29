@@ -525,10 +525,10 @@ const dropReference = (dir) => { for (const f of readdirSync(dir)) if (/^(baseli
  */
 async function sisterSites(o, state, pages, take) {
   const own = await ownPage(); const record = own.record(CURRENT); const rows = new Map((state.pages || []).map((p) => [p.slug, p])); const files = join(CURRENT, 'pages');
-  const saved = own.savedPages(files); const seen = new Map(); const asked = pages[0].url; const dirAt = (p, w) => (referenceOf(o, p.slug, w) || {}).dir;
+  const refusals = new Set(); const saved = own.savedPages(files); const seen = new Map(); const asked = pages[0].url; const dirAt = (p, w) => (referenceOf(o, p.slug, w) || {}).dir;
   const sure = () => own.namesOwn([...(saved.size ? saved : seen).values()], asked);
   const foreign = (p, w, dir) => {
-    const s = frozenSays(own, dir); if (!s) return null; seen.set(`${p.slug} ${w}`, s); const host = sure() ? own.otherHost(s, p.url) : null; const kept = host && record.accepted(rows.get(p.slug), p.slug, host); if (host && !kept) return host; if (kept || (record.of(p.slug, w) || {}).tries) record.put(p.slug, w, kept || null); return null;
+    const s = frozenSays(own, dir); if (!s) return null; seen.set(`${p.slug} ${w}`, s); const host = sure() ? own.otherHost(s, p.url) : null; const kept = host && record.accepted(rows.get(p.slug), p.slug, host, s, p.url); const no = own.refused(rows.get(p.slug), host, s, p.url); if (no && !refusals.has(p.slug)) { refusals.add(p.slug); console.log(`freeze ${p.slug}: ${no}`); } if (host && !kept) return host; if (kept || (record.of(p.slug, w) || {}).tries) record.put(p.slug, w, kept || null); return null;
   };
   const loadsOf = (p) => new Map(o.widths.map((w) => [w, dirAt(p, w)]).filter(([, d]) => d).map(([w, d]) => [w, frozenSays(own, d)]).filter(([, s]) => s));
   const said = (x) => ({ url: x.p.url, words: { here: x.words.here, there: x.words.there } }); const once = new Set(); const first = (p, at) => { const k = `${p.slug} ${at}`; const is = !once.has(k); once.add(k); return is; };
@@ -550,17 +550,21 @@ async function sisterSites(o, state, pages, take) {
     const { p, w, dir } = x; const aside = join(dir, 'again'); rmSync(aside, { recursive: true, force: true }); const r = await take(p, w, aside, { again: x.tries.length + 1 }); const s = r.code === 0 && frozenSays(own, aside); x.last = !!s && (!ACTION_WIDTHS.includes(w) || !!actionRecord(join(aside, 'actions'))); if (!x.last) return undefined;
     const host = sure() ? own.otherHost(s, p.url) : null; if (host || own.differ(s, x.most)) return host || 'other words'; adopt(aside, dir, w); return null;
   };
-  const loadSaved = async ({ p }) => {
+  /** Saved pages of another site: gone, and asked for again with the rest. */
+  const gone = own.dropSaved(CURRENT, saved, [...rows.values()], asked).filter((x) => rows.has(x.slug)).map((x) => ({ p: rows.get(x.slug), gone: x.host, tries: [], at: 0, why: x.why }));
+  for (const x of gone) console.log(`NOW: the saved page ${x.p.slug} was a page of ${x.gone} and is removed: do not take its content from it. ${x.why || 'It is asked for again'}`);
+  const loadSaved = async ({ p, gone: from }) => {
     const tmp = join(GATES, 'check', 'saved-again'); rmSync(tmp, { recursive: true, force: true }); const crawl = ['../../extract/scripts/crawl.mjs', '../extract/crawl.mjs'].map((f) => new URL(f, import.meta.url)).find((u) => existsSync(u)); if (!crawl) return undefined;
     try {
       await browseLive(o, { step: 'saved page again', slug: p.slug }, () => run('node', [fileURLToPath(crawl), '--url', p.url, '--pages', p.url, '--out', tmp, '--concurrency', '1'])); const name = (existsSync(join(tmp, 'pages')) ? readdirSync(join(tmp, 'pages')) : []).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)); const at = (k, f) => join(k, f); const was = readJson(join(files, `${p.slug}.json`));
-      const s = name.length === 1 ? own.savedPages(join(tmp, 'pages')).get(name[0]) : null; if (!s || !was) return undefined; if ([...loadsOf(p).values()].some((x) => own.differ(s, x)) || (sure() && own.otherHost(s, p.url))) return 'other words';
-      const now = readJson(at(tmp, `pages/${name[0]}.json`)); const shot = `assets/screenshots/${p.slug}.png`; if (now.screenshot && existsSync(at(tmp, now.screenshot))) { mkdirSync(join(CURRENT, 'assets/screenshots'), { recursive: true }); copyFileSync(at(tmp, now.screenshot), at(CURRENT, shot)); now.screenshot = shot; } else now.screenshot = was.screenshot;
+      const s = name.length === 1 ? own.savedPages(join(tmp, 'pages')).get(name[0]) : null; if (!s || (!was && !from)) return undefined; const far = sure() && own.otherHost(s, p.url); if (from && far) return far; if ([...loadsOf(p).values()].some((x) => own.differ(s, x)) || (sure() && own.otherHost(s, p.url))) return 'other words';
+      const now = readJson(at(tmp, `pages/${name[0]}.json`)); const shot = `assets/screenshots/${p.slug}.png`; if (now.screenshot && existsSync(at(tmp, now.screenshot))) { mkdirSync(join(CURRENT, 'assets/screenshots'), { recursive: true }); copyFileSync(at(tmp, now.screenshot), at(CURRENT, shot)); now.screenshot = shot; } else now.screenshot = was ? was.screenshot : null;
       copyFileSync(at(tmp, `pages/${name[0]}.html`), join(files, `${p.slug}.html`)); writeJson(join(files, `${p.slug}.json`), { ...now, slug: p.slug, renderedHtml: `pages/${p.slug}.html` }); saved.set(p.slug, s); return null;
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   };
   const done = (x) => {
     const { p, w } = x; const n = x.tries.length + (x.own ? 1 : 0); log(o, 'other words', { slug: p.slug, width: w || 'saved', taken: !!x.own, loads: n });
+    if (x.gone) { record.put(p.slug, 'saved', x.own ? null : { url: p.url, host: x.gone, tries: x.tries, open: true }); console.log(`NOW: the saved page ${p.slug} ${x.own ? `is the site's own now: take its content from ${join(files, `${p.slug}.html`)}` : `stays a page of ${x.gone}, loaded again ${n} times: NOT captured`}`); return !x.own; }
     if (!w) {
       if (!x.own) record.put(p.slug, 'saved', said(x));
       console.log(`${x.own ? '' : 'NOW: '}the saved page ${p.slug} said ${words(x)}; ${x.own ? `loaded again it says what all widths say: ${join(files, `${p.slug}.html`)} is new, take its content from there` : `loaded again ${n} times it stays unlike them. Its content is taken from the saved page: see which of the two is right, and say it in the report`}`); return false;
@@ -568,7 +572,7 @@ async function sisterSites(o, state, pages, take) {
     const aside = join(x.dir, 'again'); const kept = !x.own && x.last ? record.meant(rows.get(p.slug), w) : null; if (kept) adopt(aside, x.dir, w); rmSync(aside, { recursive: true, force: true }); record.put(p.slug, w, x.own ? null : { ...said(x), ...(kept ? { kept } : { open: true }) });
     console.log(`${x.own || kept ? '' : 'NOW: '}freeze ${p.slug} ${w}: the live page said ${words(x)}; loaded again ${n} time(s) it ${x.own ? 'says what the other widths say: that is the reference' : `stays unlike the other widths: ${kept ? `kept, ${kept}` : 'NOT captured, the page is judged at the others and cannot pass'}`}`); return !x.own && !kept;
   };
-  const load = (x) => (x.w ? loadWidth(x) : loadSaved(x)); return { own, record, foreign, unlike, words, load, done };
+  const load = (x) => (x.w ? loadWidth(x) : loadSaved(x)); return { own, record, foreign, unlike, words, gone, load, done };
 }
 /**
  * All widths of a page are frozen: where one shows an element the others do not, or lacks one they have, it is loaded again, AGAIN_MAX times at most, and
@@ -608,7 +612,7 @@ async function freeze(o) {
   const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let notUsed = 0; let forms = 0; const menus = []; tellChecks();
   const take = (p, w, into, more = {}, known = false) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug] : [])])).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
   const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
-  const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = []; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
+  const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = [...sites.gone]; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
   /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
@@ -655,6 +659,7 @@ async function freeze(o) {
     if (!j.host) return sites.load(j); const was = bad; const x = await frozen(j, true); if (x) { j.host = x.host; return x.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;
   }, { beat: () => tellChecks(), done: async (x) => {
     const { p, w, host, tries } = x;
+    if (x.gone) { if (sites.done(x)) bad += 1; return; }
     if (!host) { if (sites.done(x)) { bad += 1; tellChecks(`${p.slug} ${w}`, 'the live server gives another site\'s page at this width'); } asking.set(p.slug, asking.get(p.slug) - 1); if (!asking.get(p.slug)) await review(p); return; }
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);

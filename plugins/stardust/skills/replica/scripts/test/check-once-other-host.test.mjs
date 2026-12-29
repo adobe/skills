@@ -6,14 +6,15 @@
  * Real Chrome with local servers.   Run: node check-once-other-host.test.mjs
  */
 import assert from 'node:assert/strict';
-import { existsSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 const CSS = 'body{margin:0;font:16px/24px sans-serif}main{height:900px;background:#eef}\n'; const G = 'stardust/replica/gates'; const SISTER = 'sister.example.net'; const W = [360, 768, 1024];
 /** `from[slug]` = the loads of the live page that come from the sister site; `mail[slug]` = the loads that show the other address. */
+const lives = new Set(); // the pages that live on the sister site: their canonical names it too
 const site = async (name, slugs, from, mail = {}) => {
-  const n = {}; const now = {}; const t = await siteFixture(name, { slugs, css: CSS, width: W.join(','), env: { STARDUST_OTHER_SITE_MS: '300' },
+  const n = {}; const now = {}; const t = await siteFixture(name, { slugs, css: CSS, width: W.join(','), env: { STARDUST_OTHER_SITE_MS: '300' }, canonical: (p, side, host) => (side === 'live' && lives.has(p) ? SISTER : host),
     head: (p, side, host) => { if (side === 'live') { n[p] = (n[p] || 0) + 1; now[p] = n[p]; } return `<meta property="og:url" content="http://${side === 'live' && (from[p] || (() => false))(n[p]) ? SISTER : host}/${p}">`; },
     body: (p, side) => `<main><h1>Page ${p}</h1><p>Write to ${side === 'live' && (mail[p] || []).includes(now[p]) ? 'shop' : 'help'}@example.com</p></main>` }); if (!t) return null;
   const save = (p, mailbox = 'help') => { t.put(`stardust/current/pages/${p}.html`, `<title>Fixture</title><link rel="canonical" href="http://127.0.0.1/${p}"><p>Write to ${mailbox}@example.com</p>`); t.put(`stardust/current/pages/${p}.json`, JSON.stringify({ slug: p, title: 'Fixture', screenshot: null })); };
@@ -44,7 +45,15 @@ await t.check('the check leaves the page out and says why; the others pass', asy
   r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /stays[^\n]*not captured at 360 px: the live server answered with a page of sister\.example\.net/); for (const p of ['once', 'mail', 'saved', 'own']) assert.ok(W.every((w) => t.file(p).widths[w].pass), `${p}: ${r.out}`);
   assert.deepEqual(W.map((w) => t.file('phone').widths[w].pass), [true, false, true], r.out); assert.equal(t.file('phone').widths[768].fails, undefined); assert.match(r.out, /phone — 768: not judged: the live server gives another site's page at this width \("shop@example\.com"\)/);
 });
-await t.check('freeze again asks for just those pages; with a reason in state.json the page is used and named', async () => {
+await t.check('its canonical names the asked host, og:url alone the other: a reason in state.json is refused, and what was kept so is dropped', async () => {
+  const s = JSON.parse(t.get('stardust/state.json')); s.pages[0].otherHost = { host: SISTER, reason: 'one CMS serves both sites' }; t.put('stardust/state.json', JSON.stringify(s)); const page = `<title>Fixture</title><link rel="canonical" href="http://127.0.0.1/stays"><meta property="og:url" content="http://${SISTER}/stays"><p>help@example.com</p>`; t.put('stardust/current/pages/stays.html', page);
+  for (const w of W) cpSync(join(t.cwd, `${G}/all-${w}/once`), join(t.cwd, `${G}/all-${w}/stays`), { recursive: true }); for (const w of W) { const f = `${G}/all-${w}/stays/live-snapshot.json`; t.put(f, t.get(f).replace(/http:\/\/127\.0\.0\.1:\d+\/once/, `http://${SISTER}/stays`)); } // kept by an earlier version
+  const kept = { url: s.pages[0].url, host: SISTER, tries: [SISTER, SISTER, SISTER], kept: 'one CMS serves both sites' }; t.put('stardust/current/other-site.json', JSON.stringify([...t.rows().filter((x) => x.slug !== 'stays'), ...['saved', ...W].map((at) => ({ slug: 'stays', at, ...kept }))])); const before = t.steps('capture').filter((x) => x.slug === 'stays').length;
+  r = await t.freeze('--only', 'stays'); assert.equal(r.code, 2, r.out); assert.match(r.out, /freeze stays: "otherHost" is refused: the page itself names 127\.0\.0\.1 .*asked for again/); assert.match(r.out, /NOW: the saved page stays was a page of sister\.example\.net and is removed/); assert.ok(!W.some((w) => t.has('stays', w))); assert.ok(!existsSync(join(t.cwd, 'stardust/current/pages/stays.html')));
+  assert.equal(t.steps('capture').filter((x) => x.slug === 'stays').length - before, 9, 'three loads more at each width'); assert.deepEqual(t.rows().filter((x) => x.slug === 'stays').map((x) => [String(x.at), x.tries.length, x.open, x.kept]).sort(), ['1024', '360', '768', 'saved'].map((w) => [w, 3, true, undefined]));
+});
+await t.check('freeze again asks for just those pages; with a reason in state.json a page that lives on the other site is used and named', async () => {
+  lives.add('stays'); t.put('stardust/current/pages/stays.html', `<title>Fixture</title><link rel="canonical" href="http://${SISTER}/stays"><p>help@example.com</p>`); t.put('stardust/current/other-site.json', JSON.stringify(t.rows().filter((x) => x.at !== 'saved')));
   const s = JSON.parse(t.get('stardust/state.json')); s.pages[0].otherHost = { host: SISTER, reason: 'the sister site owns this page' }; s.pages[4].otherWords = { width: 768, reason: 'tablets show the other address' }; t.put('stardust/state.json', JSON.stringify(s)); const before = { ...t.n }; r = await t.freeze(); assert.equal(r.code, 0, r.out);
   assert.deepEqual(t.n, { ...before, stays: before.stays + 3, phone: before.phone + 1 }); assert.ok(W.every((w) => t.has('stays', w))); assert.deepEqual(t.rows().map((x) => [x.slug, x.kept, !!x.open]).sort(), [['phone', 'tablets show the other address', false], ...W.map(() => ['stays', 'the sister site owns this page', false])]);
   r = await t.freeze(); assert.equal(t.n.phone, before.phone + 1, 'a page that is kept is not loaded again'); r = await t.run(); assert.ok(W.every((w) => w === 768 || t.file('phone').widths[w].pass), r.out); assert.ok(!t.file('phone').widths[768].away);
