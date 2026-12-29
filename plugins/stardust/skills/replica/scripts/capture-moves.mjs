@@ -24,6 +24,7 @@ const PIXEL = 12; // the sum of the three colour differences from which a pixel 
 const TOUCHED = 0.02; // the part of a cell's pixels from which the cell has
 export const LIVE_SHARE = 0.05; export const LIVE_FIELDS = 2; // from here on a live drawing moves
 const OUR_PART = 1 / 4; const FIELD_PART = 1 / 3; // of live's share, and of its number of fields: ours has to reach both
+const BIG = 0.5; // of the picture: more than that, and what lies outside the drawing has to look the same in both states
 const FULL = 0.8; // of the drawn cells: less than that is no full drawing
 const FLOOR = 10; const CEILING = 20; // the colour distance that is always allowed, and the most that ever is
 const SEARCH_MS = Number(process.env.STARDUST_MOMENT_MS) || 24000; const SEARCH_STEP = 500; // so long ours may look for a moment that fits
@@ -269,13 +270,42 @@ export async function measureOurs(page, live, { shot, vh, alive = () => {}, agai
 /** A page of ours at a width where nothing is asked: it is taken to the same places, so that both sides have been there equally often. */
 export async function visit(page, live, vh) { for (const { from } of windowsOf(live, vh)) { await settle(page, from); await drawing(page); } }
 
+/** Does this drawing cover so much of the picture that nearly all of it would come from the page with less motion? Pure. */
+export const isBig = (a, at, width, height, vh) => !!a.every || (a.fixed ? stripsOf(at, false, height, vh) : [at]).reduce((n, [, , w, h]) => n + w * h, 0) > BIG * width * height;
+/**
+ * Runs IN THE PAGE: how everything on it looks, element by element: [name, its first words, box and colours, pictures and own words, does it move without an end]. Read in both
+ * states of a page: only where they are the same but for the drawing may the one stand for the other. A canvas counts with its box.
+ */
+export function lookOf() {
+  const out = []; const roots = [document]; for (const r of roots) for (const e of r.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
+  const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i += 1) h = ((h * 33) ^ s.charCodeAt(i)) | 0; return h; }; // eslint-disable-line no-bitwise
+  const endless = new Set(roots.flatMap((r) => r.getAnimations()).filter((a) => !Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.effect.target));
+  const paint = (c) => ['color', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderBottomColor', 'borderLeftColor', 'borderRightColor', 'boxShadow', 'textDecorationLine', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'filter', 'clipPath', 'fill', 'stroke'].map((k) => c[k]).join('|');
+  const walk = (root, free) => {
+    for (const e of root.children) {
+      if (/^(script|style|link|meta|title|noscript|template)$/i.test(e.localName)) continue; const c = getComputedStyle(e); if (c.display === 'none') continue; const moves = free || endless.has(e); const b = e.getBoundingClientRect();
+      const own = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim()).map((n) => n.data.replace(/\s+/g, ' ').trim()).join(' ');
+      const extra = ['::before', '::after'].map((k) => { const p = getComputedStyle(e, k); return p.content === 'none' || p.content === 'normal' ? '' : `${p.content} ${paint(p)}`; }).join(' ');
+      const picture = e.localName === 'img' ? e.currentSrc : e.localName === 'video' ? e.poster : e.localName === 'svg' ? e.childElementCount : /^(input|textarea|select)$/.test(e.localName) ? `${e.value} ${e.placeholder || ''}` : '';
+      out.push([`${e.localName}${e.id ? `#${e.id}` : ''}${[...e.classList].slice(0, 1).map((k) => `.${k}`).join('')}`, own.slice(0, 40), hash(`${Math.round(b.x + scrollX)} ${Math.round(b.y + scrollY)} ${Math.round(b.width)} ${Math.round(b.height)} ${c.visibility} ${c.opacity} ${paint(c)} ${extra}`), hash(`${picture} ${own}`), moves]);
+      walk(e.shadowRoot || e, moves);
+    }
+  };
+  walk(document.documentElement, false); return out;
+}
+/** What differs between two such looks, in words; null = nothing. What moves without an end counts with its words and pictures only. Pure. */
+export function otherwise(a, b) {
+  if (!a || !b) return 'nobody looked'; const named = ([n, t]) => `${n}${t ? ` "${t}"` : ''}`; const gone = a.findIndex((x, i) => !b[i] || b[i][0] !== x[0]);
+  if (gone >= 0 || a.length !== b.length) return `${named(a[gone] || b[a.length])} shows in one of the two only`;
+  const bad = a.filter((x, i) => x[3] !== b[i][3] || (x[2] !== b[i][2] && !x[4] && !b[i][4])); return bad.length ? `${bad.slice(0, 3).map(named).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}` : null;
+}
 /** The live record, once the page was loaded for less motion: `less` = what measureDrawings found there, with the place in its picture. Pure. */
-export function withStill(moves, less, why = null, tall = true) { // tall: that page is as high as this one
+export function withStill(moves, less, why = null, tall = true, differs = new Map()) { // tall: that page is as high as this one; differs: for a big drawing, what else looks otherwise there
   return moves.map((a) => {
     if (!a.moves) return a; const like = (less || []).filter((b) => b.kind === a.kind && b.name === a.name && Math.abs(b.at[0] - a.at[0]) <= 4 && Math.abs(b.at[1] - a.at[1]) <= NEAR && Math.abs(b.at[2] - a.at[2]) <= 2 && Math.abs(b.at[3] - a.at[3]) <= 2)[0];
     if (a.kind !== 'canvas') return less ? { ...a, still: { stands: !like || !like.moves } } : a; // no longer animated: it stands
     const no = (text, x = {}) => ({ ...a, still: { ...x, replaced: false, why: text } });
-    if (why) return no(why); if (a.pinned && !a.fixed) return no('it keeps its place in the window while the page moves on'); /* what is fixed is in the picture once, on the first screen */ if (!like || !like.shown || !a.shown || Math.abs(like.shown[2] - a.shown[2]) > 2 || Math.abs(like.shown[3] - a.shown[3]) > 2) return no('it shows no drawing there'); if (a.every && !tall) return no('the page has another height there'); const stands = !like.moves; const all = unpacked(a.cells, a.cells.length * 4); const full = like.drawn >= FULL * count(all);
+    if (why) return no(why); if (a.pinned && !a.fixed) return no('it keeps its place in the window while the page moves on'); /* what is fixed is in the picture once, on the first screen */ if (!like || !like.shown || !a.shown || Math.abs(like.shown[2] - a.shown[2]) > 2 || Math.abs(like.shown[3] - a.shown[3]) > 2) return no('it shows no drawing there'); if (a.every && !tall) return no('the page has another height there'); if (differs.get(a)) return no(`the page looks otherwise there, outside the drawing: ${differs.get(a)}`); const stands = !like.moves; const all = unpacked(a.cells, a.cells.length * 4); const full = like.drawn >= FULL * count(all);
     if (!stands) return no('it moves there too', { stands, full }); if (!full) return no('it does not show its full drawing there', { stands, full });
     return { ...a, still: { at: a.shown, from: like.shown, stands, full, replaced: true } };
   });
@@ -320,10 +350,11 @@ export function moveProblems(live, ours, asked = true) {
     return b.colour === false ? [bad(`the drawing at ${placed(a)} moves here through other colours than on the live page: ${b.distance} apart at the nearest moment, ${b.limit} is allowed. With less motion it can look right and still be another drawing`)] : []; });
 }
 /** What the owner and the builder are told, and what fails nothing. Pure. */
-export function moveNotes(live, ours, width = '', less = null) {
+export function moveNotes(live, ours, width = '', less = null, differs = null) {
   if (!live) return ['the live picture is from before movement was measured: nobody has checked whether its drawings move here too']; const out = [];
   for (const a of live.filter((x) => x.moves)) {
-    if (a.still && a.still.replaced) out.push(`${width}: the drawing at ${placed(a)} is compared as it stands when less motion is asked for (prefers-reduced-motion: reduce), on both sides`);
+    if (a.still && a.still.replaced && differs && differs.at.includes(a.at[1])) out.push(`${width}: the drawing at ${placed(a)} is compared as it stands when less motion is asked for on the live page, but not here: outside the drawing our page looks otherwise then, and the live page does not: ${differs.what}`);
+    else if (a.still && a.still.replaced) out.push(`${width}: the drawing at ${placed(a)} is compared as it stands when less motion is asked for (prefers-reduced-motion: reduce), on both sides`);
     else if (a.kind === 'canvas') out.push(`${width}: the drawing at ${placed(a)} is compared at the moment of the picture: ${(a.still || {}).why || 'it was not loaded with less motion'}`);
     else if (a.still && a.still.stands && (less || []).some((b) => b.kind === 'animation' && Math.abs(b.at[1] - a.at[1]) <= NEAR && Math.abs(b.at[0] - a.at[0]) <= a.at[2] / 2)) out.push(`${width}: the animation at ${placed(a)} stands still on the live page when less motion is asked for, ours goes on. Only told, it fails nothing`);
   }

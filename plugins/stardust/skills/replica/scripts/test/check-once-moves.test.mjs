@@ -5,7 +5,7 @@
  *   node test/check-once-moves.test.mjs
  */
 import assert from 'node:assert/strict';
-import { apart, changedCells, colourLimit, coloursOf, either, elsewhere, inRows, lessArgs, lower, moveNotes, moveProblems, movedBy, movesEnough, packed, paste, rowsOf, stripsOf, unpacked, windowsOf, withStill } from '../capture-moves.mjs';
+import { apart, changedCells, colourLimit, coloursOf, either, elsewhere, inRows, isBig, lessArgs, lower, moveNotes, moveProblems, movedBy, movesEnough, otherwise, packed, paste, rowsOf, stripsOf, unpacked, windowsOf, withStill } from '../capture-moves.mjs';
 import { drawings, wave } from './lib/drawings.mjs';
 
 // the rules, on pictures of one colour
@@ -30,14 +30,19 @@ assert.deepEqual(moveProblems(undefined, undefined), []); assert.match(moveNotes
 
 // behind the page: in every screen; over it: in the first one only
 const fixed = `<div style="position:fixed;right:0;top:300px;z-index:-1">${wave()}</div>`; const over = `<div style="position:fixed;right:0;top:300px">${wave()}</div>`; const away = `<div style="height:600px"></div>`;
+// so big that the whole picture would be the other state's: all else has to look the same in both
+assert.deepEqual([isBig({ every: true }, [0, 0, 9, 9], 360, 900, 900), isBig({}, [0, 0, 360, 500], 360, 900, 900), isBig({}, [0, 0, 360, 400], 360, 900, 900), isBig({ fixed: true }, [0, 0, 360, 900], 360, 3000, 900)], [true, true, false, false]);
+{ const h1 = ['h1', 'Title', 1, 2, false]; const p1 = ['p', '', 3, 4, false]; assert.equal(otherwise([h1, p1], [h1, p1]), null); assert.equal(otherwise([h1, p1], [['h1', 'Title', 9, 2, false], p1]), 'h1 "Title"'); assert.equal(otherwise([h1, p1], [h1, ['p', '', 9, 4, true]]), null, 'it moves without an end'); assert.equal(otherwise([h1, p1], [h1, ['p', '', 3, 9, true]]), 'p', 'its words count all the same');
+  assert.match(otherwise([h1, p1], [h1]), /^p shows in one of the two only/); assert.match(otherwise([h1], [h1, p1]), /^p shows in one/); assert.match(withStill([one], [then], null, true, new Map([[one, 'h1']]))[0].still.why, /looks otherwise there, outside the drawing: h1/); }
+const red = '<style>@media (prefers-reduced-motion: no-preference){h1{color:#c00}}</style>';
 const t = await drawings('check-once-moves', { // [live, ours]
-  same: [wave(), wave()], still: [wave(), wave({ still: true })], wrong: [wave(), wave({ colour: [190, 60, 60], less: [90, 60, 200] })], corner: [wave(), wave({ part: 48 })], plain: ['<p>No drawing</p>', '<p>No drawing</p>'], old: [wave({ still: true }), wave({ still: true })], fixed: [fixed, fixed], over: [over, over], away: [wave() + away, away + wave()],
+  same: [wave(), wave()], still: [wave(), wave({ still: true })], wrong: [wave(), wave({ colour: [190, 60, 60], less: [90, 60, 200] })], corner: [wave(), wave({ part: 48 })], plain: ['<p>No drawing</p>', '<p>No drawing</p>'], old: [wave({ still: true }), wave({ still: true })], fixed: [fixed, fixed], over: [over, over], ours: [fixed, fixed + red], lives: [fixed + red, fixed + red], away: [wave() + away, away + wave()],
 });
 if (!t) process.exit(0);
 let r = await t.freeze(); assert.equal(r.code, 0, r.out); const G = 'stardust/replica/gates/all-360'; const base = (p) => JSON.parse(t.get(`${G}/${p}/baseline.json`)); const said = (p) => `${t.record(p).reasons.join('\n')}\n${JSON.stringify(base(p).moves.map(({ cells, colours, ...x }) => x))}\n${r.out}`;
 await t.check('the live record says what moves by itself and how much; a page is loaded once more only for a canvas that does', () => {
   const [m] = base('same').moves; assert.equal(m.moves, true, JSON.stringify(m)); assert.equal(m.kind, 'canvas'); assert.equal(m.gap, 1); assert.ok(m.share > 0.5 && m.fields > 8, JSON.stringify(m)); assert.deepEqual(m.still.at.slice(2), [320, 240]); assert.equal(m.still.replaced, true, m.still.why);
-  assert.deepEqual(base('plain').moves, []); assert.equal(base('old').moves[0].moves, false); assert.equal(base('fixed').moves[0].still.replaced, true, base('fixed').moves[0].still.why); assert.deepEqual([base('fixed'), base('over')].map((b) => !!b.moves[0].every), [true, false]); assert.equal(t.loads.live, 9 + 7);
+  assert.deepEqual(base('plain').moves, []); assert.equal(base('old').moves[0].moves, false); assert.equal(base('fixed').moves[0].still.replaced, true, base('fixed').moves[0].still.why); assert.deepEqual([base('fixed'), base('over')].map((b) => !!b.moves[0].every), [true, false]); assert.equal(base('lives').moves[0].still.replaced, false); assert.match(base('lives').moves[0].still.why, /outside the drawing: h1 "Page lives"/); assert.equal(t.loads.live, 11 + 9);
 });
 { const f = `${G}/old/baseline.json`; const b = base('old'); delete b.moves; t.put(f, JSON.stringify(b)); }
 r = await t.run(); const summary = t.get('stardust/replica/gates/check/summary.md');
@@ -48,6 +53,9 @@ await t.check('ours moves as well, from another moment on: it passes, compared w
 await t.check('a still picture of it, or one of which only a corner moves: it fails, by name', () => {
   assert.equal(t.record('still').pass, false); assert.match(t.record('still').reasons.join(), /a drawing at y \d+ \(canvas, 320×240\) moves on the live page and stands still here/, said('still')); assert.ok(t.record('still').pct < 0.1, 'its picture is right');
   assert.equal(t.record('corner').pass, false); assert.match(t.record('corner').reasons.join(), /hardly does here/, said('corner'));
+});
+await t.check('behind the whole page, and the heading of ours has another colour only where less motion is not asked for: it does not pass, and is told', () => {
+  assert.equal(t.record('ours').pass, false, said('ours')); assert.match(summary, /ours: 360: the drawing at y \d+ [^\n]*but not here: outside the drawing our page looks otherwise then, and the live page does not: h1 "Page ours"/); assert.doesNotMatch(summary, /fixed: 360: [^\n]*but not here/);
 });
 await t.check('ours moves at another place: that is said, and where', () => { assert.equal(t.record('away').pass, false); assert.match(t.record('away').reasons.join(), /moves on the live page and stands elsewhere here: ours is at y \d+ \(canvas, 320×240\)/, said('away')); assert.doesNotMatch(t.record('away').reasons.join(), /stands still here/); });
 await t.check('right where it stands still, other colours while it moves: it fails, by name', () => { assert.equal(t.record('wrong').pass, false); assert.ok(t.record('wrong').pct < 0.1); assert.match(t.record('wrong').reasons.join(), /moves here through other colours than on the live page: [\d.]+ apart/, said('wrong')); });

@@ -196,7 +196,7 @@ import { spawn } from 'child_process';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
-import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inEveryScreen, inRows, lessArgs, lower, measureDrawings, measureOurs, movesIn, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
+import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
@@ -1198,20 +1198,22 @@ async function takeActions(page, opts, alive) {
  * A live page that does not come a second time keeps the moment, and its record says so; ours has no picture then. */
 async function stillDrawings({ url, given, out, record, opts, PNG }) {
   const rec = JSON.parse(readFileSync(record, 'utf8')); const wanted = opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (rec.moves || []).filter((a) => a.moves && a.kind === 'canvas' && (!a.pinned || a.fixed)); if (!wanted.length && opts.build) return;
+  const big = wanted.filter((a) => isBig(a, opts.build ? a.still.at : a.shown, rec.width, rec.height, opts.vh)); let differs = null; // so big that the picture would be the other page's: then all else has to be the same there
   const placed = (a, at) => (a.fixed ? stripsOf(at, a.every, rec.height, opts.vh) : [at]);
   const file = `${out.replace(/\.png$/i, '')}.less.png`; const side = sidecarOf(file); let why = null; let less = null;
   if (wanted.length) {
-    const r = await new Promise((ok) => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), ...lessArgs(process.argv.slice(2), url, given, file, rowsOf(wanted.flatMap((a) => placed(a, opts.build ? a.still.at : a.shown))))], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('error', (e) => ok({ code: 1, err: e.message })); c.on('close', (code) => ok({ code, err })); });
+    const r = await new Promise((ok) => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), ...lessArgs(process.argv.slice(2), url, given, file, big.length ? `0-${rec.height}` : rowsOf(wanted.flatMap((a) => placed(a, opts.build ? a.still.at : a.shown))))], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('error', (e) => ok({ code: 1, err: e.message })); c.on('close', (code) => ok({ code, err })); });
     try { less = r.code === 0 ? JSON.parse(readFileSync(side, 'utf8')) : null; } catch { less = null; }
+    if (less && big.length) differs = otherwise(opts.look, less.look);
     if (!less) why = `the page did not open once more with less motion (${firstLine({ message: r.err.trim().split('\n').pop() || `exit ${r.code}` })})`;
   }
   try {
     if (why && opts.build) throw new Error(why);
     const read = (f) => { const b = readFileSync(f); return readPng(b) || PNG.sync.read(b); }; const pairs = [];
-    if (opts.build) for (const a of wanted) { if (a.fixed) { placed(a, a.still.at).forEach((s) => pairs.push([s, s])); continue; } const [x, y, w, h] = a.still.at; pairs.push([[x, y + lower(a.still.at, rec.drawings), w, h], [a.still.from[0], y + lower(a.still.at, less.drawings)]]); }
-    else { rec.moves = withStill(rec.moves, less && less.moves, why, less && less.height === rec.height); for (const a of rec.moves) if (a.still && a.still.replaced) { if (a.fixed) placed(a, a.shown).forEach((s) => pairs.push([s, s])); else pairs.push([a.still.at, a.still.from]); } }
+    if (opts.build) for (const a of wanted) { if (differs && big.includes(a)) continue; if (a.fixed) { placed(a, a.still.at).forEach((s) => pairs.push([s, s])); continue; } const [x, y, w, h] = a.still.at; pairs.push([[x, y + lower(a.still.at, rec.drawings), w, h], [a.still.from[0], y + lower(a.still.at, less.drawings)]]); }
+    else { rec.moves = withStill(rec.moves, less && less.moves, why, less && less.height === rec.height, new Map(big.map((a) => [a, differs]))); for (const a of rec.moves) if (a.still && a.still.replaced) { if (a.fixed) placed(a, a.shown).forEach((s) => pairs.push([s, s])); else pairs.push([a.still.at, a.still.from]); } }
     if (pairs.length) { const to = read(out); const from = read(file); for (const p of pairs) paste(to, from, ...p); const buf = await writePng(PNG, { width: to.width, height: to.height, data: to.data }); const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, buf); renameSync(tmp, out); }
-    if (opts.build) rec.less = less.drawings; writeJsonAtomic(record, rec);
+    if (opts.build) { rec.less = less.drawings; if (differs) rec.lessDiffers = { at: big.map((a) => a.at[1]), what: differs }; } writeJsonAtomic(record, rec);
     for (const a of opts.build ? [] : rec.moves) if (a.moves) console.log(`it moves by itself: ${a.name} at y ${a.at[1]}${a.kind === 'canvas' ? `: ${a.still.replaced ? 'shown as it stands with less motion' : `the moment of the picture counts, ${a.still.why}`}` : ''}`);
   } catch (e) { if (opts.build) { rmSync(out, { force: true }); rmSync(record, { force: true }); } throw e; } finally { rmSync(file, { force: true }); rmSync(side, { force: true }); }
 }
@@ -1515,6 +1517,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
 
     if (moves && !opts.build && moves.length) { const at = await page.evaluate(placesNow, moves.map((a) => a.n)); const every = await page.evaluate(inEveryScreen, moves.map((a) => a.n)); moves = moves.map(({ n, ...a }, i) => ({ ...a, shown: at[i], ...(a.fixed && every[i] ? { every: true } : {}), ...(a.moves && a.kind === 'canvas' ? { still: { replaced: false, why: 'it was not loaded with less motion' } } : {}) })); }
     if (opts.build && (opts.moving || opts.lessMotion)) drawings = [...(await page.evaluate(drawingsNow, { animations: false, keep: false })), ...endless];
+    if (opts.lessMotion || (opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (moves || []).filter((a) => a.moves && a.kind === 'canvas')).some((a) => isBig(a, opts.build ? a.still.at : a.shown, opts.width, totalH, opts.vh))) opts.look = await page.evaluate(lookOf);
     const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
     if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
 
@@ -1545,7 +1548,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
