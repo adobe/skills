@@ -540,10 +540,10 @@ function olderRecord(dir) {
 }
 /** Why a page cannot be judged yet: its live pictures are not here at one of the widths, or were recorded by another version. null = they are. */
 function notFrozen(o, slug) {
-  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const refs = new Map(o.widths.map((w) => [w, referenceOf(o, slug, w)])); const older = o.widths.some((w) => refs.get(w) && olderRecord(refs.get(w).dir)); const away = awayOf(slug); const some1 = o.widths.some((w) => refs.get(w)); const ws = o.widths.filter((w) => !refs.get(w) ? !(some1 && away.has(w)) : olderRecord(refs.get(w).dir)); if (!ws.length) return null;
+  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const refs = new Map(o.widths.map((w) => [w, referenceOf(o, slug, w)])); const older = o.widths.some((w) => refs.get(w) && olderRecord(refs.get(w).dir)); const chain = o.widths.some((w) => refs.get(w) && untried((refs.get(w).base || {}).timers)); const away = awayOf(slug); const some1 = o.widths.some((w) => refs.get(w)); const ws = o.widths.filter((w) => !refs.get(w) ? !(some1 && away.has(w)) : olderRecord(refs.get(w).dir)); if (!ws.length) return null;
   const { running, failed } = says; const bad = ws.find((w) => failed[`${slug} ${w}`]);
   if (bad) return `its live page was not captured at ${bad} px: ${failed[`${slug} ${bad}`]}${running ? '' : `. Start ${FREEZE_JOB} again`}`;
-  return running ? 'its live pictures are still being captured' : older ? `its live pictures were recorded by another version of these scripts: start ${FREEZE_JOB}, it records them again` : `no live pictures yet: start ${FREEZE_JOB}`;
+  return running ? 'its live pictures are still being captured' : older ? `${chain ? "nobody tried whether a timer of its live page turns something (a slider), its pictures may show the second slide" : 'its live pictures were recorded by another version of these scripts'}: start ${FREEZE_JOB}, it records them again` : `no live pictures yet: start ${FREEZE_JOB}`;
 }
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
