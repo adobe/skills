@@ -9,8 +9,8 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { armScript, inFrames, installActions, withAnswers } from './actions-in-page.mjs';
-import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
+import { armScript, inFrames, installActions, markStart, startNow, withAnswers } from './actions-in-page.mjs';
+import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayStart, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 9; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
@@ -308,6 +308,7 @@ export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused
 export function actionsText(r, { header = false } = {}) {
   const mine = r.controls.filter((c) => (c.at === 'header') === header); const others = r.controls.length - mine.length;
   const out = [`# What a visitor can use${header ? ' in the header' : ''}: ${r.url} at ${r.width} px`, '', `${mine.length} controls${header ? '' : `, ${r.used} uses on the whole page`}. Places are px in the page: left, top, width × height. Pictures are beside this file.`];
+  if (!header && r.start) out.push(`**This record does not start as the page's picture shows it**: ${r.start.slice(0, 4).map(sayStart).join('; ')}. What its arrows did is told from there: build the start the picture shows.`);
   if (r.header.same && (header || others)) out.push(`The header is the one of "${r.header.same}": its menus were used there, see that page's actions/header.md.`); else if (!header && others) out.push(`The ${others} controls of the header are in header.md.`);
   out.push('');
   const nameAt = (c) => ({ name: nameOf(c), x: c.x - Math.round(c.w / 2), y: c.y - Math.round(c.h / 2) });
@@ -334,6 +335,18 @@ export function actionsText(r, { header = false } = {}) {
     if (like.not.length) out.push(`${n.pad}  - Not here:`, ...like.not.map((t) => `${n.pad}    ${t}`));
   };
   mine.forEach((c) => write(read(c, ''))); return `${out.join('\n')}\n`;
+}
+
+/** When the picture of a page is taken: how its rows stand and which controls are off (startMoved). */
+export const pictured = (page) => page.evaluate(withAnswers(markStart));
+/**
+ * Before its actions are used: what does not stand as in its picture, startNow's list. The page's own code hears that a row was put back and sets its arrows a moment later,
+ * so it gets `ms`; what is still on its way then moves by itself and says nothing. A page that stands as it did is asked once.
+ */
+export async function startMoved(page, ms = 2000) {
+  const ask = () => page.evaluate(withAnswers(startNow)); let last = await ask(); let list = last;
+  for (const end = Date.now() + ms; list.length && Date.now() < end;) { await sleep(100); last = list; list = await ask(); }
+  return list.filter((m) => m.control || last.some((o) => o.box === m.box && o.y === m.y && String(o.to) === String(m.to)));
 }
 
 /** useActions, with its record (record.json), its text (record.md, the header's in header.md) and its pictures in `dir`, which is emptied first. more() = what the caller adds to the record. */

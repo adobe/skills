@@ -122,6 +122,10 @@ const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.len
 const pageOf = (c) => (c.dir || '').split(/[\\/]/).at(-2); // menus used on another page have that page behind them
 const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return r.length ? { left: Math.min(...r.map((x) => x.x)), top: Math.min(...r.map((x) => x.y)), right: Math.max(...r.map((x) => x.x + x.w)), bottom: Math.max(...r.map((x) => x.y + x.h)) } : null; };
 
+/** One part of a live record's `start` (startNow) in words. Pure. */
+export const sayStart = (m) => (m.box ? `${m.box} at y ${m.y} is moved by ${m.to.map((v, i) => v - m.from[i]).map((v, i) => (v ? `${v} px ${i ? 'down' : 'sideways'}` : '')).filter(Boolean).join(' and ')}` : `"${m.control}" at y ${m.y} is switched ${m.off ? 'off' : 'on'}`);
+/** What did not start as in the live page's picture, where a control or slider stands: up to 120 px above or below it. Pure. */
+const startAt = (live, y) => (live.start || []).filter((m) => y >= m.y - 120 && y <= m.y + m.h + 120).slice(0, 3);
 /**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
  * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
@@ -155,7 +159,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
-    const say = (what, detail = '', more = {}) => problems.push({ control: way, what, detail, ...more }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
+    const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
     if (l.foreign) { note('not compared', UNUSED.foreign); return; }
     // a button or a menu word that only leads away on the live page may be a link here
     const to = l.href || (d && !d.appeared.length && d.goes);
@@ -231,7 +235,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   else notes.push({ control: pagers[0].way, what: 'goes elsewhere', detail: `to page ${pagers[0].y}, on the live page to page ${pagers[0].x}: right only if the two count from 0 and from 1` });
   for (const s of sliders) { // all that its steps bring, together
     const mine = s.of.map((l) => [l, build.controls[got.get(live.controls.indexOf(l))]]).filter(([, b]) => b); if (!mine.length || !s.of.some((l) => l.did && !l.did.none)) continue;
-    const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
+    const start = startAt(live, s.y); const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more, ...(start.length ? { start } : {}) }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
     const there = mine.flatMap(([l, b]) => ['appeared', 'gone'].flatMap((k) => asPicture(l.did?.[k] || [], b.did?.[k] || [], now(b) - now(l)))); const here = rows(mine.map(([, b]) => b));
     if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
     if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`, { time: true }); continue; } // what those bring is neither missing nor there
@@ -250,7 +254,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
 /** The faults of a header are listed on the page its menus were used on: one line stands for them on the others, and fails them too. Pure. */
 export const headerOnce = (problems, page) => { const n = problems.filter((p) => p.header).length; return n ? [{ control: ['header'], what: `see ${page}`, detail: `${n} fault${n > 1 ? 's' : ''} of the header they share`, on: page, ...(problems.every((p) => !p.header || p.time) ? { time: true } : {}) }] : []; };
 /** A problem in one line. */
-export const sayAction = (p) => `action "${p.control.join(' › ')}" ${p.what}${p.detail ? `: ${p.detail}` : ''}`;
+export const sayAction = (p) => `action "${p.control.join(' › ')}" ${p.what}${p.detail ? `: ${p.detail}` : ''}${p.start ? `. The live record does not start as the live picture: ${p.start.map(sayStart).join('; ')}. The picture is the start to build: don't move ours to match the record` : ''}`;
 /**
  * What stands after a second look at the live page: a problem counts when both looks say it: a word or link that neither has it for (`of`), a
  * number on the same side of both (`by`): one between them is the live page's own. Only where ours shows something else in its place, or moves, at

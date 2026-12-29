@@ -12,7 +12,8 @@
  *
  *   signatureDistance(a, b)        → mean |Δ| (0–255) over the drawn cells, or null when either side has no signature
  *   sameImage(a, b)                → { sig, size: 'W×H' } pairs → boolean
- *   signElements(page, refs, opts) → Map ref → signature; refs = [{ ref, selector }], visible elements only
+ *   signElements(page, refs, opts) → Map ref → signature; refs = [{ ref, selector }], visible elements only. The browser scrolls an
+ *                                    element into view to picture it: every box it stands in is put back where it was afterwards
  *
  * Library: imported by content-diff (and the replica chrome probes); no CLI.
  */
@@ -74,6 +75,16 @@ export async function gridFromDataUrl([url, n]) {
   for (let i = 0; i < d.length; i += 4) out.push(d[i], d[i + 1], d[i + 2]);
   return out;
 }
+// Both run IN the page: a row of cards that scrolls sideways would stay at its last icon, and whoever measures or uses the page
+// next would find its slider on another card. The first look at a box counts, before any icon in it has moved it. Not the page itself.
+export function keepScroll(e) {
+  const kept = (window.__sdScrolled ||= new Map());
+  for (let p = e; p; p = p.assignedSlot || p.parentElement || p.getRootNode().host) if (p !== document.documentElement && p !== document.body && !kept.has(p)) kept.set(p, [p.scrollLeft, p.scrollTop]);
+}
+export function putScrollBack() {
+  for (const [p, [left, top]] of window.__sdScrolled || []) if (p.scrollLeft !== left || p.scrollTop !== top) p.scrollTo({ left, top, behavior: 'instant' });
+  delete window.__sdScrolled;
+}
 /* eslint-enable no-undef */
 
 export async function signElements(page, refs, { max = 120, timeoutMs = 2500, alive = () => {} } = {}) {
@@ -83,9 +94,11 @@ export async function signElements(page, refs, { max = 120, timeoutMs = 2500, al
     try {
       const loc = page.locator(selector).first();
       if (!(await loc.isVisible())) continue;
+      await loc.evaluate(keepScroll, undefined, { timeout: timeoutMs });
       const png = await loc.screenshot({ timeout: timeoutMs, animations: 'disabled' });
       sigs.set(ref, await page.evaluate(gridFromDataUrl, [`data:image/png;base64,${png.toString('base64')}`, SIG_SIZE]));
     } catch { /* hidden, detached or too slow: no signature — the probe falls back to identity by name */ }
   }
+  await page.evaluate(putScrollBack).catch(() => {});
   return sigs;
 }

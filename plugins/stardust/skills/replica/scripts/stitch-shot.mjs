@@ -1185,10 +1185,10 @@ async function loopsByHand(page, alive, note, known) {
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
 async function takeActions(page, opts, alive) {
   try {
-    const { recordActions } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page);
+    const { recordActions, startMoved } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
     const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
     const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
-    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, ...(opts.menus ? { earlier } : {}) });
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) });
     if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
@@ -1508,6 +1508,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       if (chunks.length >= maxChunks) throw new Error(`capture did not converge: ${chunks.length} chunks for a document of ${totalH}px (${initialH}px at the start) — the window advances less than a viewport per scroll. Record the page as gate-blocked for the pixel probe.`);
       y = nextChunkStart(y, actualY, opts.vh);
     }
+    if (opts.actions) await (await import(new URL('./actions-use.mjs', import.meta.url).href)).pictured(page).catch(() => {});
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 

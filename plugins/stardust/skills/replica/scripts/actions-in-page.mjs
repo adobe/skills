@@ -4,7 +4,7 @@
  *
  * The browser side of the action check (actions-use.mjs drives it, actions-compare.mjs judges it): which controls a visitor
  * sees, what is visible now, and the lock that keeps every form on the page. watchActions and installActions run in the
- * page, the second one with the two functions for a closed <details> (withAnswers). A library: no CLI.
+ * page, the second one with the functions it shares with others (withAnswers). A library: no CLI.
  */
 
 /**
@@ -56,14 +56,32 @@ export function inShutAnswer(e) {
   }
   return false;
 }
-/** A function that runs in the page together with these two, as text for page.evaluate. */
-export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n return (${fn})(); })()`;
+/** In the page: a control that is there and cannot be used now, a slider's arrow at its end. */
+export function switchedOff(e) { return e.disabled === true || e.getAttribute('aria-disabled') === 'true' || /(^|[\s_-])(swiper-button-disabled|slick-disabled|is-disabled)([\s_-]|$)/.test(e.getAttribute('class') || ''); }
+/** A function that runs in the page together with these three, as text for page.evaluate. */
+export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n${switchedOff}\n return (${fn})(); })()`;
 
 /**
  * Asks every frame of the page. One whose document has not come (a film that never answers) says nothing, not even an error, and holds up whoever waits for it: it gets `ms`,
  * then it counts as `none`. What has to be in it for certain is an init script of the context: that is there when its document comes.
  */
 export const inFrames = (page, script, none, arg, ms = 2000) => Promise.all(page.frames().map((f) => { let t; return Promise.race([f.evaluate(script, arg).catch(() => none), new Promise((ok) => { t = setTimeout(ok, ms, none); })]).finally(() => clearTimeout(t)); }));
+
+/** In the page, with switchedOff, when its picture is taken: how far every box is scrolled, and which controls are switched off. startNow asks for it again. */
+export function markStart() {
+  const S = { boxes: new Map(), controls: new Map() }; window.__sdStart = S;
+  const walk = (root) => root.querySelectorAll('*').forEach((e) => {
+    if (e !== document.body) S.boxes.set(e, [e.scrollLeft, e.scrollTop]); if (e.shadowRoot) walk(e.shadowRoot);
+    if (e.matches('button,input,select,a,[role=button],[role=tab],[aria-disabled],[class*=disabled]')) S.controls.set(e, switchedOff(e));
+  }); walk(document.body);
+}
+/** In the page, with switchedOff: what is not as it was then, [{ box, x, y, w, h, from, to }] and [{ control, x, y, w, h, off: is it now }]. What shows no box says nothing. */
+export function startNow() {
+  const out = []; const S = window.__sdStart; const at = (e) => { const b = e.getBoundingClientRect(); return e.isConnected && b.width > 2 && b.height > 2 ? { x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height) } : null; }; if (!S) return out;
+  S.boxes.forEach((from, e) => { const to = [e.scrollLeft, e.scrollTop]; if (from.every((v, i) => Math.abs(v - to[i]) <= 1)) return; const b = at(e); if (b) out.push({ box: `${e.localName}${e.id ? `#${e.id}` : e.classList.length ? `.${e.classList[0]}` : ''}`, ...b, from: from.map(Math.round), to: to.map(Math.round) }); });
+  S.controls.forEach((was, e) => { const off = switchedOff(e); const b = off !== was && at(e); if (b) out.push({ control: String(e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent || e.className).replace(/\s+/g, ' ').trim().slice(0, 40), ...b, off }); });
+  return out;
+}
 
 /** Once, on the loaded page: window.__sdAct, what actions-use.mjs asks. Places are page coordinates in px. */
 export function installActions() {
@@ -237,7 +255,6 @@ export function installActions() {
     const small = (n) => n > 8 && n < 90;
     return listens(e) && small(e.offsetWidth) && small(e.offsetHeight) && !e.closest('a[href],button,[role=button],summary,label') && !e.querySelector('a[href],button,input,[role=button]') ? 'plain' : null;
   };
-  const isOff = (e) => e.disabled === true || e.getAttribute('aria-disabled') === 'true' || /(^|[\s_-])(swiper-button-disabled|slick-disabled|is-disabled)([\s_-]|$)/.test(e.getAttribute('class') || '');
   // one control for one thing: a wrapper gives way to the control inside it
   const single = (list) => list.filter((c) => !list.some((o) => o !== c && c.e.contains(o.e) && !(c.kind === 'hover' && o.kind === 'plain') && (c.kind !== 'button' || o.kind !== 'plain')))
     .filter((c, _, l) => !['plain', 'choice'].includes(c.kind) || c.e.matches('input') || !l.some((o) => o !== c && o.e.contains(c.e)));
@@ -265,7 +282,7 @@ export function installActions() {
       const form = e.form || e.closest('form'); const a = link(e); const to = a && chapter(a);
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
-        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
       }];
