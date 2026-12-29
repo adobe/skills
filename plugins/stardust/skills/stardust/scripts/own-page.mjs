@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 /** How often a page that came from another site is loaded again, and the time between two loads of it. The one place for both. */
 export const TRIES = 3;
-export const BETWEEN_MS = process.env.STARDUST_OTHER_SITE_MS ? Number(process.env.STARDUST_OTHER_SITE_MS) : 120000;
+export const BETWEEN_MS = process.env.STARDUST_OTHER_SITE_MS ? Number(process.env.STARDUST_OTHER_SITE_MS) : 300000;
 export const RECORD = 'other-site.json'; // beside the saved pages: stardust/current/
 
 export const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; } };
@@ -73,24 +73,32 @@ export function record(dir) {
       const k = (row || {}).otherHost; const why = String((k || {}).reason || '').trim(); if (!k || hostOf(`https://${k.host}`) !== host || why.split(/\s+/).length < 3) return null;
       const r = rows().find((x) => x.slug === slug && x.tries && all3(x, host)); return r ? { url: r.url, host, tries: r.tries, kept: why } : null;
     },
+    /** Does the page mean it so that it says something else at width `at`? Its row says `"otherWords": { "width": 360, "reason": "…" }`. → the reason in words, or null. */
+    meant(row, at) { const k = (row || {}).otherWords; const why = String((k || {}).reason || '').trim(); return k && Number(k.width) === Number(at) && why.split(/\s+/).length >= 3 ? why : null; },
   };
 }
 /**
- * Loads each waiting page { at: when it was loaded last, tries: [] } again, one at a time, TRIES times at most and never sooner than BETWEEN_MS after its last load.
- * load(x) → the host it names again, null = it is the site's own (x.own), undefined = it could not be loaded. beat() is called while nothing is loaded.
+ * Loads each waiting page { at: when it was loaded last, tries: [] } again: one at a time, the one that waited longest first, TRIES times at most and never
+ * sooner than BETWEEN_MS after its last load. The list may grow meanwhile. load(x) → the host or words it comes with again, null = it is right now (x.own),
+ * undefined = it could not be loaded. done(x) once it is right or its tries are used up. beat() is called while nothing is loaded.
  */
-export async function loadAgain(waiting, load, beat = () => {}) {
-  for (let n = 0; n < TRIES; n += 1) for (const x of waiting.filter((y) => !y.own)) {
+export async function loadAgain(waiting, load, { beat = () => {}, done = () => {} } = {}) {
+  const next = () => waiting.filter((x) => !x.own && x.tries.length < TRIES).sort((a, b) => a.at - b.at)[0];
+  for (let x = next(); x; x = next()) {
     while (Date.now() < x.at + BETWEEN_MS) { beat(); await new Promise((ok) => { setTimeout(ok, Math.min(30000, x.at + BETWEEN_MS - Date.now())); }); } // eslint-disable-line no-await-in-loop
     const h = await load(x); x.at = Date.now(); if (h === null) x.own = true; else x.tries.push(h || 'not loaded'); // eslint-disable-line no-await-in-loop
+    if (x.own || x.tries.length >= TRIES) await done(x); // eslint-disable-line no-await-in-loop
   }
 }
+/** The seconds a script may need for that beside its own work: two rounds, because what one brings can show the next. */
+export const againSeconds = () => Math.ceil((2 * TRIES * BETWEEN_MS) / 1000);
 /** What close-run says of the record → { open: pages that are not captured, named: those kept with a reason, and those two loads of which say something else }. Pure. */
 export function otherSiteLines(rows) {
   const by = new Map(); for (const r of rows) { const k = JSON.stringify([r.slug, r.host, r.kept, r.words]); if (!by.has(k)) by.set(k, { ...r, all: [] }); by.get(k).all.push(r.at); }
   const l = [...by.values()]; const where = (r) => r.all.map((a) => (a === 'saved' ? 'the saved page' : `${a} px`)).join(', '); const said = (x) => x.map((t) => `"${t}"`).join(', ');
   return {
-    open: l.filter((r) => r.open).map((r) => `${r.slug} is not captured (${where(r)}): the live server answered with a page of ${r.host} each time. Once more: ${r.all.includes('saved') ? `crawl.mjs --pages ${r.url}, then ` : ''}check-once.mjs freeze. A page that rightly names ${r.host}: "otherHost" in its row of state.json (replica reference/check-once.md)`),
-    named: [...l.filter((r) => r.kept).map((r) => `${r.slug} names ${r.host} as its address, kept: ${r.kept}`), ...l.filter((r) => r.words).map((r) => `${r.slug}: the live server gives this page with other words now and then. ${where(r)}: ${said(r.words.here)}; elsewhere: ${said(r.words.there)}. ${r.all.includes('saved') ? 'The content comes from the saved page: say which of them is right' : 'Our page is compared with both'}`)],
+    open: l.filter((r) => r.open).map((r) => (r.words ? `${r.slug} is not captured at ${where(r)}: the live server gives another site's page at this width, loaded again too: ${said(r.words.here)}, at the other widths ${said(r.words.there)}. No fault of our page. Once more: check-once.mjs freeze. A page that means it so: "otherWords" in its row of state.json (replica reference/check-once.md)`
+      : `${r.slug} is not captured (${where(r)}): the live server answered with a page of ${r.host} each time. Once more: ${r.all.includes('saved') ? `crawl.mjs --pages ${r.url}, then ` : ''}check-once.mjs freeze. A page that rightly names ${r.host}: "otherHost" in its row of state.json (replica reference/check-once.md)`)),
+    named: l.filter((r) => !r.open).map((r) => (r.host ? `${r.slug} names ${r.host} as its address, kept: ${r.kept}` : `${r.slug}: ${where(r)} says ${said(r.words.here)}, elsewhere ${said(r.words.there)}${r.kept ? `, kept: ${r.kept}` : ', also after a new load. The content comes from the saved page: say which of them is right'}`)),
   };
 }

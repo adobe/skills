@@ -254,7 +254,7 @@ check('freezeOrder: one page of every type first', () => {
 });
 check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more); the summary lists failures first', () => {
   assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(5000, 4, 3), 21600); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
-  assert.equal(freezeHintSeconds(1, 5, 1), 1500); assert.equal(freezeHintSeconds(5000, 5, 3), 21600);
+  assert.equal(freezeHintSeconds(1, 5, 1), 1500); assert.equal(freezeHintSeconds(1, 5, 1, 1800), 3300); assert.equal(freezeHintSeconds(5000, 5, 3), 21600);
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));

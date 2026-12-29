@@ -291,6 +291,7 @@ export function parseArgs(argv) {
     else if (k === '--dynamics') a.dynamics = true; // migration-bound: set by prepare-migration / replica / migrate, never by default
     else if (k === '--page-timeout') a.pageTimeoutMs = pageTimeoutMs(argv[(i += 1)]);
     else if (k === '--select-only') a.selectOnly = true;
+    else if (k === '--deadline-hint') a.deadlineHint = true;
     else if (k === '--knowledge') {
       a.knowledge = argv[(i += 1)];
       if (!a.knowledge || a.knowledge.startsWith('--')) throw new Error('--knowledge needs a spec knowledge directory');
@@ -1940,6 +1941,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
 
 async function main() {
   const args = parseArgs(process.argv);
+  if (args.deadlineHint) { // run-bg:deadline-hint
+    console.log(String(Math.min(21600, 900 + 10 * (args.pages ? args.pages.length : args.max) + (OWN_PAGE ? (await import(OWN_PAGE.href)).againSeconds() : 0))));
+    return;
+  }
   // --skip-captured: read before any browser starts, so a missing or broken state file fails fast
   if (args.skipCaptured) {
     let state;
@@ -2081,7 +2086,6 @@ async function main() {
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
   const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
-  let ok = 0;
   await context.close();
 
   // worker pool: N parallel BrowserContexts drain the shared queue. Consent is
@@ -2090,7 +2094,6 @@ async function main() {
   // During capture we only RECORD content hashes (indexed by queue position);
   // duplicate attribution happens in a deterministic post-pass below.
   const results = new Array(urls.length).fill(null); // { slug, file, hash } per queue index
-  const dynamicRollup = newDynamicRollup();
   let slugs = assignSlugs(urls, args.captured?.slugs);
   // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
   // the url named lives there) unless it is captured or queued, or the source was such a target itself (one hop past
@@ -2145,13 +2148,12 @@ async function main() {
       console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
     } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
   }
-  // A page a sister site answered with (own-page.mjs) is taken again after all others, one at a time; when it stays another site's it is no capture: its
-  // files go and it is a failure (OtherSite), so --skip-captured asks for it again.
-  async function takeOwnPages() {
+  // A page a sister site answered with (own-page.mjs) is no capture: its files go and it is a failure (OtherSite), so --skip-captured asks for it again.
+  // It is loaded again after all others, one at a time, when the rest is written down already.
+  async function otherSitePages() {
     const own = await import(OWN_PAGE.href);
     const record = own.record(args.out);
-    const fileOf = (slug) => path.join(outPages, `${slug}.html`);
-    const other = (slug) => own.otherHost(own.saidInHtml(readFileSync(fileOf(slug), 'utf8')), args.url);
+    const other = (slug) => own.otherHost(own.saidInHtml(readFileSync(path.join(outPages, `${slug}.html`), 'utf8')), args.url);
     const rows = (() => { try { return JSON.parse(readFileSync(path.join(args.out, '..', 'state.json'), 'utf8')).pages || []; } catch { return []; } })();
     const waiting = [];
     const sure = own.namesOwn([...own.savedPages(outPages).values()], args.url);
@@ -2162,29 +2164,87 @@ async function main() {
       if (!host || kept) record.put(r.slug, 'saved', kept || null);
       else waiting.push({ idx, slug: r.slug, url: r.url, host, at: r.at, tries: [] });
     }
-    if (!waiting.length) return;
-    console.error(`[crawl] ${waiting.length} page(s) came from another site (${waiting.map((x) => `${x.slug}: ${x.host}`).join(', ')}): asked for again, ${own.TRIES} times at most, ${Math.round(own.BETWEEN_MS / 1000)} s apart`);
-    const drop = (x) => { log.crawl.degraded = log.crawl.degraded.filter((d) => d.slug !== x.slug); if (log.crawl.slashRetries) log.crawl.slashRetries = log.crawl.slashRetries.filter((d) => d.slug !== x.slug); results[x.idx] = null; };
-    const ctx = await newContext(browser, stealth, args.url);
-    await own.loadAgain(waiting, async (x) => {
-      drop(x);
-      try { await captureAt(ctx, x.idx); } catch (err) { console.error(`[crawl] ${x.slug} not loaded: ${err.message}`); return undefined; }
-      return results[x.idx] ? other(x.slug) : null; // null: a redirect now, and handled as one
-    });
-    await ctx.close();
-    for (const x of waiting) {
-      if (x.own) { record.put(x.slug, 'saved', null); console.error(`[crawl] OWN  ${x.slug}  the site's own page after ${x.tries.length + 1} more load(s)`); if (results[x.idx]) continue; } else {
-        drop(x);
-        record.put(x.slug, 'saved', { url: x.url, host: x.host, tries: x.tries, open: true });
-        failedAt(x.idx, Object.assign(new Error(`the server answered with a page of ${x.host}, loaded again ${x.tries.length} times; not captured`), { errorClass: 'OtherSite' }));
-      }
+    const drop = (x) => {
+      for (const k of ['degraded', 'slashRetries', 'failures']) if (log.crawl[k]) log.crawl[k] = log.crawl[k].filter((d) => d.slug !== x.slug);
+      results[x.idx] = null;
       for (const f of [`pages/${x.slug}.html`, `pages/${x.slug}.json`, `assets/screenshots/${x.slug}.png`]) rmSync(path.join(args.out, f), { force: true });
-    }
+    };
+    const missing = (x, what) => {
+      drop(x);
+      record.put(x.slug, 'saved', { url: x.url, host: x.host, tries: x.tries, open: true });
+      failedAt(x.idx, Object.assign(new Error(`the server answered with a page of ${x.host}, ${what}`), { errorClass: 'OtherSite' }));
+    };
+    for (const x of waiting) missing(x, 'asked for again after the others');
+    const again = () => own.loadAgain(waiting, async (x) => {
+      drop(x);
+      try { // a browser of its own each time: none stays open for the minutes between
+        browser = technique === 'chrome-escalated' ? await launchEscalated() : (await launchWithFallback()).browser;
+        await captureAt(await newContext(browser, stealth, args.url), x.idx);
+      } catch (err) { console.error(`[crawl] ${x.slug} not loaded: ${err.message}`); return undefined; } finally { await browser?.close().catch(() => {}); }
+      return results[x.idx] ? other(x.slug) : null; // null: a redirect now, and handled as one
+    }, { done: (x) => {
+      if (!x.own) { missing(x, `loaded again ${x.tries.length} times; not captured`); return; }
+      record.put(x.slug, 'saved', null);
+      if (!results[x.idx]) drop(x); // a redirect leaves no page
+      console.log(`NOW: ${x.slug}: the site's own page after ${x.tries.length + 1} more load(s)${results[x.idx] ? ': captured, give it its row in state.json and freeze it' : ': it redirects, see the crawl log'}`);
+    } });
+    return { waiting, again, times: `${own.TRIES} times at most, ${Math.round(own.BETWEEN_MS / 1000)} s apart` };
   }
   const failedAt = (idx, err) => {
     log.crawl.failures.push(failureRow(urls[idx], slugs[idx], err));
     console.error(`[crawl] FAIL ${slugs[idx]}  ${err.errorClass || 'Error'}: ${err.message}`);
   };
+  /** What the captured pages say together, and the crawl log. Written again when a page comes later (`more`). */
+  async function conclude(at, more = false) {
+    let ok = 0;
+    const dynamicRollup = newDynamicRollup();
+    for (const r of results) if (r) { ok += 1; if (r.dynamic) rollupDynamic(dynamicRollup, r.dynamic, r.slug); }
+
+    // cross-page duplicate (detail == listing) detection — deterministic post-pass
+    // in original queue order: canonical = earliest-QUEUED page per content hash
+    // (not whichever finished first under the pool); later ones marked duplicateOf.
+    const canonicalByHash = new Map();
+    for (const r of results) {
+      if (!r) continue;
+      if (!canonicalByHash.has(r.hash)) { canonicalByHash.set(r.hash, r.slug); continue; }
+      const canonical = canonicalByHash.get(r.hash);
+      const rec = JSON.parse(await readFile(r.file, 'utf8'));
+      rec._signals = rec._signals || {};
+      rec._signals.duplicateOf = canonical;
+      await writeFile(r.file, JSON.stringify(rec, null, 2));
+      console.error(`[crawl] DUP  ${r.slug}  DUP-OF:${canonical}`);
+    }
+    // locale-root capture gaps: the subtree a captured locale root links to but discovery never listed —
+    // surfaced here, and as a ready --detail string for the extract `end` ledger line, not six hours later
+    // in the rollout link audit.
+    // an earlier pass's pages are not gaps, and an earlier locale root keeps its outstanding children (gapRecords)
+    // a redirect source is handled, never a gap
+    log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url)]);
+    if (log.captureGaps.roots.length) {
+      console.error(`[crawl] capture gaps: ${log.captureGaps.roots.map((r) => `${r.root} ${r.uncaptured.length} of ${r.linked} first-level target(s) uncaptured`).join('; ')} — list in _crawl-log.json#captureGaps; ledger --detail "${log.captureGaps.detail}"`);
+    }
+    // discovery gaps: pages linked from any captured page that discovery never listed — reported, never captured (an
+    // explicit --pages list is the scope, so it has none)
+    if (found.source !== 'pages') {
+      log.discoveryGaps = discoveryGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...found.known, ...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url), ...log.crawl.failures.map((f) => f.url)], { source: found.source });
+      if (log.discoveryGaps.total) console.error(`[crawl] discovery gaps: ${log.discoveryGaps.detail}, most linked: ${log.discoveryGaps.targets.slice(0, 5).map((t) => `${new URL(t.url).pathname} (${t.inbound})`).join(', ')} — list in _crawl-log.json#discoveryGaps`);
+    }
+    if (args.dynamics) {
+      log.dynamicSurface = finalizeDynamic(dynamicRollup);
+      console.error(`[crawl] dynamic surface (reach): ${log.dynamicSurface.endpoints.filter((e) => e.sameSite).length} same-site data endpoints, ${log.dynamicSurface.pagesWithSearchForm} pages with a search form, ${log.dynamicSurface.pagesHydrated} hydrated — depth + classification: stardust:dynamics`);
+    }
+    // an explicit list with no live page: one terminal outcome, never a partial run (NoLivePages, above)
+    const dead = args.pages ? noLivePages(args.pages.map((p) => normalizeUrl(p, args.url)), log.crawl, args.captured) : null;
+    delete log.crawl.outcome; delete log.crawl.noLivePages;
+    if (dead) { log.crawl.outcome = 'NoLivePages'; log.crawl.noLivePages = dead; }
+    // merge into existing _crawl-log.json if present
+    const logPath = path.join(args.out, '_crawl-log.json');
+    const prev = existsSync(logPath) ? JSON.parse(await readFile(logPath, 'utf8')) : {};
+    if (Array.isArray(prev.runs)) prev.runs = prev.runs.filter((r) => r.at !== at); // this run, written before some pages were loaded again
+    await writeFile(logPath, JSON.stringify(appendRun(prev, log, at), null, 2));
+    console.error(`[crawl] ${more ? 'so far' : 'done'}. ${ok}/${urls.length} captured, ${log.crawl.redirects.length} redirect(s) (crawl.redirects), ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
+    return dead;
+  }
   let nextIdx = 0;
   async function worker() {
     const ctx = await newContext(browser, stealth, args.url);
@@ -2196,54 +2256,18 @@ async function main() {
     await ctx.close();
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
-  await takeOwnPages();
+  const { waiting, again, times } = await otherSitePages();
   await browser.close();
-  for (const r of results) if (r) { ok += 1; if (r.dynamic) rollupDynamic(dynamicRollup, r.dynamic, r.slug); }
-
-  // cross-page duplicate (detail == listing) detection — deterministic post-pass
-  // in original queue order: canonical = earliest-QUEUED page per content hash
-  // (not whichever finished first under the pool); later ones marked duplicateOf.
-  const canonicalByHash = new Map();
-  for (const r of results) {
-    if (!r) continue;
-    if (!canonicalByHash.has(r.hash)) { canonicalByHash.set(r.hash, r.slug); continue; }
-    const canonical = canonicalByHash.get(r.hash);
-    const rec = JSON.parse(await readFile(r.file, 'utf8'));
-    rec._signals = rec._signals || {};
-    rec._signals.duplicateOf = canonical;
-    await writeFile(r.file, JSON.stringify(rec, null, 2));
-    console.error(`[crawl] DUP  ${r.slug}  DUP-OF:${canonical}`);
+  const at = new Date().toISOString();
+  let dead = await conclude(at, waiting.length > 0);
+  if (waiting.length) {
+    console.log(`NOW: all other pages are captured, go on with them. From another site came ${waiting.map((x) => `${x.slug} (${x.host})`).join(', ')}: asked for again meanwhile, ${times}`);
+    await again();
+    dead = await conclude(at);
   }
-  // locale-root capture gaps: the subtree a captured locale root links to but discovery never listed —
-  // surfaced here, and as a ready --detail string for the extract `end` ledger line, not six hours later
-  // in the rollout link audit.
-  // an earlier pass's pages are not gaps, and an earlier locale root keeps its outstanding children (gapRecords)
-  // a redirect source is handled, never a gap
-  log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url)]);
-  if (log.captureGaps.roots.length) {
-    console.error(`[crawl] capture gaps: ${log.captureGaps.roots.map((r) => `${r.root} ${r.uncaptured.length} of ${r.linked} first-level target(s) uncaptured`).join('; ')} — list in _crawl-log.json#captureGaps; ledger --detail "${log.captureGaps.detail}"`);
-  }
-  // discovery gaps: pages linked from any captured page that discovery never listed — reported, never captured (an
-  // explicit --pages list is the scope, so it has none)
-  if (found.source !== 'pages') {
-    log.discoveryGaps = discoveryGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...found.known, ...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url), ...log.crawl.failures.map((f) => f.url)], { source: found.source });
-    if (log.discoveryGaps.total) console.error(`[crawl] discovery gaps: ${log.discoveryGaps.detail}, most linked: ${log.discoveryGaps.targets.slice(0, 5).map((t) => `${new URL(t.url).pathname} (${t.inbound})`).join(', ')} — list in _crawl-log.json#discoveryGaps`);
-  }
-  if (args.dynamics) {
-    log.dynamicSurface = finalizeDynamic(dynamicRollup);
-    console.error(`[crawl] dynamic surface (reach): ${log.dynamicSurface.endpoints.filter((e) => e.sameSite).length} same-site data endpoints, ${log.dynamicSurface.pagesWithSearchForm} pages with a search form, ${log.dynamicSurface.pagesHydrated} hydrated — depth + classification: stardust:dynamics`);
-  }
-  // an explicit list with no live page: one terminal outcome, never a partial run (NoLivePages, above)
-  const dead = args.pages ? noLivePages(args.pages.map((p) => normalizeUrl(p, args.url)), log.crawl, args.captured) : null;
-  if (dead) { log.crawl.outcome = 'NoLivePages'; log.crawl.noLivePages = dead; }
-  // merge into existing _crawl-log.json if present
-  const logPath = path.join(args.out, '_crawl-log.json');
-  const prev = existsSync(logPath) ? JSON.parse(await readFile(logPath, 'utf8')) : {};
-  await writeFile(logPath, JSON.stringify(appendRun(prev, log, new Date().toISOString()), null, 2));
-  console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.redirects.length} redirect(s) (crawl.redirects), ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
   if (dead) {
     console.error(`[crawl] ${dead.detail}`);
-    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${logPath}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
+    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${path.join(args.out, '_crawl-log.json')}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
     process.exitCode = NO_LIVE_PAGES_EXIT;
   }
 }

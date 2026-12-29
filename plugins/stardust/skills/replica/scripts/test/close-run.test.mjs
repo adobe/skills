@@ -82,8 +82,10 @@ await check('what the live pages ask and the feature list does not name is named
   rmSync('stardust/current/pages/s.json');
 });
 await check('a page the server answered with a sister site\'s is open; two versions of a page are only named', async () => {
-  const f = 'stardust/current/other-site.json'; put(f, [{ slug: 'c', at: 360, url: `${site}/c`, words: { here: ['a@x.test'], there: ['b@x.test'] } }]); assert.equal(await run([], good), 0, said.join('\n')); assert.match(said.join('\n'), /^for the report — c: .*"a@x\.test"; elsewhere: "b@x\.test"/m);
-  put(f, [{ slug: 'a', at: 'saved', url: `${site}/a`, host: 'sister.test', tries: ['sister.test'], open: true }]); assert.equal(await run([], good), 2); assert.match(said.join('\n'), /^open — a is not captured \(the saved page\): .*sister\.test/m); rmSync(f);
+  const f = 'stardust/current/other-site.json'; put(f, [{ slug: 'c', at: 'saved', url: `${site}/c`, words: { here: ['a@x.test'], there: ['b@x.test'] } }]); assert.equal(await run([], good), 0, said.join('\n')); assert.match(said.join('\n'), /^for the report — c: .*"a@x\.test", elsewhere "b@x\.test"/m);
+  put(f, [{ slug: 'a', at: 'saved', url: `${site}/a`, host: 'sister.test', tries: ['sister.test'], open: true }]); assert.equal(await run([], good), 2, said.join('\n')); assert.match(said.join('\n'), /^open — a is not captured \(the saved page\): .*sister\.test/m);
+  put(f, [{ slug: 'a', at: 360, url: `${site}/a`, words: { here: ['a@x.test'], there: ['b@x.test'] }, open: true }]); const row = { slug: 'a', path: '/a', url: `${site}/a`, pass: false, widths: { 360: { pass: false, away: true, error: 'not judged', reasons: ['not judged'] }, 1440: { pass: true, reasons: [] } } };
+  assert.equal(await run([row], good), 2); assert.deepEqual(said.filter((l) => l.startsWith('open')).map((l) => l.slice(0, 40)), ['open — a is not captured at 360 px: the '], 'once, and not as a fault of our page'); rmSync(f);
 });
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);

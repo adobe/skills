@@ -125,13 +125,15 @@ missing, its pictures are judged, and it cannot pass: start `freeze` again, it t
 at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
 
 **A server that holds several sites** answers now and then with a sister site's page: nearly the same words, other colours, another
-address in `canonical` or `og:url`. The crawl and `freeze` ask for such a page again after all others, three times, two minutes apart, and
-never use it. One that stays wrong is not captured and `close-run.mjs` names it as open: start the crawl for it and `freeze` once more before
+address in `canonical` or `og:url`. The crawl and `freeze` ask for such a page again after all others, three times, five minutes apart, and
+never use it. A `NOW` line says when only that is left: go on with the other pages, do not wait for it. One that stays wrong is not captured and `close-run.mjs` names it as open: start the crawl for it and `freeze` once more before
 the report. A page that rightly names another host (all three loads named the same one) is used when its row in `state.json` says why:
 `"otherHost": { "host": "shop.example.com", "reason": "the shop's own page, the source links to it" }`, then the same command again.
-A width, or the saved page, that says another title, e-mail address or phone number than the rest is loaded once more. Where `freeze`
-says that a saved page was replaced, take its content from the new file; where two versions stay, both are named with their words: list
-them in the report. All of it stands in `stardust/current/other-site.json`.
+A width that says another title, e-mail address or phone number than most others is asked for again the same way. When it stays so, it is not
+captured either: the page is judged at its other widths and cannot pass. One that means it so: `"otherWords": { "width": 360, "reason":
+"phones show the number of the hotline" }`. A saved page unlike all widths is asked for again too. Where `freeze` says it was replaced,
+take the content from the new file; where it stays, say in the report which version is delivered. With one or two pages, or half of
+them wrong, none of this can tell. It all stands in `stardust/current/other-site.json`.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it

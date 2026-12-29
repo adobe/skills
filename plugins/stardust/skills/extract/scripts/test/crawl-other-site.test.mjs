@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 try { createRequire(import.meta.url).resolve('playwright/package.json'); } catch { console.log('skip  crawl-other-site (playwright not importable from the scripts dir)'); process.exit(0); }
 let failed = 0; const check = async (n, f) => { try { await f(); console.log(`✓ ${n}`); } catch (e) { failed += 1; console.log(`✗ ${n}\n  ${String(e.message).slice(0, 2500)}`); } };
-const SISTER = 'sister.example.net'; const NAMES = ['index', 'about', 'team', 'jobs', 'once', 'stays', 'moved']; const root = mkdtempSync(join(tmpdir(), 'crawl-other-')); const n = {}; let log = []; let all = false;
+const SISTER = 'sister.example.net'; const NAMES = ['index', 'about', 'team', 'jobs', 'once', 'stays', 'moved']; const root = mkdtempSync(join(tmpdir(), 'crawl-other-')); const n = {}; let log = []; let all = false; let early = null;
 const wrong = { once: (k) => k === 1, stays: () => true, moved: (k) => k === 1 };
 const server = createServer((q, r) => {
   const p = q.url === '/' ? 'index' : q.url.slice(1); if (!NAMES.includes(p)) { r.writeHead(404, { 'content-type': 'text/html' }); r.end('no'); return; }
@@ -22,13 +22,14 @@ const server = createServer((q, r) => {
 await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`; const out = join(root, 'current');
 const crawl = (list, to = out) => new Promise((ok) => {
   const c = spawn(process.execPath, [fileURLToPath(new URL('../crawl.mjs', import.meta.url)), '--url', `${base}/`, '--pages', list.map((p) => (p === 'index' ? '/' : `/${p}`)).join(','), '--out', to, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { env: { ...process.env, STARDUST_OTHER_SITE_MS: '300' } });
-  let said = ''; c.stderr.on('data', (d) => { said += d; }); c.on('close', (code) => ok({ code, said }));
+  let said = ''; early = null; for (const s of [c.stderr, c.stdout]) s.on('data', (d) => { said += d; if (!early && /so far\./.test(said)) early = { files: ['once', 'stays', 'about'].map((p) => existsSync(join(to, `pages/${p}.html`))), log: existsSync(join(to, '_crawl-log.json')) }; }); c.on('close', (code) => ok({ code, said }));
 });
 const json = (f, dir = out) => JSON.parse(readFileSync(join(dir, f), 'utf8')); const has = (p) => ['json', 'html'].map((x) => existsSync(join(out, `pages/${p}.${x}`))).concat(existsSync(join(out, `assets/screenshots/${p}.png`)));
 let r = await crawl(NAMES);
 await check('a page that came from the sister site once is taken again after all others', () => {
-  assert.equal(r.code, 0, r.said); assert.equal(n.once, 2, r.said); assert.ok(log.lastIndexOf('once') > log.indexOf('moved')); assert.doesNotMatch(readFileSync(join(out, 'pages/once.html'), 'utf8'), /sister/i); assert.match(r.said, /OWN {2}once/); assert.equal(n.team, 1);
+  assert.equal(r.code, 0, r.said); assert.equal(n.once, 2, r.said); assert.ok(log.lastIndexOf('once') > log.indexOf('moved')); assert.doesNotMatch(readFileSync(join(out, 'pages/once.html'), 'utf8'), /sister/i); assert.match(r.said, /NOW: once: the site's own page after 1 more load\(s\): captured/); assert.equal(n.team, 1);
 });
+await check('before they are asked for again the others are written down, and nothing of the wrong ones is there', () => { assert.match(r.said, /NOW: all other pages are captured, go on with them\. From another site came once \(sister\.example\.net\), stays/); assert.deepEqual(early, { files: [false, false, true], log: true }); assert.equal(json('_crawl-log.json').runs.length, 1, 'one run'); });
 await check('one that stays is loaded three times more and is no capture: its files go, the log and the record name it', () => {
   assert.equal(n.stays, 4); assert.deepEqual(has('stays'), [false, false, false]); assert.deepEqual(has('once'), [true, true, true]); const { crawl: c } = json('_crawl-log.json'); assert.deepEqual(c.failures.map((f) => [f.slug, f.errorClass]), [['stays', 'OtherSite']]);
   assert.deepEqual(json('other-site.json'), [{ slug: 'stays', at: 'saved', url: `${base}/stays`, host: SISTER, tries: [SISTER, SISTER, SISTER], open: true }]); assert.match(r.said, /done\. 5\/7 captured, 1 redirect\(s\) .*1 failed/);
