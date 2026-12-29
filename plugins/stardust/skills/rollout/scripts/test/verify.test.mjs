@@ -15,8 +15,8 @@ import test from 'node:test';
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'verify.mjs');
 const row = (slug, status = 'deployed') => ({ slug, path: `/${slug}`, delivery: { status } });
 
-async function verify(answer, pages) {
-  const server = createServer((req, res) => { const [status, body = ''] = answer(req.url); res.writeHead(status, { 'retry-after': '0' }); res.end(body); });
+async function verify(answer, pages, asked = []) {
+  const server = createServer((req, res) => { asked.push(req.url); const [status, body = '', more = {}] = answer(req.url); res.writeHead(status, { 'retry-after': '0', ...more }); res.end(body); });
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const proj = mkdtempSync(join(tmpdir(), 'rollout-verify-'));
   const out = join(proj, 'stardust', 'rollout');
@@ -55,4 +55,31 @@ test('a host that keeps answering 429 changes no page: the status stays, the run
   assert.equal(r.after[2].delivery.error, undefined, 'no error written for a page the host would not answer');
   assert.match(r.stdout, /2 rate-limited/);
   assert.match(r.stdout, /the live host answered 429: wait 10 minutes, then run verify again \(never republish for it\)/);
+});
+
+const page = (...links) => [200, `<main><h1>A</h1>${links.map((l) => `<a href="${l}">x</a>`).join('')}</main>`]; const to = (location, status = 301) => [status, '', { location }];
+
+test('a link to a document that is no page of the roster is good when the host answers it with a document, directly or over a redirect; each address is asked for once', async () => {
+  const host = { '/a': page('/fragments/offer', '/home', '/old', '/fragments/offer?x=1#top'), '/b': page('/fragments/offer', '/home', '/older'), '/': page(), '/fragments/offer': [200, '<main><div>Offer</div></main>'], '/home': to('/'), '/older': to('/old', 302), '/old': to('/fragments/offer') };
+  const asked = []; const r = await verify((url) => host[url] || [404], [row('a'), row('b')], asked);
+  assert.equal(r.code, 0, r.stdout + r.stderr); assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'verified']);
+  assert.deepEqual([...asked].sort(), ['/', '/a', '/b', '/fragments/offer', '/home', '/old', '/older']);
+});
+
+test('a document that is not there stays a broken link: a 404, a redirect that ends in one, in a circle or on another host, an empty answer, a file that is no document', async () => {
+  const host = { '/a': page('/fragments/none', '/moved', '/round', '/away', '/empty', '/data'), '/moved': to('/nowhere'), '/round': to('/round-2'), '/round-2': to('/round'), '/away': to('https://files.example/'), '/empty': [200, ''], '/data': [200, '{}', { 'content-type': 'application/json' }] };
+  for (const [link, only] of Object.entries({ '/fragments/none': 1, '/moved': 1, '/round': 1, '/away': 1, '/empty': 1, '/data': 1 })) {
+    const asked = []; const r = await verify((url) => (url === '/a' ? page(link) : host[url] || [404]), [row('a')], asked);
+    assert.equal(r.code, only, link); assert.equal(r.after[0].delivery.error, `broken internal links: ${link}`); assert.equal(new Set(asked).size, asked.length, `${link}: ${asked}`);
+  }
+});
+
+test('a redirect to a page of the roster asks for that page once, for its own check', async () => {
+  const asked = []; const r = await verify((url) => ({ '/a': page('/old-b'), '/b': page(), '/old-b': to('/b') }[url] || [404]), [row('a'), row('b')], asked);
+  assert.equal(r.code, 0, r.stdout); assert.deepEqual(asked.sort(), ['/a', '/b', '/old-b']);
+});
+
+test('a link the host would not answer for (429) decides nothing: the page keeps its status, exit 3', async () => {
+  const r = await verify((url) => (url === '/a' ? page('/fragments/offer') : [429]), [row('a', 'verified')]);
+  assert.equal(r.code, 3, r.stdout); assert.equal(r.after[0].delivery.status, 'verified'); assert.match(r.stdout, /1 rate-limited/);
 });

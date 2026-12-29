@@ -14,7 +14,8 @@
  *
  * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
- * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
+ * in coverage, or over HTTP to a document the host under test answers with itself (a shared
+ * document, a redirect of the project that ends in one; each address is asked for once), and `delivery.gate.pass` is not false (the pixel table's verdict,
  * written by `update-coverage.mjs --gate` — #125).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
@@ -90,15 +91,41 @@ async function fetchPage(p) {
   } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
 }
 
-function checkLinks(body) {
-  const broken = [];
+// An address that is no page of the roster, over HTTP: does the host under test answer it with a document of its own? Redirects
+// are followed one by one, on that host only: each address is asked for once in a run. → true | false | RATE_LIMITED
+const HOPS = 5;
+const asked = new Map();
+function answers(path, hops = 0) {
+  if (hops && knownPaths.has(norm(path))) return true; // a redirect to a page of the roster, which has a check of its own
+  if (hops > HOPS) return false;
+  if (!asked.has(path)) asked.set(path, ask(path));
+  return asked.get(path).then((r) => (r.to ? answers(r.to, hops + 1) : r.is));
+}
+async function ask(path) {
+  try {
+    const url = new URL(path, BASE); const res = await request(url.href, { redirect: 'manual' });
+    if (res === RATE_LIMITED) return { is: RATE_LIMITED };
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel?.(); const to = res.headers.get('location') && new URL(res.headers.get('location'), url);
+      return to && to.host === url.host && to.pathname !== url.pathname ? { to: to.pathname } : { is: false };
+    }
+    const body = await res.text(); const type = res.headers.get('content-type') || 'text/html';
+    return { is: res.status === 200 && /html/i.test(type) && body.trim() !== '' };
+  } catch { return { is: false }; }
+}
+
+/** → { broken: [paths], limited: the host did not say whether one of them is there } */
+async function checkLinks(body) {
+  const broken = new Set(); let limited = false;
   for (const m of body.matchAll(/href="(\/[^"]*)"/g)) {
     const target = norm(m[1]);
     if (target.startsWith('//')) continue; // protocol-relative external
     if (/\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip|ics)$/i.test(target)) continue; // assets
-    if (!knownPaths.has(target)) broken.push(target);
+    if (knownPaths.has(target) || broken.has(target)) continue;
+    const is = ROOT ? false : await answers(m[1].split(/[?#]/)[0]);
+    if (is === RATE_LIMITED) limited = true; else if (!is) broken.add(target);
   }
-  return [...new Set(broken)];
+  return { broken: [...broken], limited };
 }
 
 // Artifact type drives what "renders correctly" means — a fragment has no <h1>,
@@ -114,10 +141,10 @@ function artifactType(p) {
   return 'page';
 }
 
-// Typed render-truth: returns a failure reason or null. Pages must render one
+// Typed render-truth: returns a failure reason, RATE_LIMITED (its links could not all be asked for) or null. Pages must render one
 // <h1> and carry no about:error; fragments skip the <h1> rule; indexes must be
 // valid JSON with rows. Link integrity applies to pages and fragments.
-function renderCheck(type, body) {
+async function renderCheck(type, body) {
   if (type === 'index') {
     // a valid index with zero rows is a legitimate state (nothing published yet),
     // not a failure — only malformed JSON or a missing data[] array fails.
@@ -130,9 +157,9 @@ function renderCheck(type, body) {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
     if (h1 !== 1) return `page should render exactly one <h1>, found ${h1}`;
   }
-  const broken = checkLinks(body);
+  const { broken, limited } = await checkLinks(body);
   if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
-  return null;
+  return limited ? RATE_LIMITED : null;
 }
 
 const target = pages.filter((p) => {
@@ -146,10 +173,11 @@ const results = [];
 for (const p of target) {
   const r = await fetchPage(p);
   const type = artifactType(p);
-  if (r.rateLimited) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
+  const said = r.ok ? await renderCheck(type, r.body) : null;
+  if (r.rateLimited || said === RATE_LIMITED) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
   let status = 'verified'; let reason = null;
   if (!r.ok) { status = 'failed'; reason = r.reason; }
-  else { reason = renderCheck(type, r.body); if (reason) status = 'failed'; }
+  else { reason = said; if (reason) status = 'failed'; }
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
   p.delivery = p.delivery || {};

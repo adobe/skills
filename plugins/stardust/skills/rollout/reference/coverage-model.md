@@ -163,8 +163,9 @@ adds no block and is always `convert: []`.
 
 `verify.mjs` flips delivered pages to `verified` or `failed` based on: reachable
 (HTTP 200 / file present), no `about:error` in the body, and every internal
-`href="/…"` resolving to a known delivered path. Offline `--root <dir>` mode maps
-each delivered path back to a file for testing against a local export.
+`href="/…"` resolving to a known delivered path, or to a document the host
+answers with itself, directly or over the project's redirects. Offline
+`--root <dir>` mode maps each delivered path back to a file and asks no host.
 
 ## Optimize gate (findings lifecycle)
 
