@@ -18,7 +18,7 @@
  * place in the project's one queue (run-queue.mjs).
  */
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1412,8 +1412,12 @@ async function checkNow(o) {
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
   // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
-  const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && Object.values((readJson(pageFile(p.slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null));
+  const judged = (slug) => Object.values((readJson(pageFile(slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null);
+  const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && judged(p.slug));
   const meanwhile = again ? nextType((readJson(o.state) || {}).pages, documents()) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile)); log(o, 'meanwhile', meanwhile); }
+  // a page of every type is judged now, or was: what no check sees is compared by hand while this one runs. Said once: found later, it makes every page due again
+  const handFile = join(out, 'by-hand.json'); const typed = (readJson(o.state) || {}).pages || []; const byHand = o.stage !== 'prototype' && typed.length > 0 && !existsSync(handFile) && !nextType(typed, documents().filter((s) => chosen.has(s) || judged(s)));
+  if (byHand) { console.log(byHandLine); writeJson(handFile, { said: new Date().toISOString() }); log(o, 'by hand'); }
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set(); const sums = new Map();
@@ -1686,7 +1690,7 @@ async function checkNow(o) {
   if (tagged.size) { const hosts = [...new Set([...tagged.values()].flat())]; console.log(`${tagged.size} page(s) ask for measuring services on this test address (${some([...tagged.keys()])}: ${hosts.slice(0, 4).join(', ')}${hosts.length > 4 ? ` and ${hosts.length - 4} more` : ''}). Nothing left this browser, but every other visitor of it is counted in the customer's figures: load tags only on the customer's own domain (dynamics/reference/martech.md)`); log(o, 'measuring kept in', { pages: tagged.size, hosts }); }
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
-  const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
+  const mend = [...openRepairs(pages), ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
   const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? `Start ${FREEZE_JOB}: it uses the live page once more, then check` : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
@@ -1790,6 +1794,9 @@ export function nextType(rows, built) {
 }
 /** Its line, the first of a check that judges the home page again: run-bg.mjs ends its wait at it. Pure. */
 export const meanwhileLine = ({ type, pages, first }) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first`;
+export const byHandLine = 'NOW: this check judges a page of every type. While it runs, compare by hand what no check sees, on one page of each type at 1440 and 360: what the pointer and the keyboard focus change, links that open a new tab, swipes, forms and dialogs (look at them, never send). One list, repaired together with what this check names';
+/** blocks-check.mjs beside the first check of every type: a block that is not planned or not used is repaired with the other faults, not after the last check. → REPAIR lines */
+const blockRepairs = () => { try { return JSON.parse(spawnSync(process.execPath, [join(HERE, 'blocks-check.mjs'), '--json'], { encoding: 'utf8', timeout: 60000 }).stdout).problems.map((p) => `REPAIR blocks, ${p.kind}: ${p.what}`); } catch { return []; } }; // spec/ is not copied: close-run says it
 /** Two checks in a row may name the same page types: one that nobody builds was given up. */
 const UNBUILT_TIMES = 2;
 /**

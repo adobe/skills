@@ -41,7 +41,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   what updates it on the source, and what does here. Read `stardust/dynamics/services.md` for these rows (`freeze` writes
   it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason. Look in this order: plain content, a block of this project, the
   Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
-  `blocks-check.mjs` compares the build with it: run it after the first page of each type, and at the end.
+  `blocks-check.mjs` compares the build with it: the check that judges a page of every type runs it, and `close-run.mjs`.
 - **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
   one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source or, without
   one, all the words in it, copied by script: the check looks for them there. Before you upload it, compare it with the
