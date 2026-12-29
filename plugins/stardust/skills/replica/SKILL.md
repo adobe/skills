@@ -38,7 +38,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   on that list, not against one example.
 - **Which blocks.** Before the first block, write `stardust/blocks.md`: a table with one row per pattern (Pattern; Kind:
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
-  what updates it on the source, and what does here. Look in this order: plain content, a block of this project, the
+  what updates it on the source, and what does here. Read `stardust/dynamics/services.md` for these rows (`freeze` writes
+  it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason. Look in this order: plain content, a block of this project, the
   Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
   `blocks-check.mjs` compares the build with it: run it after the first page of each type, and at the end.
 - **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
@@ -140,7 +141,8 @@ the part you need.
 - `stardust/replica/report.md` at the end. First the pages that do not pass, with width, numbers and cause, or "none";
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
   reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do. The line `for the
-  owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it.
+  owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
+  feature list`, analytics and advertising included.
 
 **Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
 answers with one word.

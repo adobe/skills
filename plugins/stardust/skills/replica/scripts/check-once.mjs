@@ -539,10 +539,16 @@ async function sameState(o, p, capture, stays) {
   }
 }
 
+/** The services the live pages ask, from the capture, on one list before the first block is built. It stops nothing. */
+async function tellServices() {
+  const file = ['../../dynamics/scripts/services.mjs', '../dynamics/services.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); if (!file) return;
+  try { const s = (await import(file.href)).writeServices(); if (s.all.length) console.log(`the live pages ask ${s.all.length} services: ${s.out}, read it when you write the feature list`); } catch (e) { console.log(`the services could not be read: ${e.message}`); }
+}
 async function freeze(o) {
   const state = readJson(o.state); if (!state) throw new Error(`${o.state} not found`);
   const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
   if (!pages.length) throw new Error('no page with a url to freeze');
+  await tellServices();
   const home = homeOf(state); const used = o.widths.filter((w) => ACTION_WIDTHS.includes(w)); const wide = [...used, ...o.widths.filter((w) => !used.includes(w))];
   // the point from which there is something to check: the first page of every type is ready
   const order = freezeOrder(pages, home); const types = new Set(); const firsts = new Map(order.filter((p) => { const k = p.type || p.slug; if (types.has(k)) return false; types.add(k); return true; }).map((p) => [p.slug, o.widths.length])); let open = firsts.size < order.length ? firsts.size : -1;

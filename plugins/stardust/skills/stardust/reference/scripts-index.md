@@ -17,18 +17,19 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
 - `deploy/style-fingerprint.mjs` — variation groups: `file:///abs/<proto>.html`
 - `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional]`; exit 2 errors, 6 capped
-- `diff/chrome-explore.mjs` — header states, motion, scroll: `<url> <out.json> [--width 1440,390 --max-requests 600]`
-- `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped > 0
-- `diff/content-diff.mjs` — structure + attribute/icon diff: `<protoURL> <edsURL> [--main <sel> --profile generic --json]`
-- `diff/content-presence.mjs` — content per band + controls: `<originURL> <servedURL>`; exit 2 = MISSING/HIDDEN
-- `diff/live-snapshot.mjs` — the probes' frozen live side: `check|info|html|drift <f>`
-- `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`
-- `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
+- `diff/chrome-explore.mjs` — header states, motion: `<url> <out.json> [--width 1440,390 --max-requests 600]`
+- `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped
+- `diff/content-diff.mjs` — structure, attributes, icons: `<protoURL> <edsURL> [--main <sel> --profile generic --json]`
+- `diff/content-presence.mjs` — content per band: `<originURL> <servedURL>`; exit 2 = MISSING/HIDDEN
+- `diff/live-snapshot.mjs` — frozen live side: `check|info|html|drift <f>`
+- `diff/unit-geometry.mjs` — unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`
+- `diff/visual-diff.mjs` — screenshot diff: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
 - `dynamics/dynamics-check.mjs` — replay parity: `--origin <h> [--require-operated --parity <json>]`
-- `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
+- `dynamics/services.mjs` — services the live pages ask; which no feature names
+- `dynamics/dynamics-detect.mjs` — dynamic features: `--urls a,b [--from-state stardust/state.json]`
 - `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
-- `dynamics/snapshot-api.mjs` — record own API calls: `--origin <h> --calls calls.json [--out <dir>]`
-- `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
+- `dynamics/snapshot-api.mjs` — own API calls: `--origin <h> --calls calls.json [--out <dir>]`
+- `dynamics/snapshot-forms.mjs` — live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
 - `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics]`; 3 = no live page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`

@@ -12,6 +12,7 @@ site *do* now?".
   "_provenance": { "writtenBy": "stardust:dynamics", "writtenAt": "<iso>" },
   "method": "one line: how features were fed / built",
   "fixed": [ { "value": "2.7k shares", "on": "/path", "source": "where the live page gets it" } ],
+  "leftOut": [ { "service": "a name or address from services.md", "why": "one line for the owner" } ],
   "features": [
     {
       "id": "contact-modal", "feature": "contact modal", "class": "M", "pages": 49,
@@ -82,3 +83,5 @@ while the typeahead returned 10 entries for a source answer of 3.
 8. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
    is honest about what runs.
 9. **Re-run after every phase** and before the final report. The check is read-only.
+10. **Every service of the live site by name.** `services.mjs` lists what the captured pages ask (`stardust/dynamics/services.md`):
+    each is a feature, or a row of `leftOut` with its reason. It names what is missing and fails nothing.

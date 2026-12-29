@@ -31,10 +31,12 @@ export function writeText(file, text) { mkdirSync(dirname(file), { recursive: tr
 export function provenance(script, extra = {}) {
   return { writtenBy: `stardust:dynamics ${script}`, writtenAt: new Date().toISOString(), ...extra };
 }
-/** What a replay used: the documents, the code and the list of checks as they are here. The same digest = its report still says how the site is. */
+/** What a replay used: the documents, the code and the list of checks as they are here. The same digest = its report still says how the site is. `leftOut` is
+ * for the reader and no check uses it: a reason written at the end does not ask for another replay. */
 export function buildDigest(parity = 'stardust/dynamics/parity.json', roots = ['content', 'blocks', 'scripts', 'styles', 'fonts', 'icons', 'head.html', 'helix-query.yaml', 'stardust/martech-contract.json']) {
   const h = createHash('sha256'); const add = (f) => { if (!existsSync(f)) return; if (statSync(f).isDirectory()) readdirSync(f).sort().forEach((x) => add(join(f, x))); else h.update(`${f}\0`).update(readFileSync(f)).update('\0'); };
-  [...roots, parity].forEach(add); return h.digest('hex').slice(0, 16);
+  roots.forEach(add); let checks = null; try { const { leftOut, ...rest } = JSON.parse(readFileSync(parity, 'utf8')); checks = JSON.stringify(rest); } catch { /* not there, or not readable: as it is */ }
+  if (checks) h.update(`${parity}\0`).update(checks).update('\0'); else add(parity); return h.digest('hex').slice(0, 16);
 }
 
 /* ------------------------------------------------------------- browser --- */

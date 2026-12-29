@@ -75,6 +75,12 @@ await check('what still leads to the old site is one line for the owner with its
   assert.match(said.join('\n'), /^for the owner's list — before 127\.0\.0\.1:\d+ points to the new site: 1 address in it still leads .*links in pages 1 \(\/team\)/m); assert.match(readFileSync('stardust/replica/before-the-domain-moves.md', 'utf8'), /\| \/team \| content\/index\.html \|/);
   put('content/index.html', ''); assert.equal(await run([], good), 0); assert.doesNotMatch(said.join('\n'), /owner's list/); assert.ok(!existsSync('stardust/replica/before-the-domain-moves.md'));
 });
+await check('what the live pages ask and the feature list does not name is named, and changes no answer; a reason to leave it out is enough and asks for no new replay', async () => {
+  put('stardust/current/pages/s.json', { slug: 's', url: `${site}/s`, dynamic: { endpoints: [{ method: 'GET', host: new URL(site).host, path: '/api/shares', query: [], contentType: 'application/json', status: 200 }] } });
+  assert.equal(await run([], good), 0, said.join('\n')); assert.match(said.join('\n'), /^not in the feature list — \/api\/shares: GET application\/json; 1 page \(s\)$/m); assert.equal(JSON.parse(readFileSync('stardust/replica/closing.json', 'utf8')).unnamed.length, 1);
+  const before = buildDigest(); put('stardust/dynamics/parity.json', { features: [], leftOut: [] }); const without = buildDigest(); put('stardust/dynamics/parity.json', { features: [], leftOut: [{ service: '/api/shares', why: 'private' }] }); assert.equal(buildDigest(), without); assert.notEqual(before, without);
+  rmSync('stardust/current/pages/s.json');
+});
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);
   assert.match(said.join('\n'), /"event":"blocked","detail":"owner_needed: \/a at 360/); assert.equal(asked.filter((u) => u === '/gone.png').length, 2, 'asked twice');
