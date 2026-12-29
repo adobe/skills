@@ -41,7 +41,8 @@ export function drawingsNow({ animations = true, keep = true } = {}) {
       const s = getComputedStyle(p); kinds.push(s.position);
       if (s.overflowX !== 'visible' || s.overflowY !== 'visible') { const q = p.getBoundingClientRect(); l = Math.max(l, q.left); r = Math.min(r, q.right); t = Math.max(t, q.top); u = Math.min(u, q.bottom); }
     }
-    l = Math.max(l, 0); r = Math.min(r, document.documentElement.clientWidth); return { at: [Math.round(l + scrollX), Math.round(t + scrollY), Math.round(r - l), Math.round(u - t)], ...(kinds.includes('fixed') ? { fixed: true } : {}), ...(kinds.some((k) => /^(fixed|sticky)$/.test(k)) ? { pinned: true } : {}) };
+    l = Math.max(l, 0); r = Math.min(r, document.documentElement.clientWidth); const fixed = kinds.includes('fixed'); // its place in the picture is its place in the window, wherever the page stands
+    return { at: [Math.round(l + (fixed ? 0 : scrollX)), Math.round(t + (fixed ? 0 : scrollY)), Math.round(r - l), Math.round(u - t)], ...(fixed ? { fixed: true } : {}), ...(kinds.some((k) => /^(fixed|sticky)$/.test(k)) ? { pinned: true } : {}) };
   };
   const name = (e) => `${e.localName}${e.id ? `#${e.id}` : ''}${[...e.classList].slice(0, 2).map((c) => `.${c}`).join('')}`;
   const endless = new Map(); if (animations) for (const a of new Set(roots.flatMap((r) => (r.getAnimations ? r.getAnimations() : [])))) { const e = a.effect && a.effect.target; if (e && a.playState === 'running' && a.effect.getComputedTiming().iterations === Infinity && !endless.has(e)) endless.set(e, a.animationName || ''); }
@@ -219,6 +220,14 @@ export function alike(live, ours) {
   const [x, y, w, h] = live.at; const like = (ours || []).map((o, i) => [o, i]).filter(([{ at: [u, v, p, q] }]) => Math.abs(u - x) <= 0.1 * w + 4 && Math.abs(p - w) <= 0.2 * w && Math.abs(q - h) <= 0.2 * h && Math.abs(v - y) <= NEAR);
   like.sort(([a], [b]) => (b.kind === live.kind) - (a.kind === live.kind) || Math.abs(a.at[1] - y) - Math.abs(b.at[1] - y)); return like.length ? like[0][1] : null;
 }
+/**
+ * Where none of ours is like the live drawing: the one that is probably meant for it, of its kind, too far from its place or of another size; null = there is none.
+ * `every` = all live ones: what is like one of them is that one. Pure.
+ */
+export function elsewhere(live, ours, every = [live]) {
+  if (alike(live, ours) !== null) return null; const taken = new Set(every.map((a) => alike(a, ours))); const area = (o) => o.at[2] * o.at[3];
+  return (ours || []).filter((o, i) => !taken.has(i) && o.kind === live.kind && area(o) >= area(live) / 4 && area(o) <= area(live) * 4).sort((a, b) => Math.abs(a.at[1] - live.at[1]) - Math.abs(b.at[1] - live.at[1]))[0] || null;
+}
 /** One look at ours: does it move at the places where the live page does, and through the same colours? `live` = the live ones that do. */
 /** `every`: all live ones, also those this look does not ask for: what is one of them is not another. */
 const lookOnce = (page, live, how) => whole(page, () => looked(page, live, how));
@@ -238,7 +247,7 @@ async function looked(page, live, { shot, vh, alive, every = live }) {
       for (const end = Date.now() + SEARCH_MS; open && Date.now() < end;) { await page.waitForTimeout(SEARCH_STEP); open = near(await shot()); alive(); }
       await stage(page, null);
       for (const [i, l] of look) {
-        const canvas = l.a.kind === 'canvas'; const limit = colourLimit(l.a.own, l.a.gap); const none = { at: areas[i].at, share: 0, fields: 0, moved: false };
+        const canvas = l.a.kind === 'canvas'; const limit = colourLimit(l.a.own, l.a.gap); const away = elsewhere(l.a, ours, every); const none = { at: areas[i].at, share: 0, fields: 0, moved: false, ...(away ? { away: { name: away.name, at: away.at } } : {}) };
         if (!l.fits || !found[i]) { out[i] = { ...none, ...(canvas ? { distance: null, limit, colour: l.fits } : {}) }; continue; } // nothing there that could move: that is what is said, not its colours
         const { by } = l; const colour = l.distance <= limit;
         // nothing of ours is like it, and what moves there has not its colours: it is something else
@@ -261,16 +270,26 @@ export async function measureOurs(page, live, { shot, vh, alive = () => {}, agai
 export async function visit(page, live, vh) { for (const { from } of windowsOf(live, vh)) { await settle(page, from); await drawing(page); } }
 
 /** The live record, once the page was loaded for less motion: `less` = what measureDrawings found there, with the place in its picture. Pure. */
-export function withStill(moves, less, why = null) {
+export function withStill(moves, less, why = null, tall = true) { // tall: that page is as high as this one
   return moves.map((a) => {
     if (!a.moves) return a; const like = (less || []).filter((b) => b.kind === a.kind && b.name === a.name && Math.abs(b.at[0] - a.at[0]) <= 4 && Math.abs(b.at[1] - a.at[1]) <= NEAR && Math.abs(b.at[2] - a.at[2]) <= 2 && Math.abs(b.at[3] - a.at[3]) <= 2)[0];
     if (a.kind !== 'canvas') return less ? { ...a, still: { stands: !like || !like.moves } } : a; // no longer animated: it stands
     const no = (text, x = {}) => ({ ...a, still: { ...x, replaced: false, why: text } });
-    if (why) return no(why); if (a.pinned) return no('it keeps its place in the window'); if (!like || !like.shown || !a.shown || Math.abs(like.shown[2] - a.shown[2]) > 2 || Math.abs(like.shown[3] - a.shown[3]) > 2) return no('it shows no drawing there'); const stands = !like.moves; const all = unpacked(a.cells, a.cells.length * 4); const full = like.drawn >= FULL * count(all);
+    if (why) return no(why); if (a.pinned && !a.fixed) return no('it keeps its place in the window while the page moves on'); /* what is fixed is in the picture once, on the first screen */ if (!like || !like.shown || !a.shown || Math.abs(like.shown[2] - a.shown[2]) > 2 || Math.abs(like.shown[3] - a.shown[3]) > 2) return no('it shows no drawing there'); if (a.every && !tall) return no('the page has another height there'); const stands = !like.moves; const all = unpacked(a.cells, a.cells.length * 4); const full = like.drawn >= FULL * count(all);
     if (!stands) return no('it moves there too', { stands, full }); if (!full) return no('it does not show its full drawing there', { stands, full });
     return { ...a, still: { at: a.shown, from: like.shown, stands, full, replaced: true } };
   });
 }
+/**
+ * Where a drawing that is fixed in the window stands in the picture of the whole page, which is put together from screens: → [[x, y, w, h]]. `every`: it is the page's
+ * backdrop and stands in each screen; else it is in the first one only. A row that two screens show is the later one's. Pure.
+ */
+export function stripsOf([x, y, w, h], every, height, vh) {
+  const tops = []; for (let t = 0; t < height; t += vh) tops.push(Math.max(0, Math.min(t, height - vh))); const out = [];
+  (every ? tops : tops.slice(0, 1)).forEach((top, k) => { const from = Math.max(top, top + y); const to = Math.min(top + y + h, tops[k + 1] ?? height); if (to > from) out.push([x, from, w, to - from]); }); return out;
+}
+/** Runs IN THE PAGE after its last screen, while its layers are as they were there: does each of these fixed drawings stand in every screen? One in a layer that is hidden now does not (stitch-shot.mjs, layerPass). */
+export const inEveryScreen = (which) => which.map((i) => { for (let e = window.__sdMoves[i][0]; e; e = e.assignedSlot || e.parentElement || (e.getRootNode().host ?? null)) if (e.hasAttribute('data-sd-opacity')) return false; return true; });
 /** Copies a rectangle from one picture into another. Pure. */
 export function paste(to, from, [x, y, w, h], [u, v]) {
   const wide = Math.min(w, to.width - x, from.width - u); if (wide <= 0) return;
@@ -296,6 +315,7 @@ export function moveProblems(live, ours, asked = true) {
   const list = (live || []).filter((a) => a.moves); if (!asked || !list.length) return []; const bad = (text) => ({ kind: 'moves', text });
   if (!ours) return [bad('nothing says whether our drawings move: take our picture again')];
   return list.flatMap((a, i) => { const b = ours[i]; if (!b) return []; const what = a.kind === 'canvas' ? 'a drawing' : 'an animation';
+    if (!b.moved && b.away) return [bad(`${what} at ${placed(a)} moves on the live page and stands elsewhere here: ours is at ${placed(b.away)}. Put it in its place, in its size`)];
     if (!b.moved) return [bad(`${what} at ${placed(a)} moves on the live page and ${b.share > 0.01 ? `hardly does here: ${Math.round(b.share * 100)} % of it changes in ${b.fields} of 16 fields, there ${Math.round(a.share * 100)} % in ${a.fields}` : 'stands still here'}: rebuild its movement with our own code`)];
     return b.colour === false ? [bad(`the drawing at ${placed(a)} moves here through other colours than on the live page: ${b.distance} apart at the nearest moment, ${b.limit} is allowed. With less motion it can look right and still be another drawing`)] : []; });
 }

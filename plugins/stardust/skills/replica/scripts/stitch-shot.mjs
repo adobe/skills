@@ -196,7 +196,7 @@ import { spawn } from 'child_process';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
-import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inRows, lessArgs, lower, measureDrawings, measureOurs, movesIn, paste, placesNow, rowsOf, visit, withStill } from './capture-moves.mjs';
+import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inEveryScreen, inRows, lessArgs, lower, measureDrawings, measureOurs, movesIn, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
@@ -1197,18 +1197,19 @@ async function takeActions(page, opts, alive) {
 /** A canvas that moves shows another moment in every load: this page once more, with less motion, and its place in the picture is taken from there. On ours `from` = the live record.
  * A live page that does not come a second time keeps the moment, and its record says so; ours has no picture then. */
 async function stillDrawings({ url, given, out, record, opts, PNG }) {
-  const rec = JSON.parse(readFileSync(record, 'utf8')); const wanted = opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (rec.moves || []).filter((a) => a.moves && a.kind === 'canvas' && !a.pinned); if (!wanted.length && opts.build) return;
+  const rec = JSON.parse(readFileSync(record, 'utf8')); const wanted = opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (rec.moves || []).filter((a) => a.moves && a.kind === 'canvas' && (!a.pinned || a.fixed)); if (!wanted.length && opts.build) return;
+  const placed = (a, at) => (a.fixed ? stripsOf(at, a.every, rec.height, opts.vh) : [at]);
   const file = `${out.replace(/\.png$/i, '')}.less.png`; const side = sidecarOf(file); let why = null; let less = null;
   if (wanted.length) {
-    const r = await new Promise((ok) => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), ...lessArgs(process.argv.slice(2), url, given, file, rowsOf(wanted.map((a) => (opts.build ? a.still.at : a.shown))))], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('error', (e) => ok({ code: 1, err: e.message })); c.on('close', (code) => ok({ code, err })); });
+    const r = await new Promise((ok) => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), ...lessArgs(process.argv.slice(2), url, given, file, rowsOf(wanted.flatMap((a) => placed(a, opts.build ? a.still.at : a.shown))))], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('error', (e) => ok({ code: 1, err: e.message })); c.on('close', (code) => ok({ code, err })); });
     try { less = r.code === 0 ? JSON.parse(readFileSync(side, 'utf8')) : null; } catch { less = null; }
     if (!less) why = `the page did not open once more with less motion (${firstLine({ message: r.err.trim().split('\n').pop() || `exit ${r.code}` })})`;
   }
   try {
     if (why && opts.build) throw new Error(why);
     const read = (f) => { const b = readFileSync(f); return readPng(b) || PNG.sync.read(b); }; const pairs = [];
-    if (opts.build) for (const a of wanted) { const [x, y, w, h] = a.still.at; pairs.push([[x, y + lower(a.still.at, rec.drawings), w, h], [a.still.from[0], y + lower(a.still.at, less.drawings)]]); }
-    else { rec.moves = withStill(rec.moves, less && less.moves, why); for (const a of rec.moves) if (a.still && a.still.replaced) pairs.push([a.still.at, a.still.from]); }
+    if (opts.build) for (const a of wanted) { if (a.fixed) { placed(a, a.still.at).forEach((s) => pairs.push([s, s])); continue; } const [x, y, w, h] = a.still.at; pairs.push([[x, y + lower(a.still.at, rec.drawings), w, h], [a.still.from[0], y + lower(a.still.at, less.drawings)]]); }
+    else { rec.moves = withStill(rec.moves, less && less.moves, why, less && less.height === rec.height); for (const a of rec.moves) if (a.still && a.still.replaced) { if (a.fixed) placed(a, a.shown).forEach((s) => pairs.push([s, s])); else pairs.push([a.still.at, a.still.from]); } }
     if (pairs.length) { const to = read(out); const from = read(file); for (const p of pairs) paste(to, from, ...p); const buf = await writePng(PNG, { width: to.width, height: to.height, data: to.data }); const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, buf); renameSync(tmp, out); }
     if (opts.build) rec.less = less.drawings; writeJsonAtomic(record, rec);
     for (const a of opts.build ? [] : rec.moves) if (a.moves) console.log(`it moves by itself: ${a.name} at y ${a.at[1]}${a.kind === 'canvas' ? `: ${a.still.replaced ? 'shown as it stands with less motion' : `the moment of the picture counts, ${a.still.why}`}` : ''}`);
@@ -1512,7 +1513,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
-    if (moves && !opts.build && moves.length) { const at = await page.evaluate(placesNow, moves.map((a) => a.n)); moves = moves.map(({ n, ...a }, i) => ({ ...a, shown: at[i], ...(a.moves && a.kind === 'canvas' ? { still: { replaced: false, why: 'it was not loaded with less motion' } } : {}) })); }
+    if (moves && !opts.build && moves.length) { const at = await page.evaluate(placesNow, moves.map((a) => a.n)); const every = await page.evaluate(inEveryScreen, moves.map((a) => a.n)); moves = moves.map(({ n, ...a }, i) => ({ ...a, shown: at[i], ...(a.fixed && every[i] ? { every: true } : {}), ...(a.moves && a.kind === 'canvas' ? { still: { replaced: false, why: 'it was not loaded with less motion' } } : {}) })); }
     if (opts.build && (opts.moving || opts.lessMotion)) drawings = [...(await page.evaluate(drawingsNow, { animations: false, keep: false })), ...endless];
     const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
     if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
