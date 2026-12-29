@@ -17,6 +17,7 @@
  * began and did not end is `pending` and passes nowhere. summary.json is rebuilt from the pages. Every browser takes a
  * place in the project's one queue (run-queue.mjs).
  */
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -29,6 +30,7 @@ import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
 import { MOVE_WIDTHS, moveNotes, moveProblems } from './capture-moves.mjs';
+import { judgeOurs, openToWatch, placesOf, seenFile, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
 import { driftHint, exactInPage, exactOf, exactOurs } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
@@ -398,7 +400,7 @@ export function lostAgain(old, now, same) {
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; // pictures that had not come when the page was read
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.designs) r.designs = read.designs; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; // pictures that had not come when the page was read
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}), ...(row.away ? { away: true } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -408,7 +410,7 @@ export function widthResult(row, read) {
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!pixelOk && read && read.drift) r.reasons = r.reasons.map((l) => (/^pixel /.test(l) ? `${l} (${read.drift})` : l)); // on the line it explains: a line of its own would count as a cause
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
-  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []));
+  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []));
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error }; }
@@ -527,6 +529,7 @@ const browse = (o, what, fn, takes = 1) => withBrowser(fn, { slots: o.browsers, 
 /** One that loads the live site: at most LIVE_LOADS in the whole project, however many places there are. */
 const browseLive = (o, what, fn) => withBrowser(() => browse(o, what, fn), { slots: LIVE_LOADS, dir: `${QUEUE}-live` });
 
+const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
   const { siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const diff = siblingPath('diff', 'measure-live.mjs');
@@ -653,6 +656,35 @@ const comparing = async () => (await import(pathToFileURL(join(HERE, 'reference.
  * taken when it shows what most widths show and is the first one in everything else. Before anything was judged only. An element that stayed
  * at two pages is there at some widths on purpose (`stays`: { name: Set of pages }): nobody asks for it again.
  */
+/** Places of a page with several designs, one seen (designs.mjs), that the live page was not seen to leave as they are. → { open: { width: places }, toWatch } */
+function severalDesigns(o, slug) {
+  if (o.stage === 'prototype') return { open: {}, toWatch: [] };
+  return unsettled(Object.fromEntries(o.widths.map((w) => { const d = referenceDirs(o, slug, w).find((x) => existsSync(join(x, 'live-snapshot.json'))); return [w, d ? placesOf(readJson(join(d, 'live-snapshot.json'))) : []]; })), readJson(seenFile(outDir(o), slug)));
+}
+/** One more load of the live page, untouched, where there is such a place: does it change by itself, and to what? Kept for every check and for the page file. Never throws: what nobody saw stays open. */
+async function watchLive(o, p) {
+  const { toWatch } = severalDesigns(o, p.slug); if (!toWatch.length) return; const file = seenFile(outDir(o), p.slug); const front = await frontDoor(); const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
+  try {
+    const { PNG } = await import('pngjs');
+    await browseLive(o, { step: 'watch', slug: p.slug, places: toWatch.length }, async () => {
+      const browser = await front.openBrowser({ mode: o.pass.includes('--headed') ? 'headed' : 'chrome' });
+      try {
+        for (const width of new Set(toWatch.map((x) => x.width))) {
+          const ctx = await front.newLiveContext(browser, { viewport: { width, height: 900 }, locale: languageOf(o, p.slug, width), stateUrl: p.url }); const page = await ctx.newPage();
+          await openToWatch(page, () => front.gotoLive(page, p.url, { waitUntil: 'domcontentloaded', settleMs: 0, source: true }), (x) => (o.pass.includes('--no-dismiss') ? null : front.dismissOverlays(x, { extra: [...v('--consent'), ...v('--dismiss')] })));
+          const mine = toWatch.filter((x) => x.width === width); const said = await watchLivePlaces(page, mine, { alive: () => tellChecks() }); await ctx.close();
+          const was = ((readJson(file) || {}).places || []).filter((x) => !said.some((y) => y.key === x.key)); const at = new Date().toISOString(); const now = said.map(({ shots, ...x }) => {
+            const { name } = mine.find((m) => m.key === x.key); if (!shots) return { ...x, name, width, at }; const files = shots.map((png, i) => `${p.slug}-${createHash('sha1').update(x.key).digest('hex').slice(0, 8)}-${i + 1}.png`);
+            mkdirSync(dirname(file), { recursive: true }); shots.forEach((png, i) => writeFileSync(join(dirname(file), files[i]), PNG.sync.write(png))); return { ...x, name, shots: files, width, at };
+          });
+          writeJson(file, { url: p.url, places: [...was, ...now] });
+          for (const x of now) console.log(`freeze ${p.slug}: several designs in one place, ${x.name}: ${x.after ? `the live page changes it by itself, seen after ${x.after} s. Build the change: ${x.shots.length} design(s) in ${dirname(file)}/${x.shots[0]}${x.shots.length > 1 ? ' and the next' : ''}` : x.lost ? 'NOT WATCHED, the live page ends before it now: look at it by hand' : 'watched for 30 s, untouched: it stood still'}`);
+        }
+      } finally { await browser.close().catch(() => {}); }
+    });
+  } catch (e) { console.log(`freeze ${p.slug}: a place with several designs could not be watched: ${last(e.message.split('\n')[0])}`); }
+}
+
 async function sameState(o, p, capture, stays) {
   const done = readJson(againFile(), []); if (o.stage === 'prototype' || o.widths.length < 3 || done.some((x) => x.slug === p.slug && x.elements) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
   const refs = Object.fromEntries(o.widths.map((w) => [w, referenceOf(o, p.slug, w)])); if (!Object.values(refs).every((x) => x && x.pending)) return;
@@ -719,7 +751,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const settled = async (p) => { try { await sameState(o, p, take, stays); } finally { hold(p.slug, false); } };
+  const watches = []; const settled = async (p) => { try { await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
@@ -741,7 +773,7 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
-  tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}`);
+  await Promise.all(watches); tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }
@@ -1234,7 +1266,7 @@ async function checkNow(o) {
   for (const x of left) chosen.delete(x.slug);
   if (left.length) { console.log(`left out, neither passed nor failed: ${[...new Set(left.map((x) => x.why))].map((why) => `${some(left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`); log(o, 'left out', { pages: left }); }
   const pageFile = (slug) => join(out, 'pages', `${slug}.json`);
-  const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  const front = await frontDoor();
   const { asks, DEFAULT_PATHS, snapshot } = await questions();
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
@@ -1253,6 +1285,21 @@ async function checkNow(o) {
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived }); tags(slug, r);
     return { ...r, look: fullLook(r.look) };
+  };
+  /** Where the live page changes between several designs, does ours? Our page is left alone in one load at each such width, side by side; what is not so is a reason (`designs`). */
+  const watchOurs = async (slug, build, seen) => {
+    const { open } = severalDesigns(o, slug); const { newPage, goto } = front; const due = Object.keys(open).filter((w) => seen[w] && seen[w].read && !seen[w].read.error && !(seen[w].reused && seen[w].read.designs)); if (!due.length) return;
+    const { PNG } = await import('pngjs'); const pics = new Map(); const designsOf = (p) => { if (!pics.has(p.key)) pics.set(p.key, (p.seen.shots || []).map((f) => PNG.sync.read(readFileSync(join(dirname(seenFile(outDir(o), slug)), f))))); return pics.get(p.key); };
+    const say = (w, said) => { seen[w].read.designs = stillReasons(open[w], said); }; const known = (w) => open[w].filter((p) => p.seen && !p.seen.lost); const go = due.filter((w) => known(w).length); for (const w of due) if (!go.includes(w)) say(w, []); if (!go.length) return;
+    await browse(o, { step: 'watch ours', slug, widths: go.map(Number) }, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' });
+      try {
+        await Promise.all(go.map(async (w) => {
+          const page = await newPage(b, { viewport: { width: Number(w), height: 900 }, locale: languageOf(o, slug, Number(w)) });
+          try { await front.uncounted(page.context(), build); await openToWatch(page, async () => { const r = await goto(page, build, { waitUntil: 'load', timeout: 60000 }); if (r && r.status() >= 400) throw new Error(`build answered ${r.status()}`); }, tidyOf(slug, Number(w))); say(w, await watchOurPlaces(page, known(w), (p) => { const there = (open[p.seen.width] || []).find((x) => x.key === p.key); return judgeOurs(p.seen, p.seen.width === Number(w) ? designsOf(p) : [], there ? (there.box[2] * there.box[3]) / (p.box[2] * p.box[3]) : 1); })); } catch (e) { seen[w].read.designs = [`a place with several designs could not be watched on ours: ${last(e.message.split('\n')[0])}`]; } finally { await page.close().catch(() => {}); }
+        }));
+      } finally { await b.close().catch(() => {}); }
+    });
   };
   // the actions of a page are used again when what they are made of changed: its document, the fragments, scripts and styles it loads, the host
   const sum = (f) => gateAll.fileDigest(f) || 'not here'; const made = (build, doc, files) => ({ build, doc, files: Object.fromEntries(files.map((f) => [f, sum(f)])), key: gateAll.digest([ACTIONS_VERSION, build, doc, files.map((f) => [f, sum(f)])]) });
@@ -1444,7 +1491,7 @@ async function checkNow(o) {
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows }; if (!again) kept += 1; } else if (got[w]) {
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows, designs: old.designs }; if (!again) kept += 1; } else if (got[w]) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
@@ -1457,7 +1504,7 @@ async function checkNow(o) {
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
       const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base);
       const second = read && ref && stateText(ref.base.other); if (second) read.notes = [...(read.notes || []).filter((n) => !/^\d+: compared with a second state/.test(n)), `${w}: ${second}`];
-      return { read, measuredAt, ok: away.has(w) || widthResult(rows[w], read).pass };
+      return { read, measuredAt, ok: away.has(w) || widthResult(rows[w], read).pass, reused: reuse(w) };
     };
     // the actions are used once the page passes without them at every width: in the load that reads it where the last widths are read, else in one of their own
     const seen = {}; const told = {}; const all = Promise.all(o.widths.map((w) => new Promise((ok) => { told[w] = () => { if (!seen[w]) seen[w] = see(w); ok(seen[w].ok); }; }))).then((l) => l.every(Boolean));
@@ -1478,6 +1525,7 @@ async function checkNow(o) {
     // on it from its first check on: their repair takes as long as that of the pictures
     const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
     const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
+    await watchOurs(slug, build, seen);
     const wait = [];
     for (const w of o.widths) {
       const old = prev.widths[w]; const { read, measuredAt } = seen[w]; const compared = wants(w) && (acts.get(`${slug} ${w}`) === 'still' || used.has(`${slug} ${w}`)); if (compared && !again && !used.has(`${slug} ${w}`)) actsKept += 1;

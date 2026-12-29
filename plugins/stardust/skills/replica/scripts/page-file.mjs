@@ -146,8 +146,18 @@ export function split(lines) {
   return out;
 }
 
+/**
+ * stacksOf from the top, each with the key it has at every width and whichever design is seen: [{ on, off, key, name, holder, sels, nth, of }]. sels = its designs by id or first
+ * class only, for the second is mostly the one that says which is on. Of several places with the same names the key says which
+ * one, and of how many: where a width shows fewer of them they are places of their own. Pure.
+ */
+export function stackKeys(side) {
+  const count = {}; const list = stacksOf(side).map(({ on, off }) => { const sels = [...new Set([on, ...off].map((e) => (e.sel.includes('#') ? e.sel : e.sel.split('.').slice(0, 2).join('.'))))].sort(); const holder = on.parent < 0 ? '' : side.els[on.parent].sel; return { on, off, name: on.sel, holder, sels, names: `${holder} > ${sels.join(' ')}` }; }).sort((a, b) => a.on.box[1] - b.on.box[1] || a.on.box[0] - b.on.box[0]);
+  for (const p of list) { count[p.names] = (count[p.names] || 0) + 1; p.nth = count[p.names]; }
+  return list.map(({ names, ...p }) => ({ ...p, of: count[names], key: count[names] > 1 ? `${names} (${p.nth} of ${count[names]})` : names }));
+}
 /** → { text, items, counts }: the page file. */
-export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}) {
+export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null } = {}) {
   const { items, counts, unitOf, units: itemUnits } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
   const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
   const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
@@ -166,8 +176,9 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}
     }).join('');
     return flat(say(top.node));
   };
+  const whenOf = (key) => { const x = ((seen || {}).places || []).find((p) => p.key === key); return !x || x.lost ? 'Find out when' : x.after ? `IT CHANGES BY ITSELF, seen after ${x.after} s: build that (${x.shots.join(', ')} in ${GATES}/check/designs), the check watches ours` : 'Watched for 30 s on the live page, untouched: it stood still'; };
   const stacks = new Map(); sides.forEach((s, k) => { // said once, at the first line inside the design that is seen
-    for (const { on, off } of stacksOf(s)) { const p = on.parent < 0 ? on : s.els[on.parent]; const held = unitOf[k][p.i]; const inside = (it) => { const e = it.u.at[k]; return e && e.i >= p.i && e.i <= p.end; }; const at = items.find((it) => inside(it) && it.u.at[k].i >= on.i) || items.find(inside); if (at && !stacks.has(held)) stacks.set(held, { at, said: ` · ${off.length + 1} DESIGNS HERE, 1 seen: ${on.sel}; not seen: ${off.every((e) => e.sel === on.sel) ? `${off.length} of the same name` : [...new Set(off.map((e) => e.sel))].join(', ')}. Find out when` }); }
+    for (const { on, off, key } of stackKeys(s)) { const p = on.parent < 0 ? on : s.els[on.parent]; const held = unitOf[k][p.i]; const inside = (it) => { const e = it.u.at[k]; return e && e.i >= p.i && e.i <= p.end; }; const at = items.find((it) => inside(it) && it.u.at[k].i >= on.i) || items.find(inside); if (at && !stacks.has(held)) stacks.set(held, { at, said: ` · ${off.length + 1} DESIGNS HERE, 1 seen: ${on.sel}; not seen: ${off.every((e) => e.sel === on.sel) ? `${off.length} of the same name` : [...new Set(off.map((e) => e.sel))].join(', ')}. ${whenOf(key)}` }); }
   });
   const stacked = (it) => [...stacks.values()].filter((x) => x.at === it).map((x) => x.said).join('');
   let first = true; const lines = [];
@@ -256,6 +267,8 @@ export function offList(live, ours) {
 }
 
 // ---- files, the browser, the command -----------------------------------------------------------------------------------------
+/** What the freeze saw where several designs share a place (designs.mjs), or null. */
+const watchedAt = (slug) => { try { return JSON.parse(readFileSync(join(GATES, 'check', 'designs', `${slug}.json`), 'utf8')); } catch { return null; } };
 const captureFile = (slug, w) => join(GATES, `all-${w}`, slug, 'live-snapshot.json');
 const frozen = (widths) => [...new Set(widths.flatMap((w) => { const d = join(GATES, `all-${w}`); return existsSync(d) ? readdirSync(d).filter((s) => existsSync(captureFile(s, w))) : []; }))].sort();
 const load = (slug, widths) => widths.filter((w) => existsSync(captureFile(slug, w))).map((w) => JSON.parse(readFileSync(captureFile(slug, w), 'utf8')));
@@ -327,7 +340,7 @@ async function main(argv) {
   if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;

@@ -29,6 +29,7 @@ export const LIBRARIES = {
   'replica/scripts/capture-clock.mjs': 'library: the time a page is opened with, imported by stitch-shot, gate-all and check-once; no CLI',
   'replica/scripts/capture-broken.mjs': 'library: a picture that is broken on the live page itself and works on ours, imported by stitch-shot, gate-all and check-once; no CLI',
   'replica/scripts/capture-moves.mjs': 'library: a drawing that moves by itself on the live page has to move on ours, and its state with less motion for the picture, imported by stitch-shot and check-once; no CLI',
+  'replica/scripts/designs.mjs': 'library: places where the live page shows one of several designs, watched on both sides, imported by check-once; no CLI',
   'replica/scripts/drift.mjs': 'library: the box from which a long page of ours starts to stand a pixel higher or lower than the live one, imported by check-once; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
