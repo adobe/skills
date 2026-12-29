@@ -191,6 +191,7 @@ import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { brokenIn, leaveArg } from './capture-broken.mjs';
 import { clockArg } from './capture-clock.mjs';
+import { endAll, familyOf } from './run-capped.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
@@ -1192,7 +1193,7 @@ function run(cmd, args, { timeoutMs = 480000 } = {}) {
     const ch = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = ''; let err = '';
     ch.stdout.on('data', (d) => { out += d; }); ch.stderr.on('data', (d) => { err += d; });
-    const t = setTimeout(() => { ch.kill('SIGKILL'); err += '\n[gate-all] TIMEOUT'; }, timeoutMs);
+    const t = setTimeout(() => { endAll([ch.pid, ...familyOf(ch.pid)]); err += '\n[gate-all] TIMEOUT'; }, timeoutMs);
     ch.on('close', (code) => { clearTimeout(t); res({ code, out, err }); });
   });
 }

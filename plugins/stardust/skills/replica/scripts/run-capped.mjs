@@ -19,24 +19,38 @@
  *   node skills/replica/scripts/run-capped.mjs --timeout <s> [--label <name>] -- <cmd> [args...]
  *
  * The child runs in its own process group with inherited stdio; on the
- * deadline the whole group gets SIGTERM, then SIGKILL after 3 s (Chromium
- * children die with their driver). Exit code: the child's, or 124 on the
+ * deadline the whole group gets SIGTERM, then SIGKILL after 3 s, and so does
+ * every browser it started: each is a group of its own. Exit code: the child's, or 124 on the
  * deadline (GNU `timeout` convention), 125 on usage error.
  *
  * Also importable: `runCapped(cmd, args, { timeoutSec, label })` → exit code.
  */
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len */
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'url';
 
 export const DEADLINE_EXIT = 124;
 
+/** All below `pid` in a list of [pid, parent]. Pure. */
+export function below(pid, list) {
+  const out = []; const at = [pid]; while (at.length) { const p = at.shift(); for (const [c, of] of list) if (of === p && c !== pid && !out.includes(c)) { out.push(c); at.push(c); } } return out;
+}
+/** What `pid` has started and what that has. Asked before `pid` is ended: once it is gone nobody knows whose they were. [] without a `ps`. */
+export function familyOf(pid) {
+  try { return below(pid, execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number))); } catch { return []; }
+}
+/**
+ * SIGKILL to each. A script that is ended this way leaves its browser behind, and on a Mac the browser then works on without end, at 6 to 8 % of a core
+ * (seen: 20 of them after a day of tests).
+ */
+export function endAll(pids) { for (const p of pids) if (Number.isInteger(p) && p > 1) { try { process.kill(p, 'SIGKILL'); } catch { /* it ended */ } } }
+
 export function runCapped(cmd, args, { timeoutSec = 0, label = cmd } = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { stdio: 'inherit', detached: process.platform !== 'win32' });
-    let timedOut = false;
+    let timedOut = false; let family = [];
     const killGroup = (sig) => { try { if (child.pid) process.kill(process.platform === 'win32' ? child.pid : -child.pid, sig); } catch { /* already gone */ } };
     const forward = (sig) => () => { killGroup(sig); };
     const onInt = forward('SIGINT'); const onTerm = forward('SIGTERM');
@@ -46,6 +60,7 @@ export function runCapped(cmd, args, { timeoutSec = 0, label = cmd } = {}) {
       timer = setTimeout(() => {
         timedOut = true;
         console.error(`run-capped: ${label} exceeded ${timeoutSec}s — killed (exit ${DEADLINE_EXIT}). Instrument deadline, not a measurement: re-run; pass a longer --timeout only for a legitimately huge page.`);
+        family = familyOf(child.pid);
         killGroup('SIGTERM');
         setTimeout(() => killGroup('SIGKILL'), 3000).unref();
       }, timeoutSec * 1000);
@@ -53,7 +68,7 @@ export function runCapped(cmd, args, { timeoutSec = 0, label = cmd } = {}) {
     child.on('exit', (code, signal) => {
       if (timer) clearTimeout(timer);
       process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
-      if (timedOut) resolve(DEADLINE_EXIT);
+      if (timedOut) { endAll(family); resolve(DEADLINE_EXIT); }
       else if (code !== null) resolve(code);
       else resolve(signal === 'SIGINT' ? 130 : 1);
     });

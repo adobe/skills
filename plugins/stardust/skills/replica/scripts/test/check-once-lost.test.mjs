@@ -6,8 +6,9 @@
  *   node test/check-once-lost.test.mjs
  */
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readlinkSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 const CSS = 'body{margin:0;font:16px/24px sans-serif;color:#222}main{height:700px;background:#e8eef7}\n';
@@ -34,5 +35,9 @@ await t.check('lost twice: not judged, no round, not passed; the next check judg
 });
 await t.check('a script of our page that never ends: it does not pass, and the page is named', async () => {
   assert.equal(t.record('busy').pass, false, r.out); assert.match(r.out, /busy — [^\n]*(not judged|not read|not done|never ends|answer)/, r.out);
+});
+await t.check('no browser of these pages is left when their picture is given up', () => {
+  const said = (cmd, ...a) => { try { return execFileSync(cmd, a, { encoding: 'utf8' }); } catch (e) { return e.stdout || ''; } }; const cwd = (p) => (process.platform === 'linux' ? (() => { try { return readlinkSync(`/proc/${p}/cwd`); } catch { return ''; } })() : (/^n(.*)$/m.exec(said('lsof', '-a', '-p', p, '-d', 'cwd', '-Fn')) || [])[1] || '');
+  const left = said('ps', '-A', '-o', 'pid=,ppid=,command=').split('\n').map((l) => /^\s*(\d+)\s+1\s.*--headless/.exec(l)).filter(Boolean).map((m) => m[1]).filter((p) => basename(cwd(p)) === basename(t.cwd)); for (const p of left) process.kill(Number(p), 'SIGKILL'); assert.deepEqual(left, []);
 });
 t.end();

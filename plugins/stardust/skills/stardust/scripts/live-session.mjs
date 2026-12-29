@@ -1600,6 +1600,11 @@ function killBrowser(pid) {
   try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch { /* it ended */ } }
 }
 
+/** Has the process ended, `ms` from now at the latest? Its connection can be gone while it still works. */
+async function ended(pid, ms) {
+  for (const till = Date.now() + ms; ; await new Promise((r) => { setTimeout(r, 25); })) { try { process.kill(pid, 0); } catch { return true; } if (Date.now() > till) return false; }
+}
+
 const LATE = Symbol('late');
 function limitClose(part, name) {
   if (typeof part?.close !== 'function') return part;
@@ -1658,7 +1663,7 @@ export async function installFastClose(browser) {
     const exited = new Promise((resolve) => { browser.once('disconnected', () => resolve(true)); });
     await waitedFor(Promise.allSettled(browser.contexts().map((c) => c.close(options))), CONTEXTS_CLOSE_MS);
     try { process.kill(pid, 'SIGTERM'); } catch { /* it ended, or is not ours to end: Playwright's close */ }
-    if (!await waitedFor(exited, FAST_CLOSE_EXIT_MS, false)) { killBrowser(pid); await waitedFor(exited, FAST_CLOSE_EXIT_MS, false); }
+    if (!await waitedFor(exited, FAST_CLOSE_EXIT_MS, false) || !await ended(pid, FAST_CLOSE_EXIT_MS)) { killBrowser(pid); await waitedFor(exited, FAST_CLOSE_EXIT_MS, false); }
     // the process is gone: Playwright finishes its own cleanup
     return waitedFor(playwrightClose(options), PART_CLOSE_MS);
   };
