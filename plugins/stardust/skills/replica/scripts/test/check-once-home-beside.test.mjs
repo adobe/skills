@@ -18,8 +18,9 @@ const until = async (f) => { for (let i = 0; i < 2400; i += 1) { if (has(f)) ret
 await t.check('the line: only for a home page that failed, has a check left and others behind it', () => {
   const row = { pass: false, reasons: ['360: height'] }; assert.match(homeAgain({ slug: 'index', row, fails: 1, left: 2 }), /^NOW: the home page failed, 2 other[^\n]*--only index\. 360: height$/);
   assert.match(homeAgain({ slug: 'index', row, fails: ROUNDS, left: 2 }), /^NOW: the home page failed, its 3 rounds are used, 2 other[^\n]*--only index --again, once\. 360: height$/);
-  for (const x of [{ left: 0 }, { fails: ROUNDS, again: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }, { row: { ...row, error: 'not read' } }]) assert.equal(homeAgain({ slug: 'index', row, fails: 1, left: 2, ...x }), null, JSON.stringify(x));
-  assert.match(homeNext({ slug: 'index', row, fails: 1 }), /^NEXT: the home page\. .*check it alone \(--only index\)/); assert.match(homeNext({ slug: 'index', row, fails: ROUNDS }), /--only index --again, once\)/); for (const x of [{ fails: ROUNDS, again: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }]) assert.equal(homeNext({ slug: 'index', row, fails: 1, ...x }), null, JSON.stringify(x));
+  for (const x of [{ left: 0 }, { fails: ROUNDS, again: true, early: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }, { row: { ...row, error: 'not read' } }]) assert.equal(homeAgain({ slug: 'index', row, fails: 1, left: 2, ...x }), null, JSON.stringify(x));
+  assert.match(homeNext({ slug: 'index', row, fails: 1 }), /^NEXT: the home page\. .*check it alone \(--only index\)/); assert.match(homeNext({ slug: 'index', row, fails: ROUNDS }), /--only index --again, once\)/); assert.match(homeAgain({ slug: 'index', row, fails: ROUNDS, again: true, left: 2 }), /its 3 rounds and --again are used, 2 other[^\n]*--only index: it gets one more check at once, this once only\. 360: height$/); assert.match(homeNext({ slug: 'index', row, fails: ROUNDS, again: true }), /\(--only index: it gets one more check at once, this once only\), before/);
+  for (const x of [{ fails: ROUNDS, again: true, early: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }]) assert.equal(homeNext({ slug: 'index', row, fails: 1, ...x }), null, JSON.stringify(x));
 });
 await t.check('what to repair: first what is no picture, each in its own words, then where the pictures differ; nothing is left out', () => {
   const film = '360, 768: film: hero.mp4 does not play on the live page'; const link = '1440: action "More" leads nowhere: there is no #more on the page'; const spots = '360: something the live page does not show at x 104, y 1256 (56×8 px); something the live page does not show at x 0, y 4248 (40×24 px); 6 more such spots';
@@ -37,10 +38,10 @@ await t.check('it fails: said before the others are judged; repaired and checked
 await t.check('without another check: before its second round it takes along the type never judged, and says nothing', async () => {
   home(60); r = await t.run('--only', 'index'); assert.equal(r.code, 2, r.out); assert.match(r.out, /taken along before the second rounds: later/); assert.match(r.out.trim().split('\n').at(-1), /^NEXT: the home page/); assert.ok(r.out.indexOf('] index') < r.out.indexOf('] later'), r.out); assert.equal(t.record('later').pass, true);
 });
-await t.check('its rounds are the usual ones: after the last the line names --again, which is the last check it asks for', async () => {
+await t.check('its rounds are the usual ones: after the last the line names --again, and after that the one more check it gets at once', async () => {
   const again = (h) => { home(h); t.put('content/later.html', `<main><div>later ${h}</div></main>`); };
   for (const h of [70, 80]) { again(h); r = await t.run(); assert.equal(r.code, 2, r.out); const line = h === 80 ? /NOW: the home page failed, its 3 rounds are used, \d+ other[^\n]*--only index --again, once/ : /NOW: the home page failed, \d+ other[^\n]*--only index\. /; if (/\[12\/12\] index/.test(r.out)) assert.doesNotMatch(r.out, /NOW: /, 'judged last after its second look: nobody is left to go on beside'); else assert.match(r.out, line); }
   assert.equal(t.record('index').fails, ROUNDS); home(90); r = await t.run('--only', 'index'); assert.match(r.out, /set aside after 3 failed rounds, not measured[^\n]*: index/);
-  again(100); r = await t.run('--again'); assert.equal(r.code, 2, r.out); assert.equal(t.file('index').again, true); assert.equal(t.record('index').fails, ROUNDS); assert.doesNotMatch(r.out, /NOW: /);
+  again(100); r = await t.run('--again'); assert.equal(r.code, 2, r.out); assert.equal(t.file('index').again, true); assert.equal(t.record('index').fails, ROUNDS); assert.doesNotMatch(r.out, /--again, once/); assert.match(r.out.trim().split('\n').at(-1), /^NEXT: the home page.*one more check at once/);
 });
 t.end();

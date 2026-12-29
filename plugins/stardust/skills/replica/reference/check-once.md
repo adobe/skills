@@ -34,7 +34,8 @@ published, and the next as soon as it has ended and something new is there. The 
 **The home page does not wait for the others.** When it fails, the check says `NOW: the home page failed` with its causes and
 goes on. Repair it first, publish it, shared code too, and check it alone beside that check
 (`run-bg.mjs start --slots 9 … --only <home>`); nobody comes along then. It has the same three rounds as every page. After
-the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, go on with the others.
+the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, it gets one more at once, this
+once only; then go on with the others.
 A check whose home page failed ends with `NEXT: the home page`: do that before you check anything else.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
@@ -87,7 +88,8 @@ them together, then one check.
 4. Check again. After three failed rounds at a width the script sets the page aside and goes on with the others. Stop
    adjusting it: when the others pass, rebuild the block that causes it from the source's own boxes and rules
    (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once. **The home page does not wait
-   for the others**: rebuild and check it that way as soon as you know its cause. When you find the cause after
+   for the others**: rebuild and check it that way as soon as you know its cause. If it fails there too, it gets one more
+   check at once, as soon as it is changed: `check --only <slug>`, this once only. When you find a page's cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
    more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
    another page is in work, and the output names it: fix all of them first, then check without `--only`. A page whose
