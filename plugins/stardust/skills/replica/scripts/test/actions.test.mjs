@@ -71,6 +71,10 @@ const PAGES = {
   // a line that changes by itself; one button only sets that line, another opens something; one is dead on ours
   scenes: (f) => `<header><a href="/">Home</a></header><main><h1>Scenes</h1><p id="s">Scene 0</p><button id="n">Next scene</button><button id="m">More</button><p id="p" class="hide">More about it</p></main>
     <script>let n=0;const S=document.querySelector('#s');const go=()=>{n+=1;S.textContent='Scene '+n};setInterval(go,250);document.querySelector('#n').addEventListener('click',go);document.querySelector('#m').addEventListener('click',()=>{if(${f === 'dead'})return;document.querySelector('#p').classList.toggle('hide')})</script>`,
+  // a picture that sways without end, but only while it is in view: the button above it does nothing, another one pushes a line aside, slowly
+  sways: () => `<header><a href="/">Home</a></header><main><h1>Sways</h1><div style="height:1600px"></div><p><button>Quiet</button> <button>Push</button></p><p id="l" style="width:200px;transition:transform 2.6s linear">A line</p><img id="i" alt="" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60'/%3E"><div style="height:1200px"></div></main>
+    <script>const I=document.querySelector('#i');let on=false;const go=()=>{if(!on)return;const x=30*Math.sin(performance.now()/700);I.style.transform='translate('+x+'px,'+x+'px)';requestAnimationFrame(go)};new IntersectionObserver((l)=>{on=l[0].isIntersecting;go()}).observe(I);
+    document.querySelectorAll('button')[1].addEventListener('click',()=>{document.querySelector('#l').style.transform='translateX(300px)'})</script>`,
   // a slider that turns by itself every three seconds, with arrows, beside ten buttons that do nothing at all
   turner: () => `<header><a href="/">Home</a></header><main><h1>Turner</h1><p id="s">Slide 0</p><button>Next slide</button>${Array.from({ length: 10 }, (_, n) => `<p><button>Dead ${'abcdefghij'[n]}</button></p>`).join('')}</main>
     <script>let n=0;const go=()=>{n=(n+1)%4;document.querySelector('#s').textContent='Slide '+n};setInterval(go,3000);document.querySelector('button').addEventListener('click',go)</script>`,
@@ -184,6 +188,9 @@ await check('a header that slides back after the way down does not move by itsel
 await check('a control that changes only what also moves by itself: not checked, by name, and no silent pass; the others are judged as always', () => {
   const [, r, dead] = more; const at = (n) => r.controls.find((x) => x.text === n); assert.ok(r.restless.length && r.restless.every((x) => /^Scene \d/.test(x.t)), JSON.stringify(r.restless)); assert.ok(at('Next scene').did.unclear.every((x) => /^Scene/.test(x.t))); assert.ok(!at('More').did.none && !at('More').did.unclear);
   const n = compareActions(r, r, { place }); assert.deepEqual(n.problems, []); assert.match(tellNotes(n.notes).join('\n'), /^1 action\(s\) NOT CHECKED: [^\n]*"Next scene"$/); assert.match(actionsText(r), /\*\*Next scene\*\*[^\n]*NOT CLEAR/); assert.match(say(r, dead), /^action "More" does nothing: on the live page it shows More about it; here only what also moves by itself changed: /);
+});
+await check('what moves only while it is in view is no effect of the press beside it; what the press moves slowly is', async () => {
+  for (const r of await all([1, 2, 3].map(() => () => use('sways', 1440)))) { const at = (n) => r.controls.find((x) => x.text === n).did; assert.ok(at('Quiet').none, JSON.stringify(at('Quiet'))); assert.deepEqual(r.restless.map((x) => x.k), ['img'], JSON.stringify(r.restless)); assert.ok(!at('Push').none && at('Push').dx === 300, JSON.stringify(at('Push'))); }
 });
 const films = await all(['', 'made', 'still', 'broken', 'dead'].map((f) => () => use('film', 1440, f)));
 await check('a player the button makes counts as playing, also when its file takes a second; one that only stands there, has no file or never comes is named', () => {

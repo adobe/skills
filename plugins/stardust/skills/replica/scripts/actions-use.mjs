@@ -76,7 +76,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const still = async (max = 1800) => { await act('calm', max); return see(); };
   const park = () => page.mouse.move(Math.round(width / 2), 896);
   const restless = new Set(); let moving = []; // what moves without anybody touching the page: the rows, and their names
-  const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); moving = movers(a, b); return b; };
+  const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); moving = [...moving, ...movers(a, b).filter((m) => !moving.some((o) => o.k === m.k && o.t === m.t))]; return b; };
   const controls = (among) => act('controls', among ?? null); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
@@ -120,6 +120,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
       while (Date.now() - from < EMPTY_MS && !d.appeared.length && !settled) { await sleep(250); const late = open.size > 0; d = changes(a, await see(), restless); settled = !late && Date.now() - from >= least; }
       if (d.appeared.length) { d = changes(a, await still(), restless); settled = false; }
     }
+    // only places changed: watched once more here, for what moves only while it is in view was at rest when the page was watched from its top. What the press set going ends first
+    if (d.moved.length && !d.appeared.length && !d.gone.length && !nav && !popup) { await act('calm', 3000); d = changes(a, await watch(), restless); }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
     let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
