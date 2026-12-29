@@ -687,7 +687,13 @@ export const PICTURES_MS = 5000;
 const READ_WAY = `held-${READ_HOLD_MS}-seen-drawn-answers`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** How long a block of ours that comes late (another company's widget) is waited for before its texts count as missing: as long as for its picture. */
 const ARRIVE_MS = 12000;
-/** `lacks(read)` = the live texts a read does not have. Where there are some, the page is read once more, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
+/** In the page: down it once more, no faster than its actions are looked for (actions-use list), and back to the top. A widget that starts when a visitor comes to it had no script yet when the page was scrolled through first. */
+const strollInPage = async (limit) => {
+  const end = performance.now() + limit; const to = (y) => window.scrollTo({ top: y, behavior: 'instant' });
+  for (let y = 0; y < document.documentElement.scrollHeight && y < 60000 && performance.now() < end; y += 600) { to(y); await new Promise((r) => { setTimeout(r, 130); }); }
+  to(0);
+};
+/** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
 export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null } = {}) {
   const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', ...clockZone(clock) });
@@ -740,7 +746,8 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     };
     let read = await take(); const lacked = lacks ? lacks(read) : [];
     if (lacked.length) {
-      const from = Date.now(); await untilStill(page, net, { max: Math.max(0, Math.min(ARRIVE_MS, limitMs - (from - begun) - 5000)), timers: true });
+      const room = () => limitMs - (Date.now() - begun) - 5000; await page.evaluate(strollInPage, Math.max(0, Math.min(ARRIVE_MS, room())));
+      const from = Date.now(); await untilStill(page, net, { max: Math.max(0, Math.min(ARRIVE_MS, room())), timers: true });
       const waited = Math.round((Date.now() - from) / 100) / 10; read = await take(); const left = lacks(read); read.arrived = { waited, came: lacked.filter((t) => !left.includes(t)).length, left: left.length };
     }
     return use ? { ...read, used: await use(page, read, () => [...code, ...parts].sort()) } : read;
