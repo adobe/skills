@@ -91,10 +91,10 @@ await check('wait to completion reports verdict lines only, deadline as no-verdi
   assert.match(r.out, /all 4 ended/);
 });
 await check('an ended job never hides what to do next, nor its last line; a check shows all its lines, whatever words stand in them', () => {
-  const own = mkdtempSync(join(tmpdir(), 'said-')); const f = join(own, 'said.log'); const says = (...l) => { writeFileSync(f, `${l.join('\n')}\n`); return f; }; const next = `NEXT: the home page. ${'x'.repeat(500)}`; const many = Array.from({ length: 30 }, (_, i) => `✗ page-${i} — 360: pixel 3% > 1%`);
+  const own = mkdtempSync(join(tmpdir(), 'said-')); const f = join(own, 'said.log'); const says = (...l) => { writeFileSync(f, `${l.join('\n')}\n`); return f; }; const next = `NEXT: the home page. ${'x'.repeat(500)}`; const many = Array.from({ length: 50 }, (_, i) => `✗ page-${i} — 360: pixel 3% > 1%`);
   assert.deepEqual(verdictLines(says('one', 'WARNING: a', 'two', next, 'all in summary.md')), ['WARNING: a', next, 'all in summary.md']); assert.deepEqual(verdictLines(says('b FAIL', next, 'c'), { grep: /FAIL/ }), ['b FAIL', next, 'c']);
   assert.deepEqual(verdictLines(says('✗ a — 360: page read: error', '✗ b — 360: pixel 3%', 'check: 0 of 2'), { check: true }), ['✗ a — 360: page read: error', '✗ b — 360: pixel 3%', 'check: 0 of 2']);
-  const l = verdictLines(says(...many, 'check: 0 of 30'), { check: true }); assert.equal(l.length, 25); assert.match(l[0], /^… 7 earlier lines in /); assert.equal(verdictLines(says(...many), { check: true, tail: 3 }).length, 4);
+  const l = verdictLines(says(...many, 'check: 0 of 30'), { check: true }); assert.equal(l.length, 41); assert.match(l[0], /^… 11 earlier lines in /); assert.equal(verdictLines(says(...many), { check: true, tail: 3 }).length, 4);
   const now = says('NOW: old', 'NOW: repair it', 'x FAIL', 'end'); assert.deepEqual(verdictLines(now), ['x FAIL', 'end']); assert.deepEqual(verdictLines(now, { untold: true }), ['NOW: repair it', 'x FAIL', 'end']); rmSync(own, { recursive: true });
 });
 await check('one slot means strictly sequential launches, first come first served', () => {

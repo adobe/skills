@@ -44,7 +44,7 @@ export function featuresNow(origin, code = codeNow()) {
   return { list: list.features.filter((f) => !out(f)), persons: known.filter(({ u }) => u.person).length, due: featuresDue(list.features, used, { origin, code }), never: featuresDue(list.features, Object.fromEntries(Object.entries(used).map(([id, u]) => [id, { ...u, pass: true }])), { origin, code }), broken: known.filter(({ u }) => !u.pass && !u.person).map(({ u }) => u), works: known.filter(({ u }) => u.pass).length };
 }
 /** One feature that does not work, in a line. Pure. */
-export const sayBroken = (u) => `${u.feature}: ${u.why.join('; ').replace(/\s+/g, ' ').slice(0, 300)}${u.outside ? ' (its service may refuse our address: the full check tells)' : ''}${u.fails >= FAILS ? ' (used twice, not again before something changes here. Repaired elsewhere, an index or a sheet? dynamics-check.mjs --open --again)' : ''}`;
+export const sayBroken = (u) => `${u.feature}: ${u.why.join('; ').replace(/\s+/g, ' ').slice(0, 300)}${u.outside ? ' (its service may refuse our address: dynamics-check.mjs without --open tells, do not wait for the end with it)' : ''}${u.fails >= FAILS ? ' (used twice, not again before something changes here. Repaired elsewhere, an index or a sheet? dynamics-check.mjs --open --again)' : ''}`;
 
 const KINDS = { forms: /<form\b/i, 'films or frames': /<(video|iframe)\b/i, 'controls that open or switch something': /\saria-(expanded|haspopup)=|\srole=["']?tab\b|<(button|select|details)\b/i };
 /** What the capture shows of dynamic features, so that nobody calls a site without any that has some: what dynamics-detect found (its tags aside), and the saved pages. → lines */

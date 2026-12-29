@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
-import { featuresBeside, noList } from '../features-beside.mjs';
+import { besideLines, featuresBeside, noList } from '../features-beside.mjs';
 import { seenOnSource } from '../../../dynamics/scripts/used.mjs';
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:900px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
@@ -32,16 +32,20 @@ await t.check('an empty list is offered only where the capture shows nothing', (
 });
 await t.check('a feature that does not work and one that nothing uses are named, no page loses a round, and there is no report', async () => {
   list(NEWS, TITLE, TYPED); rmSync(join(t.cwd, 'stardust/replica/gates/check/pages/slow.json')); r = await t.run(); assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /2 feature\(s\) do not work on this host: News list: fetch-json: [^;]*; Slides: no check uses it \(dom-count\)\. Repair them/); assert.match(r.out, /features: 1 of 3 worked/);
+  assert.match(r.out, /^BEFORE YOU FINISH: News list: fetch-json: /m); assert.match(r.out, /^BEFORE YOU FINISH: Slides: no check uses it \(dom-count\)$/m); assert.match(r.out, /features: 1 of 3 worked when they were used\. Repair what does not work now, and publish once/);
   assert.match(t.get('stardust/replica/gates/check/summary.md'), /^Does not work: News list: fetch-json/m); for (const p of ['index', 'news', 'slow']) { assert.equal(t.record(p).pass, true); assert.ok(!t.record(p).fails); }
   assert.ok(!existsSync(join(t.cwd, 'stardust/qa/dynamics-report.json')), 'close-run would take it for the answer about the build');
 });
+await t.check('while a page is open what fails is work beside the pages, eight lines at most; then it comes before the end. What no check has used is one line for all, and no work', () => {
+  const say = (u) => `${u.feature}: ${u.why}`; const x = { broken: [{ feature: 'Film', why: 'does not play' }], never: [{ id: 'map' }, { feature: 'Search' }] };
+  assert.deepEqual(besideLines(x, say, 3), ['BESIDE THE PAGES: Film: does not play', 'not used by any check yet, the next one does it: map, Search']); assert.match(besideLines(x, say, 0)[0], /^BEFORE YOU FINISH: Film/); assert.deepEqual(besideLines({ broken: [], never: [] }, say, 3), []); const many = besideLines({ broken: Array(10).fill(x.broken[0]), never: [] }, say, 3); assert.equal(many.length, 9); assert.equal(many[8], '… and 2 more that do not work, in summary.md');
+});
 await t.check('it came after the page judged for the first time', () => { const shot = t.steps('picture').filter((x) => x.slug === 'slow').pop(); assert.ok(used().title.at > shot.at, `${used().title.at} ${shot.at}`); });
 await t.check('nothing changed: used once more, then no more, and it stays named', async () => {
-  const at = used().news.at; r = await t.run(); assert.notEqual(used().news.at, at); assert.equal(used().news.fails, 2); const n = uses().length; r = await t.run(); assert.equal(uses().length, n); assert.match(r.out, /2 feature\(s\) do not work on this host: News list: [^;]*\(used twice, not again before something changes here/); assert.match(r.out, /features: 1 of 3 worked when they were used\. /);
+  const at = used().news.at; r = await t.run(); assert.notEqual(used().news.at, at); assert.equal(used().news.fails, 2); const n = uses().length; r = await t.run(); assert.equal(uses().length, n); assert.match(r.out, /^BEFORE YOU FINISH: News list: .*\(used twice, not again before something changes here/m); assert.match(r.out, /features: 1 of 3 worked when they were used\. /);
 });
 await t.check('repaired: only those are used again, and the summary is without them', async () => {
-  was = used(); t.put('data.json', '{"data":[{"a":1},{"a":2}]}'); t.put('scripts/slow.js', '2;'); list(NEWS, TITLE, { ...TYPED, status: 'open' }); r = await t.run(); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /do not work|dynamics-check/); assert.match(r.out, /features: 3 of 3 worked when they were used\. Once more all of them after the last change/);
+  was = used(); t.put('data.json', '{"data":[{"a":1},{"a":2}]}'); t.put('scripts/slow.js', '2;'); list(NEWS, TITLE, { ...TYPED, status: 'open' }); r = await t.run(); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /BEFORE YOU FINISH|BESIDE THE PAGES|do not work|dynamics-check/); assert.match(r.out, /features: 3 of 3 worked when they were used\. Once more all of them after the last change/);
   assert.equal(used().title.at, was.title.at); assert.notEqual(used().news.at, was.news.at); assert.doesNotMatch(t.get('stardust/replica/gates/check/summary.md'), /Does not work/);
 });
 await t.check('all worked: the next check uses none; another host is another build', async () => { const n = uses().length; assert.equal(n, 3); r = await t.run(); assert.equal(uses().length, n); });
@@ -50,7 +54,7 @@ await t.check('the check does not wait for ever: a feature that does not end is 
   try {
     list(NEWS, TITLE, { id: 'long', feature: 'Long', class: 'data', status: 'open', checks: [{ type: 'consent-gate', path: '/news', forbiddenHosts: ['x.test'] }, { type: 'consent-gate', path: '/news', forbiddenHosts: ['x.test'] }] });
     const end = featuresBeside({ origin: t.page, first: Promise.resolve(), ready: () => true, browsers: 3, children: new Set(), log: () => {}, tailMs: 3000 }); const lines = await end();
-    assert.ok(Date.now() - from < 12000, String(Date.now() - from)); assert.match(lines.join('\n'), /features: 2 of 3 worked when they were used, 1 not used yet: the next check goes on/); assert.equal(used().long, undefined);
+    assert.ok(Date.now() - from < 12000, String(Date.now() - from)); assert.match(lines.join('\n'), /features: 2 of 3 worked when they were used, 1 not used yet/); assert.equal(used().long, undefined);
   } finally { process.chdir(here); }
 });
 await t.end();

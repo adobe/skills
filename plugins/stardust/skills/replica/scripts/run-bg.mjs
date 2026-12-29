@@ -60,7 +60,7 @@
  *        one line per job and, for ended jobs, its verdict lines: log lines
  *        matching --grep (default: the gate instruments' verdict vocabulary),
  *        else the last --tail (8) lines. Of check-once.mjs, whose every line
- *        is for the reader, the last 24, whatever words stand in them. A line
+ *        is for the reader, the last 40, whatever words stand in them. A line
  *        that starts with "NEXT: ", a "NOW: " that no wait has shown yet, and
  *        the last line of a log are always shown. A job that still runs shows its last
  *        line that starts with "NOW: ": something to act on before it ends. A
@@ -167,7 +167,7 @@ export const SILENT_SEC = 300; // a job that runs and wrote nothing for longer i
 export const LOOP_SEC = Number(process.env.RUN_BG_LOOP_SEC) || 240;
 const LOOP_GAP_MS = 2000;
 export const DEFAULT_TAIL = 8;
-export const CHECK_TAIL = 24; // lines of an ended check-once.mjs: a page that failed has one, and eight were too few
+export const CHECK_TAIL = 40; // lines of an ended check-once.mjs: a page that failed has one, a photo to repair and a feature that fails too
 export const STILL_RUNNING_EXIT = 75;
 // With nothing going and no names given, `wait`/`status` report the latest batch: jobs that ended
 // within this window of the newest ending. Earlier sessions' jobs stay on disk (their logs are

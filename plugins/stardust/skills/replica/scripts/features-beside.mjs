@@ -18,6 +18,13 @@ export const noList = (seen) => `NOW: the first page of every type is on the hos
 const some = (l, n) => `${l.slice(0, n).join('; ')}${l.length > n ? `; ${l.length - n} more in summary.md` : ''}`;
 const failing = (u, broken, say) => `${broken.length} feature(s) do not work on this host: ${some(broken.map(say), 6)}. Repair them with the faults of the pages and publish once. No page loses a round by it; the next check after a change uses them again`;
 
+/**
+ * The end of a check: one line for each feature that does not work, with its reason, eight at most, then one for all that no check has used yet: those are no work. While pages are open it is work beside them: in a run
+ * two features failed at the end of every check for 38 minutes, and were looked at when all pages had passed. Pure.
+ */
+export const besideLines = ({ broken, never }, say, pagesOpen) => { const head = pagesOpen ? 'BESIDE THE PAGES' : 'BEFORE YOU FINISH'; const more = broken.length - 8; return [...broken.slice(0, 8).map((u) => `${head}: ${say(u)}`), ...(more > 0 ? [`… and ${more} more that do not work, in summary.md`] : []),
+  ...(never.length ? [`not used by any check yet, the next one does it: ${never.map((f) => f.feature || f.id).join(', ')}`] : [])]; };
+
 /** What of the features does not work, for the summary. */
 export async function brokenFeatures(origin) { if (!DYNAMICS) return []; const u = await import(join(DYNAMICS, 'used.mjs')); return u.featuresNow(origin).broken.map(u.sayBroken); }
 
@@ -38,10 +45,10 @@ export function featuresBeside({ origin, first, ready, home, browsers, children,
     const then = u.featuresNow(origin); log('features', { due: now.due.length, left: then.never.length, broken: then.broken.length, exit: code, took: Math.round((Date.now() - from) / 1000) });
     if (!over && then.broken.length) console.log(`NOW: ${failing(u, then.broken, u.sayBroken)}`);
   })().catch((e) => { console.log(`the features were not used: ${e.message.split('\n')[0]}`); });
-  return async () => {
+  return async (pagesOpen = 0) => {
     over = true; let timer; await Promise.race([work, new Promise((ok) => { timer = setTimeout(ok, tailMs); })]); clearTimeout(timer);
     if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await work; }
     const u = await import(join(DYNAMICS, 'used.mjs')); const { list, never, broken, works, persons } = u.featuresNow(origin); if (!list || !list.length) return [];
-    return [...(broken.length ? [failing(u, broken, u.sayBroken)] : []), `features: ${works} of ${list.length} worked when they were used${persons ? `, ${persons} a person has to look at` : ''}${never.length ? `, ${never.length} not used yet: the next check goes on` : ''}. Once more all of them after the last change`];
+    return [...besideLines({ broken, never }, u.sayBroken, pagesOpen), `features: ${works} of ${list.length} worked when they were used${persons ? `, ${persons} a person has to look at` : ''}${never.length ? `, ${never.length} not used yet` : ''}. ${broken.length ? `Repair what does not work ${pagesOpen ? 'now, with the faults of the pages, not when they are done' : 'now'}, and publish once: no page loses a round by it. ` : ''}Once more all of them after the last change`];
   };
 }
