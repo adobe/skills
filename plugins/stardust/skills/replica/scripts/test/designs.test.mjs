@@ -8,7 +8,8 @@
  *   node test/designs.test.mjs
  */
 import assert from 'node:assert/strict';
-import { stillReasons, unsettled } from '../designs.mjs';
+import { createRequire } from 'node:module';
+import { judgeOurs, stillReasons, unsettled } from '../designs.mjs';
 import { stackKeys } from '../page-file.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
@@ -47,6 +48,10 @@ const page = (p, side) => {
 const more = '.white .card.card{background:#fff;color:#222}.dot{position:absolute;left:100px;top:100px;width:14px;height:14px;background:#222}.dot[hidden]{display:none}.notice{height:300px;background:#eee}\n';
 const t = await siteFixture('designs', { slugs: ['self', 'other', 'button', 'quiet', ...Object.keys(both)], css: css + more, body: page });
 if (!t) process.exit(failed ? 1 : 0);
+check('where no live picture says how it has to look, an entrance that is still running at the first look is no change; a change after it is, and so is what never rests', () => {
+  const { PNG } = createRequire(import.meta.url)('pngjs'); const pic = (v) => { const p = new PNG({ width: 40, height: 40 }); p.data.fill(255); for (let i = 0; i < 1600; i += 1) p.data.fill(v, i * 4, i * 4 + 3); return p; };
+  const enough = (...looks) => { const say = judgeOurs({ least: 0.9 }); return looks.some((v) => say(pic(v))); }; assert.equal(enough(250, 120, 0, 0, 0, 0), false); assert.equal(enough(250, 120, 0, 0, 0, 200), true); assert.equal(enough(...[...Array(30)].map((_, i) => (i % 2) * 200)), true);
+});
 const freeze = await t.freeze(); const first = await t.run(); const seenAt = (p) => JSON.parse(t.get(`stardust/replica/gates/check/designs/${p}.json`)).places;
 await t.check('the freeze watches each such place on the live page and says what it saw', () => {
   assert.equal(freeze.code, 0, freeze.out); assert.match(freeze.out, /freeze self: several designs in one place, div\.card.*: the live page changes it by itself, seen after \d+ s\. Build the change: 3 design\(s\) in /);

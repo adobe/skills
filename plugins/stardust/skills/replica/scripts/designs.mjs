@@ -109,12 +109,12 @@ export async function watchLivePlaces(page, places, { alive, ms } = {}) {
  * Does ours change there as the live page does? A judge for one place at one width: (picture) => true once it has seen enough. designs = the live pictures when this width was
  * watched: ours has to come near two of them. One counts when it is the nearest and no farther than half of what the live designs differ, or than ours is from the
  * live one anyway (its letters have other edges). No such pictures: ours has to differ from its first look by half of what the live designs differ (or of the most that was
- * seen); share = how much of this place the same letters cover, against the width that was watched.
+ * seen). Its first look is the first that stands still, for an entrance or a late picture is no change; what never stands still counts after 10 s. share = how much of this place the same letters cover, against the width that was watched.
  */
 export function judgeOurs(seen, designs = [], share = 1) {
-  const need = Math.max(SAME, ((seen.least || seen.most) / 2) * Math.min(1, share)); const met = new Set(); let first = null; let own = 0; let most = 0;
+  const need = Math.max(SAME, ((seen.least || seen.most) / 2) * Math.min(1, share)); const met = new Set(); let first = null; let last = null; let looks = 0; let own = 0; let most = 0;
   const say = (pic) => {
-    first ||= pic; most = Math.max(most, apart(first, pic)); if (designs.length < 2) return most >= need;
+    looks += 1; if (!first) { if ((!last || apart(last, pic) > Math.min(STILL, need)) && looks * STEP_MS < 10000) { last = pic; return false; } first = pic; } most = Math.max(most, apart(first, pic)); if (designs.length < 2) return most >= need;
     const [best] = designs.map((d, i) => ({ i, v: apart(pic, d) })).sort((a, b) => a.v - b.v); if (first === pic) own = best.v <= FAR ? best.v : 0; if (best.v <= Math.min(FAR, Math.max(need, 1.5 * own))) met.add(best.i); return met.size > 1;
   };
   say.changed = () => most > SAME; return say;
