@@ -30,6 +30,8 @@ site *do* now?".
 }
 ```
 
+The cookie question of our own page is answered by the check where it lies over what is pressed: no step for it in the list.
+
 Check types (closed set, all replayable): `fetch-json` · `dom-count` · `click-dialog` · `click-changes` ·
 `new-entry` · `by-date` · `search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
 `martech.md`) · `no-page-errors` — fields in the

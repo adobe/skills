@@ -152,6 +152,9 @@ export const CONSENT_ACCEPT = [
   '[id*="accept-all" i]', '[id*="acceptAll" i]', 'button[aria-label*="accept" i]', 'button[title*="accept all" i]',
 ].join(', ');
 
+/** The cookie question of a page of ours, answered with the shared pass, and not kept for another browser. → was there one? */
+export const consentAnswer = async (page) => !!await (await frontDoor()).acceptConsent(page, undefined, { settleMs: 300, saveState: false }).catch(() => null);
+
 /** accept consent (so tags fire), settle, scroll (lazy bands/tags), settle again */
 export async function settlePage(page, { settleMs = 5000, scrollStep = 800, maxScroll = 8000 } = {}) {
   const accept = (await frontDoor()).acceptConsent;

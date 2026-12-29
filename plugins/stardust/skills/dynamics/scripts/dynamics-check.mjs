@@ -77,7 +77,10 @@
  *                  of all steps. sends: false = the form has no address yet: it must send nothing, and at the end a visitor must see an element
  *                  with the attribute data-not-sent that says so. What appears at the end may not be a sentence of the source's page
  *                  (stardust/current/pages): there it was sent. The sentence stands in the report, for the owner
+ *                  `submit` and a field of `fill` may be written as they stand inside the form, or in full; a field by its name or by "#id"
  *   --require-operated   a form marked interim without a form-flow check FAILS
+ *   Every press: the cookie question of our own page that lies over the control is answered first, and the result says so; no step for it in the
+ *                  list. Not in a check that names it (cookie, consent). Whatever else lies there is named, and the check fails
  *   video-plays    { path*, trigger?, iframeSelector?, videoSelector?, playbackHost?, reducedMotionPauses?, sourceTrigger? }
  *                  PLAYBACK, not presence: a vendor iframe must issue a playback request to playbackHost with
  *                  status < 400; a native <video> (scrolled to ≥ ¼ visible) must be PLAYING — not paused,
@@ -108,6 +111,7 @@ import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
+import { clearWay, coverOf, fieldOf, inForm, wasAnswered } from './press.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
@@ -397,9 +401,9 @@ export function judgeMartechRequests(hosts, c) {
 }
 
 /** Starts the film of a video-plays check on our page once. refused = the player takes this machine for a robot. */
-async function filmLook(c, ctx, origin) {
+async function filmLook(c, ctx, origin, f) {
   const { page, thirdParty } = await openPage(ctx, origin, c.path);
-  if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
+  if (c.trigger) { await clearWay(page.locator(c.trigger).first(), c, f); await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
   const frames = c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe'; const iframe = await page.locator(frames).count() > 0;
   const videoSel = c.videoSelector || 'video';
   const video = await sampleVideo(page, videoSel);
@@ -415,7 +419,7 @@ async function filmLook(c, ctx, origin) {
   const playback = c.playbackHost ? thirdParty.filter((t) => new RegExp(c.playbackHost, 'i').test(t.host)) : [];
   const ok = playback.some((t) => t.status < 400); const failed = playback.filter((t) => t.status >= 400);
   const v = judgeVideoPlayback({ iframe, video, reduced, vendorOk: ok, vendorRequests: playback.length }, c);
-  return { pass: v.pass && !refused, refused, detail: `${v.detail}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
+  return { pass: v.pass && !refused, refused, detail: `${v.detail}${!v.pass && iframe && !c.trigger && !playback.length ? ' · nothing was pressed: does the film wait for a press on the source? Then the entry lacks "trigger", what a visitor presses (the frame itself, or the button on it)' : ''}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
 }
 
 const RUNNERS = {
@@ -466,8 +470,8 @@ const RUNNERS = {
       return { pass: false, mine: true, detail: !asked ? `the page never asks for ${target.pathname}: the list is typed, or fed by something else` : !added ? `${target.pathname} has no entries to copy (rows: ${c.rows || 'data'})` : `a new entry in ${target.pathname} does not show up${plain}` };
     } finally { await page.close(); }
   },
-  async 'click-dialog'(c, { ctx, origin }) {
-    const { page, thirdParty } = await openPage(ctx, origin, c.path);
+  async 'click-dialog'(c, { ctx, origin, feature }) {
+    const { page, thirdParty } = await openPage(ctx, origin, c.path); await clearWay(page.locator(c.trigger).first(), c, feature);
     await page.click(c.trigger, { timeout: 8000 });
     await settle(1500);
     const dialog = page.locator(DIALOG); const d = await dialog.count() ? await dialog.first().evaluate((el) => { const r = el.getBoundingClientRect(); const { els, content } = window.stardustRead; const all = els(el).slice(1); const head = all.find((x) => x.matches('h1,h2,h3,[class*="heading" i],[class*="title" i]')); return { width: Math.round(r.width), heading: (head ? content(head) : '').replace(/\s+/g, ' ').trim().slice(0, 80), fields: all.filter((x) => x.matches('input,select,textarea')).length, iframe: all.some((x) => x.matches('iframe')) }; }) : null;
@@ -477,10 +481,11 @@ const RUNNERS = {
     const okH = !c.headingIncludes || (d && d.heading.toLowerCase().includes(c.headingIncludes.toLowerCase())); const okW = !c.minWidth || (d && d.width >= c.minWidth);
     return { pass: !!d && okH && okW && closed !== false, detail: d ? `dialog ${d.width}px · heading "${d.heading}" · ${d.fields} fields${d.iframe ? ' · iframe' : ''} · Escape closes: ${closed}` : 'no dialog opened', thirdParty };
   },
-  async 'click-changes'(c, { ctx, origin }) {
+  async 'click-changes'(c, { ctx, origin, feature }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
     try {
       if (c.width) { await page.setViewportSize({ width: c.width, height: 900 }); await settle(600); }
+      const trigger = page.locator(c.trigger).locator('visible=true').first(); await clearWay(trigger, c, feature); // before the first look: that the question goes is no change by the trigger
       const watch = page.locator(c.watch); const read = async () => (await watch.count() ? watch.first().evaluate(readWatched) : null);
       if (!await watch.count()) return { pass: false, detail: `nothing matches watch ${c.watch}`, thirdParty };
       await watch.first().evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -488,7 +493,6 @@ const RUNNERS = {
       const before = await read();
       await settle(600);
       const idle = await read(); // what moves without a click proves nothing
-      const trigger = page.locator(c.trigger).locator('visible=true').first();
       if (await trigger.evaluate(sendsForm, null, { timeout: 8000 })) return { pass: false, detail: `${c.trigger} sends a form: only form-flow presses it, it lets nothing out`, thirdParty };
       await trigger.click({ timeout: 8000 });
       await settle(1500);
@@ -521,12 +525,12 @@ const RUNNERS = {
     const { pass, detail } = compareSearchResults(results, c);
     return { pass, detail, thirdParty };
   },
-  async 'form-flow'(c, { origin, fresh, said }) {
+  async 'form-flow'(c, { origin, fresh, said, feature }) {
     const ctx = await fresh(); const lock = await lockSends(ctx, origin, c); const sent = lock.sent;
     try {
       const { page, thirdParty } = await openPage(ctx, origin, c.path);
-      const scope = c.form || 'form'; const press = () => page.click(`${scope} ${c.submit}`, { timeout: 8000 });
-      lock.on(); await press();
+      const scope = c.form || 'form'; const send = () => inForm(page, scope, c.submit); const press = async () => (await send()).first().click({ timeout: 8000 }); const missing = new Set(Object.keys(c.fill || {}));
+      await clearWay((await send()).first(), c, feature); lock.on(); await press();
       await settle(600);
       const status = page.locator(c.statusSelector || `${scope} [class*="status" i], ${scope} [class*="error" i], ${scope} [aria-live]`); const emptyStatus = await status.count() ? await status.first().evaluate((e) => window.stardustRead.content(e).trim().slice(0, 80)) : '';
       const emptyPosted = sent.length;
@@ -538,13 +542,12 @@ const RUNNERS = {
       let fresh = []; let steps = 0; let end = []; let known = [];
       for (; steps < 5;) { // one step after the other, until something was sent or nothing new comes
         for (const [name, value] of Object.entries(c.fill || {})) {
-          const sel = `${scope} [name="${name}"]`;
-          const field = page.locator(sel); const kind = await field.count() ? await field.first().evaluate((el) => `${el.tagName.toLowerCase()}:${el.type || ''}`) : ''; if (steps && !(await field.locator('visible=true').count())) continue; const wait = steps ? { timeout: 1500 } : {};
-          if (kind.startsWith('select')) await page.selectOption(sel, String(value), wait).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel, wait).catch(() => {}); else await page.fill(sel, String(value), wait).catch(() => {});
+          const field = await fieldOf(page, scope, name); const one = field.first(); if (await field.count()) missing.delete(name); const kind = await field.count() ? await field.first().evaluate((el) => `${el.tagName.toLowerCase()}:${el.type || ''}`) : ''; if (steps && !(await field.locator('visible=true').count())) continue; const wait = steps ? { timeout: 1500 } : {};
+          if (kind.startsWith('select')) await one.selectOption(String(value), wait).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await one.check(wait).catch(() => {}); else await one.fill(String(value), wait).catch(() => {});
         }
         const before = await look(); const labels = await buttons.allInnerTexts().catch(() => []);
         if (!steps) await press(); else {
-          const again = page.locator(`${scope} ${c.submit}`); const [i] = await stands(again); const other = i === undefined ? (await stands(buttons)).find((n) => !known.includes(labels[n])) : undefined; if (i === undefined && other === undefined) break; // the button of the check, else one that came with this step
+          const again = await send(); const [i] = await stands(again); const other = i === undefined ? (await stands(buttons)).find((n) => !known.includes(labels[n])) : undefined; if (i === undefined && other === undefined) break; // the button of the check, else one that came with this step
           if (!await (i === undefined ? buttons.nth(other) : again.nth(i)).click({ timeout: 3000 }).then(() => true, () => false)) break;
         }
         await settle(2000); known = labels; end = await look(); const came = end.filter((x) => !before.some((y) => y.t === x.t)); if (!steps || came.length) fresh = came;
@@ -554,17 +557,18 @@ const RUNNERS = {
       const told = end.filter((x) => x.mark).map((x) => x.t).join(' '); const copied = none && said ? [...new Set(fresh.filter((x) => !x.label).flatMap((x) => sentencesOf(x.t)))].filter(said) : [];
       const unfilled = none && !told ? await page.locator(`${scope} :is(input:not([type=hidden],[type=submit],[type=button],[type=checkbox],[type=radio]), select, textarea)`).locator('visible=true').evaluateAll((els) => els.filter((e) => !e.value && !e.closest('[inert]')).map((e) => e.name || e.id || e.placeholder)).catch(() => []) : [];
       const v = judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()), steps, told, copied, unfilled: unfilled.filter((n) => !(n in (c.fill || {}))) }, c);
+      if (missing.size) v.detail = `${v.detail} · no such field in the form: ${[...missing].join(', ')}`;
       return { ...v, ...(none && !said && { detail: `${v.detail} · the source's page is not here (stardust/current/pages): not compared with its words` }), thirdParty };
     } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
-  async 'video-plays'(c, { ctx, origin, films }) {
-    const first = await filmLook(c, ctx, origin); const key = JSON.stringify(c); if (!first.refused) { if (first.pass) films.played.set(key, new Date().toISOString()); return first; }
+  async 'video-plays'(c, { ctx, origin, films, feature }) {
+    const first = await filmLook(c, ctx, origin, feature); const key = JSON.stringify(c); if (!first.refused) { if (first.pass) films.played.set(key, new Date().toISOString()); return first; }
     const { player, words } = first.refused; const says = `${player.split('/')[0]} takes this machine for a robot ("${words}")`; const played = films.played.get(key);
     if (played) return { ...first, pass: true, robot: true, played, detail: `played at ${played} with the same documents and code; now ${says}` };
     const s = await films.source(c, player);
     if (s.words) return { ...first, pass: false, robot: true, person: true, detail: `${says}, on the source's page too, asked in the same session ("${s.words}"). Open ${c.path} in an ordinary browser and press play once` };
     if (!s.plays) return { ...first, pass: false, detail: `${says}. Nobody knows yet whether the source is refused too: ${s.why}` };
-    const again = await filmLook(c, ctx, origin); if (again.pass) { films.played.set(key, new Date().toISOString()); return again; }
+    const again = await filmLook(c, ctx, origin, feature); if (again.pass) { films.played.set(key, new Date().toISOString()); return again; }
     return { ...again, pass: false, detail: `${says}, twice, and plays on the source's page: ${again.detail}` };
   },
   async 'consent-gate'(c, { ctx, origin }) {
@@ -640,9 +644,10 @@ export async function replay({ enough = () => false, session = {}, origin, parit
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
       const asked = []; const take = (made) => { asked.push(...takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made }))); }; // what a check answers itself is made up; before that it can call real()
       if (runner) { try { r = await inTime(runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), said, films: { played: films.played, source } })); } catch (e) {
-        r = { pass: false, detail: e.late ? `no end after ${Math.round(CHECK_MS / 1000)} s: the page stopped answering while it was used (a loop without an end?), or it never comes to rest` : `error: ${String(e.message).slice(0, 140)}` };
+        r = { pass: false, detail: e.late ? `no end after ${Math.round(CHECK_MS / 1000)} s: the page stopped answering while it was used (a loop without an end?), or it never comes to rest` : coverOf(e.message) ? `error: could not be pressed, ${coverOf(e.message)} lies over it` : `error: ${String(e.message).slice(0, 140)}` };
         if (e.late) { take(false); takes.length = 0; await Promise.all(open.splice(0).map((x) => x.close().catch(() => {}))); ctx = await context(); } // its pages would stay busy beside the next check
       } }
+      if (wasAnswered(c)) r.detail = `${r.detail} · cookie question answered first`;
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
       results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
