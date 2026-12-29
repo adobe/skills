@@ -29,7 +29,7 @@ await check('a service\'s place is the innermost element that names its address 
 });
 await check('an embed, a film and the pictures of a refused service are explained; anything else beside them stays open', () => {
   const c = { kind: 'refused', address: 'https://films.test/embed/ab12', places: [{ x: 0, y: 0, w: 1, h: 1 }], films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });
-  const embed = { kind: 'embed', text: 'films.test/embed/ab12 is not on the live page' }; const film = { kind: 'film', text: 'clip.mp4 does not play here' }; const spot = 'nothing where the live page shows something at x 1, y 2 (8×8 px)';
+  const embed = { kind: 'embed', text: 'films.test/embed/ab12 is not on the live page' }; const film = { kind: 'film', text: "clip.mp4 does not play here: put its file into the site's own media, not into the service's player" }; const spot = 'nothing where the live page shows something at x 1, y 2 (8×8 px)';
   const of = (x, same = true) => explain(x, [c], () => same).open;
   assert.deepEqual(of(r([`embed: ${embed.text}`, `film: ${film.text}`, spot, 'pixel aligned 1.4% (unaligned 2%) > 1%'], [embed, film])), []);
   assert.equal(of(r([spot]), false).length, 1, 'it differs elsewhere too'); assert.equal(of(r([spot]), 'no pictures').length, 2); assert.deepEqual(of(r(['missing text 1: "Contact"', spot])), ['missing text 1: "Contact"']);

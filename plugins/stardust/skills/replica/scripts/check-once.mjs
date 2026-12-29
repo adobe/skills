@@ -332,7 +332,7 @@ export function filmProblems(live, build = [], height = Infinity) {
   const have = [...build]; const pairs = []; const rest = [];
   for (const f of live) { const i = have.findIndex((x) => sameFilm(f, x)); if (i >= 0) pairs.push([f, have.splice(i, 1)[0]]); else rest.push(f); }
   const out = []; const about = (f) => `${filmName(f)}${f.seconds ? ` (${f.seconds} s)` : ''}`;
-  for (const f of rest) { const x = have.shift(); out.push(bad(!x ? `${filmName(f)} does not play here` : sameFilm(f, x) === null ? `${filmName(x)} did not load, so nothing says that it is the live page's ${filmName(f)}: use the same file` : `${about(x)} is not the live page's ${about(f)}`)); if (x) pairs.push([f, x]); }
+  for (const f of rest) { const x = have.shift(); out.push(bad(!x ? `${filmName(f)} does not play here: put its file into the site's own media, not into the service's player` : sameFilm(f, x) === null ? `${filmName(x)} did not load, so nothing says that it is the live page's ${filmName(f)}: use the same file` : `${about(x)} is not the live page's ${about(f)}`)); if (x) pairs.push([f, x]); }
   out.push(...have.map((f) => bad(`${filmName(f)} does not play on the live page`)));
   for (const [a, b] of pairs) {
     const off = (p, q, tall) => { const near = (i, room) => Math.abs(p[i] - q[i]) <= room; const w = Math.max(OVERFLOW_TOL, p[2] * HEIGHT_TOL); return !(near(0, w) && near(2, w) && near(3, Math.max(OVERFLOW_TOL, p[3] * HEIGHT_TOL)) && near(1, tall)); };

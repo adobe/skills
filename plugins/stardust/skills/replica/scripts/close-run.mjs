@@ -105,7 +105,7 @@ export function explain(r, causes, compare) {
   for (const line of r.reasons || []) {
     if (PIXEL.test(line)) { pictures = true; continue; } // eslint-disable-line no-continue
     const item = (r.content || []).find((c) => line.startsWith(`${c.kind}: `) && line.includes(c.text.slice(0, 100)));
-    const by = item && refused.find((c) => { const u = new URL(c.address); return (item.kind === 'embed' && item.text.startsWith(u.host + u.pathname)) || (item.kind === 'film' && / does not play here$/.test(item.text) && (c.films || []).some((f) => item.text.startsWith(f))); });
+    const by = item && refused.find((c) => { const u = new URL(c.address); return (item.kind === 'embed' && item.text.startsWith(u.host + u.pathname)) || (item.kind === 'film' && / does not play here/.test(item.text) && (c.films || []).some((f) => item.text.startsWith(f))); });
     if (by) used.add(by); else if (line !== r.error) open.push(line);
   }
   if (pictures) {
