@@ -2121,7 +2121,7 @@ await checkAsync('installFastClose: no CDP (or no browser pid) leaves Playwright
   } finally { child.kill('SIGKILL'); }
 });
 
-await checkAsync('installFastClose: a browser that survives SIGTERM falls back to Playwright\'s close after the exit wait', async () => {
+await checkAsync('installFastClose: a browser that heeds no SIGTERM is killed after the exit wait', async () => {
   const child = fakeBrowserProcess(true);
   try {
     await new Promise((r) => setTimeout(r, 300)); // the child installs its SIGTERM handler
@@ -2130,7 +2130,8 @@ await checkAsync('installFastClose: a browser that survives SIGTERM falls back t
     const t = Date.now();
     await browser.close();
     assert.ok(Date.now() - t >= 2900, `waited ${Date.now() - t} ms`);
-    assert.equal(calls.at(-1), 'playwright close (connected)');
+    assert.equal(child.signalCode, 'SIGKILL');
+    assert.equal(calls.at(-1), 'playwright close (exited)');
   } finally { child.kill('SIGKILL'); }
 });
 

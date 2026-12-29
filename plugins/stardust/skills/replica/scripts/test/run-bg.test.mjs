@@ -6,7 +6,7 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/run-bg.test.mjs   (about 10 s)
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,12 @@ await check('a new NOW line ends the wait at once, each line one wait only; a jo
   let r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: one/); r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: two/);
   r = took('--max', '1'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.ok(r.s >= 1, 'told already: the wait goes on'); r = took('--max', '30'); assert.equal(r.code, 0, r.out);
   assert.equal(bg('start', '--name', 'now', '--slots', '9', '--', process.execPath, '-e', job).code, 0); r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: one/); took('--max', '30'); took('--max', '30');
+});
+await check('a job that runs and wrote nothing for five minutes is named with the time of its last line, and ends one wait', async () => {
+  assert.equal(bg('start', '--name', 'still', '--slots', '9', '--', process.execPath, '-e', "console.log('begun');setTimeout(()=>{},9000)").code, 0); const log = join(dir, 'still.log'); for (let i = 0; i < 50 && !/begun/.test(readFileSync(log, 'utf8')); i += 1) await sleep(100);
+  assert.doesNotMatch(bg('status', 'still').out, /sign of life/); const at = new Date(Date.now() - 7 * 60000); utimesSync(log, at, at);
+  const t0 = Date.now(); let r = bg('wait', '--max', '20', 'still'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.ok(Date.now() - t0 < 5000, 'the wait went on'); assert.ok(r.out.includes(`no sign of life since ${at.toISOString().slice(11, 16)} UTC (7 min without a line)`), r.out);
+  const t1 = Date.now(); r = bg('wait', '--max', '1', 'still'); assert.ok(Date.now() - t1 >= 1000, 'told already: the wait goes on'); assert.match(r.out, /no sign of life/); r = bg('wait', '--max', '20', 'still'); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /sign of life/);
 });
 await check('a job with more slots does not wait behind those that queue under fewer', () => {
   for (const [name, slots, ms] of [['s1', '1', 6000], ['s2', '1', 10], ['s3', '9', 10]]) assert.equal(bg('start', '--name', name, '--slots', slots, '--', process.execPath, '-e', `setTimeout(()=>{},${ms})`).code, 0);

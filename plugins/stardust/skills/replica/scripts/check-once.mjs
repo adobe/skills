@@ -807,10 +807,11 @@ export async function readInTime(front, browser, url, width, asks, newer = [], {
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock }); read.catch(() => {});
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
-    if (!r.late && (r.used !== STOPPED || n === 2)) return r;
-    told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : 'its actions were not done in time');
+    const gone = n === 1 && (r.error || (r.used || {}).error) && browser.isConnected && !browser.isConnected(); // its browser was stopped, or fell over: that says nothing about the page
+    if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
+    told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : gone ? 'its browser had stopped' : 'its actions were not done in time');
   }
   return { stopped: true, error: `not read: the page was not done after ${Math.round(limitMs / 1000)} s, twice (a request without an answer, or a script that never ends)` };
 }

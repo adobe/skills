@@ -1517,41 +1517,86 @@ export function withInstalledChromeFlags(opts = {}, playwrightDisabled) {
 /** Whether launch options start the installed Chrome (channel chrome or chrome-*, or an executablePath into Google Chrome). */
 export const isInstalledChrome = (opts = {}) => /^chrome(-|$)/.test(opts.channel ?? '') || /Google Chrome/.test(opts.executablePath ?? '');
 
+// How long a browser is waited for. A page or context that does not close in time is left to browser.close(); a browser
+// that does not end is killed; a browser that left PULSES_LOST questions in a row unanswered, one every PULSE_MS, is dead.
+const PART_CLOSE_MS = 10000;
+const CONTEXTS_CLOSE_MS = 5000;
 const FAST_CLOSE_EXIT_MS = 3000;
+const PULSE_MS = 15000;
+const PULSES_LOST = 4;
+
+/** What `job` gives, a failure included; after `ms` `late`, and the job is no longer waited for. */
+function waitedFor(job, ms, late) {
+  let timer;
+  return Promise.race([job, new Promise((resolve) => { timer = setTimeout(() => resolve(late), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/** The process group of the browser (Playwright starts it as its own group), or the process alone where there is none. */
+function killBrowser(pid) {
+  try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch { /* it ended */ } }
+}
+
+const LATE = Symbol('late');
+function limitClose(part, name) {
+  if (typeof part?.close !== 'function') return part;
+  const close = part.close.bind(part);
+  part.close = async (options) => {
+    const r = await waitedFor(close(options), PART_CLOSE_MS, LATE);
+    if (r === LATE) console.error(`[live-session] a ${name} did not close within ${PART_CLOSE_MS / 1000} s: left to the end of its browser`);
+    return r === LATE ? undefined : r;
+  };
+  return part;
+}
 
 /**
- * Real Chrome (seen on 157, macOS) hangs in browser teardown once any incognito context has existed — even one already
- * closed, even one that never had a page — until its teardown watchdog fires 10 s later, records a crash dump and
+ * The limits on every wait for a browser, for every launch of every script.
+ * close(): real Chrome (seen on 157, macOS) hangs in browser teardown once any incognito context has existed — even one
+ * already closed, even one that never had a page — until its teardown watchdog fires 10 s later, records a crash dump and
  * terminates (exit 2). Every probe paid those 10 s at close and left a ~1.2 MB dump in the operator's Chrome profile
  * (Crashpad), thousands per day under parallel gates. So close() closes the contexts, then ends the browser process
- * with SIGTERM: it exits in milliseconds, without a dump. The pid comes from CDP at launch; any failure on the way
- * (no CDP, no pid, kill refused, no exit within FAST_CLOSE_EXIT_MS) falls back to Playwright's own close.
+ * with SIGTERM: it exits in milliseconds, without a dump. The pid comes from CDP at launch; without it (no CDP, no pid)
+ * Playwright's own close stays. A browser that has stopped answering closes no context and heeds no SIGTERM: after
+ * CONTEXTS_CLOSE_MS and FAST_CLOSE_EXIT_MS its process group is killed (a check waited for one without end).
+ * Before that: Playwright waits without a limit for an evaluate, a new page or a close. So the browser is asked for a sign of
+ * life while it is open; one that gives none is killed, and all that waits for it fails at once and is the caller's to repeat.
  */
 export async function installFastClose(browser) {
   if (!browser || typeof browser.newBrowserCDPSession !== 'function') return browser;
-  let pid = null;
+  let pid = null; let cdp;
   try {
-    const cdp = await browser.newBrowserCDPSession();
+    cdp = await browser.newBrowserCDPSession();
     const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
     pid = (processInfo || []).find((p) => p.type === 'browser')?.id ?? null;
-    await cdp.detach().catch(() => {});
   } catch { return browser; }
-  if (!Number.isInteger(pid) || pid <= 0) return browser;
+  if (!Number.isInteger(pid) || pid <= 0) { await cdp.detach().catch(() => {}); return browser; }
+  // counted in questions, not in time: while this process itself is held up, none is counted
+  const every = Number(process.env.STARDUST_BROWSER_PULSE_MS) || PULSE_MS; let asked = false; let lost = 0;
+  const pulse = setInterval(() => {
+    if (asked) {
+      lost += 1; if (lost < PULSES_LOST) return;
+      clearInterval(pulse); console.error(`[live-session] the browser (pid ${pid}) gave no sign of life for ${Math.round((lost * every) / 1000)} s: stopped`); killBrowser(pid); return;
+    }
+    asked = true; const heard = () => { asked = false; lost = 0; }; cdp.send('Browser.getVersion').then(heard, heard);
+  }, every);
+  pulse.unref(); browser.once('disconnected', () => clearInterval(pulse));
+  if (typeof browser.newContext === 'function') {
+    const newContext = browser.newContext.bind(browser);
+    browser.newContext = async (options) => {
+      const context = limitClose(await newContext(options), 'context'); const newPage = context.newPage?.bind(context);
+      if (newPage) context.newPage = async () => limitClose(await newPage(), 'page');
+      return context;
+    };
+  }
   const playwrightClose = browser.close.bind(browser);
   browser.close = async (options) => {
-    if (!browser.isConnected()) return playwrightClose(options);
-    await Promise.allSettled(browser.contexts().map((c) => c.close(options)));
-    let timer;
-    const exited = new Promise((resolve) => {
-      browser.once('disconnected', () => resolve(true));
-      timer = setTimeout(() => resolve(false), FAST_CLOSE_EXIT_MS);
-    });
-    try { process.kill(pid, 'SIGTERM'); } catch { clearTimeout(timer); return playwrightClose(options); }
-    await exited;
-    clearTimeout(timer);
-    // Still connected: SIGTERM did not end it in time, so Playwright's close (and its own kill fallback) takes over.
-    // Disconnected: the call returns at once and lets Playwright finish its own cleanup.
-    return playwrightClose(options);
+    clearInterval(pulse);
+    if (!browser.isConnected()) return waitedFor(playwrightClose(options), PART_CLOSE_MS);
+    const exited = new Promise((resolve) => { browser.once('disconnected', () => resolve(true)); });
+    await waitedFor(Promise.allSettled(browser.contexts().map((c) => c.close(options))), CONTEXTS_CLOSE_MS);
+    try { process.kill(pid, 'SIGTERM'); } catch { /* it ended, or is not ours to end: Playwright's close */ }
+    if (!await waitedFor(exited, FAST_CLOSE_EXIT_MS, false)) { killBrowser(pid); await waitedFor(exited, FAST_CLOSE_EXIT_MS, false); }
+    // the process is gone: Playwright finishes its own cleanup
+    return waitedFor(playwrightClose(options), PART_CLOSE_MS);
   };
   browser.stardustFastClose = true;
   return browser;
@@ -1573,7 +1618,7 @@ async function launchChromeFirst(chromium, { visible = false, stealth = false, p
     const { channel, ...rest } = opts;
     const b = await chromium.launch(rest);
     b.stardustTier = 'chromium-fallback';
-    return b;
+    return installFastClose(b);
   }
 }
 

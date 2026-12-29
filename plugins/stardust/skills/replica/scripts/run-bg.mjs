@@ -60,7 +60,8 @@
  *        matching --grep (default: the gate instruments' verdict vocabulary),
  *        else the last --tail (8) lines. A job that still runs shows its last
  *        line that starts with "NOW: ": something to act on before it ends. A
- *        new one ends the wait at once; each ends one wait only.
+ *        new one ends the wait at once; each ends one wait only. So does a job
+ *        that wrote nothing for five minutes: "no sign of life since <time>".
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes.
@@ -150,6 +151,7 @@ export const DEFAULT_MAX_SEC = 100;
 // (a recorded run completed waits of 179–181 s under a declared 200 s). 110 s also leaves node startup and the report
 // their room, and still returns inside the context cache's five minutes from the start of the previous model request.
 export const MAX_CEILING_SEC = 110;
+export const SILENT_SEC = 300; // a job that runs and wrote nothing for longer is named: it may wait for something that never comes
 export const DEFAULT_TAIL = 8;
 export const STILL_RUNNING_EXIT = 75;
 // With nothing going and no names given, `wait`/`status` report the latest batch: jobs that ended
@@ -362,12 +364,14 @@ export function describe(st, ph = phase(st)) {
 /** What a job that still runs has to say already: its lines that start with "NOW: ". The report shows the last one. */
 const nowLines = (p) => { try { return readFileSync(p, 'utf8').split('\n').slice(0, -1).filter((l) => l.startsWith('NOW: ')); } catch { return []; } };
 const nowLine = (p) => nowLines(p).pop()?.slice(0, 1200) || null;
-const toldOf = (dir, name) => { try { return Number(readFileSync(toldPath(dir, name), 'utf8')) || 0; } catch { return 0; } };
-const news = (dir, name) => nowLines(logPath(dir, name)).length > toldOf(dir, name);
-/** The report, and a note of which NOW lines it showed: none of them ends another wait. */
+const toldOf = (dir, name) => { try { const [lines, silent] = readFileSync(toldPath(dir, name), 'utf8').split(' ').map(Number); return { lines: lines || 0, silent: silent || 0 }; } catch { return { lines: 0, silent: 0 }; } };
+/** Since when a job that runs has written nothing, once that is longer than SILENT_SEC (ms since 1970); else 0. */
+const silentSince = (dir, name) => { try { const at = Math.floor(statSync(logPath(dir, name)).mtimeMs); return Date.now() - at > SILENT_SEC * 1000 ? at : 0; } catch { return 0; } };
+const news = (dir, name) => { const told = toldOf(dir, name); const silent = silentSince(dir, name); return nowLines(logPath(dir, name)).length > told.lines || (silent > 0 && silent !== told.silent); };
+/** The report, and a note of which NOW lines and which silence it showed: none of them ends another wait. */
 function tell(dir, names, opts) {
-  const seen = names.filter((n) => existsSync(logPath(dir, n))).map((n) => [n, nowLines(logPath(dir, n)).length]); const r = report(dir, names, opts);
-  for (const [n, k] of seen) if (k) writeFileSync(toldPath(dir, n), String(k));
+  const seen = names.filter((n) => existsSync(logPath(dir, n))).map((n) => [n, nowLines(logPath(dir, n)).length, silentSince(dir, n)]); const r = report(dir, names, opts);
+  for (const [n, k, silent] of seen) if (k || silent) writeFileSync(toldPath(dir, n), `${k} ${silent}`);
   return r;
 }
 
@@ -378,7 +382,10 @@ export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
     if (going) pending += 1;
     lines.push(describe(st, ph));
-    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else { const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); }
+    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else {
+      const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); const silent = ph === 'running' && silentSince(dir, name);
+      if (silent) lines.push(`  no sign of life since ${new Date(silent).toISOString().slice(11, 16)} UTC (${Math.round((Date.now() - silent) / 60000)} min without a line): it may wait for something that never comes. \`log ${name}\` shows its last lines, \`clean --all\` stops all jobs`);
+    }
   }
   if (!names.length) lines.push(`run-bg: no jobs in ${dir}`);
   else if (pending) lines.push(`run-bg: ${names.length - pending}/${names.length} ended, ${pending} still going${elapsedSec ? ` after ${Math.round(elapsedSec)}s (ceiling ${ceilingSec}s)` : ''} — run \`wait\` again as your next step; logs: ${dir}/<job>.log`);

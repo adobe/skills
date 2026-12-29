@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isInstalledChrome, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
+import { installFastClose, isInstalledChrome, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
 
 export * from './live-session.mjs';
 
@@ -117,7 +117,7 @@ async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright 
   const options = launchOptions ?? {};
   const browser = await chromium.launch(isInstalledChrome(options) ? withInstalledChromeFlags(options, pwDisabled) : options);
   browser.stardustTier = tier || 'chromium';
-  return browser;
+  return installFastClose(browser);
 }
 
 export const newContext = (browser, options = {}) => browser.newContext(options);
