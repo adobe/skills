@@ -346,6 +346,20 @@ await check('the kill at a hinted deadline: exit 124, the same deadline message,
   assert.equal(w.code, 0, w.out); assert.match(w.out, /^h9 {2}deadline 1s exceeded \(exit 124: no verdict — re-run, or raise --timeout for a legitimately huge page\) in \ds$/m); assert.match(w.out, /run-capped: h9 exceeded 1s — killed \(exit 124\)/);
   const st = state('h9'); assert.deepEqual([st.exit, st.timedOut, st.timeoutSec, st.timeoutSource], [124, true, 1, 'hint from short.mjs']);
 });
+const inShell = (line, extra = {}) => { const t0 = Date.now(); const r = spawnSync('sh', ['-c', line], { encoding: 'utf8', env: { ...env, RUN_BG_LOOP_SEC: '4', ...extra } }); return { code: r.status, out: r.stdout + r.stderr, s: (Date.now() - t0) / 1000 }; }; const W = `"${process.execPath}" "${SCRIPT}" wait --dir "${dir}"`;
+await check('waits in a loop end together after a time, exit 0, and the last line says what is not finished; until and while, with a pause between them too', () => {
+  bg('start', '--name', 'loop1', '--slots', '9', '--timeout', '0', '--', process.execPath, '-e', 'setTimeout(()=>{},60000)');
+  for (const line of [`until ${W} loop1 --max 1; do :; done; echo next`, `while ! ${W} loop1 --max 1; do sleep 0.3; done; echo next`]) {
+    const r = inShell(line); assert.ok(r.s >= 3.5 && r.s < 9, `${r.s} s`); assert.match(r.out, /NOT FINISHED: loop1 still runs[^\n]*Next, alone[^\n]*run-bg\.mjs wait loop1\nnext\n$/); assert.equal(r.out.match(/NOT FINISHED/g).length, 1);
+  }
+});
+await check('one wait keeps its answer: what follows it with && is not run before the job has ended, nor after two different ones, nor when waits come from different commands', () => {
+  let r = inShell(`${W} loop1 --max 5 && echo next`); assert.equal(r.code, STILL_RUNNING_EXIT); assert.doesNotMatch(r.out, /next\n|NOT FINISHED/);
+  r = inShell(`${W} loop1 --max 3; ${W} --max 3 && echo next`); assert.equal(r.code, STILL_RUNNING_EXIT); assert.doesNotMatch(r.out, /next\n|NOT FINISHED/); assert.ok(r.s < 8, `${r.s} s`);
+  for (let i = 0; i < 3; i += 1) { r = inShell(`${W} loop1 --max 2; echo "exit $?"`); assert.match(r.out, new RegExp(`exit ${STILL_RUNNING_EXIT}`)); assert.doesNotMatch(r.out, /NOT FINISHED/); }
+  r = inShell(`until ${W} --commit --max 1; do :; done; echo next`); assert.match(r.out, /NOT FINISHED: loop1/); bg('clean', '--all'); assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.waits')), []);
+  bg('start', '--name', 'short', '--slots', '9', '--', process.execPath, '-e', "setTimeout(()=>console.log('PASS'),1500)"); r = inShell(`until ${W} short --max 1; do :; done && echo next`); assert.match(r.out, /all 1 ended[^\n]*\nnext\n$/); assert.doesNotMatch(r.out, /NOT FINISHED/);
+});
 await check('--help states the deadline order, the marker, the flag and the 24 h maximum', () => {
   const r = bg('--help');
   assert.equal(r.code, 0); for (const t of [HINT_MARKER, HINT_FLAG, String(MAX_TIMEOUT_SEC), String(HINT_MAX_SEC), 'SECONDS']) assert.ok(r.out.includes(t), t);

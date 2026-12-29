@@ -499,7 +499,7 @@ export function freezeHintSeconds(pages, widths, browsers, again = 0) { return M
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : r.owed ? ' owed' : ' ✗'}`);
   const ws = s._provenance.widths;
-  return [`# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass${s.totals.owed ? `, ${s.totals.owed} more: ${OWED}` : ''}`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
+  return [...(s.state ? [`**${s.state}. The rows of pages it has not judged yet are from before.**`, ''] : []), `# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass${s.totals.owed ? `, ${s.totals.owed} more: ${OWED}` : ''}`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
@@ -1363,16 +1363,17 @@ async function checkNow(o) {
   for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), by: process.pid, why: undefined });
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
+  let unfinished = `NOT FINISHED: this check still runs (process ${process.pid})`;
   const features = { broken: [], origin: new URL(buildOf([...chosen.values()][0])).origin }; if (o.stage !== 'prototype') features.broken = await brokenFeatures(features.origin);
   const older = new Set(); // pages that passed and that a check of all pages would judge again
   const summarize = () => {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
-    const n = (f) => rows.filter(f).length; written = Date.now();
-    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
+    const n = (f) => rows.filter(f).length; written = Date.now(); const busy = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).some((f) => { const p = readJson(join(out, 'pages', f)); return !!p && !!p.pending && !!p.by && p.by !== process.pid && alive(p.by); });
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
   summarize(); const pages = [];
-  stopped = () => { summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
+  stopped = () => { unfinished = 'NOT FINISHED: this check was stopped'; summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
 
   // 2. the code: judged is only what is here (HELP). Asked when a page has to be loaded at all
   const askHosts = async (slugs) => {
@@ -1583,7 +1584,7 @@ async function checkNow(o) {
   summarize();
   const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
   for (const v of places) writeJson(detailFile(o, v), v);
-  summarize(); stopped = null;
+  unfinished = null; summarize(); stopped = null;
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));

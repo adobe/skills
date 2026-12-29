@@ -65,7 +65,8 @@
  *        that wrote nothing for five minutes: "no sign of life since <time>".
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
- *        command; that recreates the blocked step this tool removes.
+ *        command; that recreates the blocked step this tool removes. Such a
+ *        loop is ended after 4 minutes: exit 0, last line "NOT FINISHED: …".
  *        A commit on any local branch since the last wait is named in the report
  *        with its first line. --commit ends the wait when one arrives while it
  *        waits: a helper has finished (exit 0; none within --max: 75). Without a
@@ -129,7 +130,7 @@
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len */
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEADLINE_EXIT, runCapped } from './run-capped.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
@@ -158,6 +159,10 @@ export const DEFAULT_MAX_SEC = 100;
 // their room, and still returns inside the context cache's five minutes from the start of the previous model request.
 export const MAX_CEILING_SEC = 110;
 export const SILENT_SEC = 300; // a job that runs and wrote nothing for longer is named: it may wait for something that never comes
+// Waits in one command have no step of the agent between them, however many there are: a loop hides a job for as long as it runs, and after five minutes
+// all the agent has read is paid for once more. Together they last this long; then one that repeats the last ends the loop (exit 0) and says so.
+export const LOOP_SEC = Number(process.env.RUN_BG_LOOP_SEC) || 240;
+const LOOP_GAP_MS = 2000;
 export const DEFAULT_TAIL = 8;
 export const STILL_RUNNING_EXIT = 75;
 // With nothing going and no names given, `wait`/`status` report the latest batch: jobs that ended
@@ -419,11 +424,27 @@ const tips = () => git('for-each-ref', '--format=%(objectname)', 'refs/heads');
 const commitsAfter = (old) => (git('log', '--branches', '--format=%h %s', '-n', '50', ...old.map((x) => `^${x}`)) || []).map((l) => ({ id: l.split(' ')[0], line: l.slice(0, 160) })).filter((c) => !/\bcheckpoint\b/i.test(c.line));
 const seenTips = (dir) => join(dir, 'tips.told');
 
+/**
+ * The waits of one command: started by the same shell, by one that runs a single command (`sh -c`), or within 2 s of each other. → { since, note(pending) }:
+ * since = when the first of them began; note() keeps this one for the next and says whether it only repeated one of them, for a job that still goes.
+ */
+function waitsInOne(dir, asked) {
+  const parent = procInfo(process.ppid, { fresh: true }); const file = join(dir, `${process.ppid}.waits`); const now = Date.now(); let old = null;
+  try { old = JSON.parse(readFileSync(file, 'utf8')); } catch { /* the first */ }
+  const one = !!old && !!parent && old.shell === parent.start && (/(^|[/\s-])(ba|z|da|k)?sh\b.*\s-\w*c(\s|$)/.test(parent.command) || now - old.ended <= LOOP_GAP_MS); const since = one ? old.since : now;
+  return { since, note: (pending) => {
+    const open = one ? old.open : []; const again = open.includes(asked); const over = again && pending && Date.now() - since >= LOOP_SEC * 1000 - 100;
+    try { for (const f of readdirSync(dir)) if (f.endsWith('.waits') && now - statSync(join(dir, f)).mtimeMs > 3600000) rmSync(join(dir, f), { force: true }); if (over || !parent) rmSync(file, { force: true }); else writeFileSync(file, JSON.stringify({ shell: parent.start, since, ended: Date.now(), open: [...open.filter((x) => x !== asked), ...(pending ? [asked] : [])] })); } catch { /* no jobs here */ }
+    return over;
+  } };
+}
+
 export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false, commit = false } = {}) {
   if (!Number.isFinite(maxSec) || maxSec < 0) throw new UsageError(`run-bg: --max must be a number of seconds\n${HELP}`);
   let ceilingSec = maxSec;
   if (maxSec > MAX_CEILING_SEC) { ceilingSec = MAX_CEILING_SEC; console.error(`run-bg: --max ${maxSec} clamped to ${MAX_CEILING_SEC}s — the agent's shell tool's default timeout is about two minutes and applies to a call that declares none; ${MAX_CEILING_SEC} s returns inside it and leaves startup and the report their room (a declared longer timeout is honoured, but a step must still return before the context cache expires)`); }
   const { names, hidden } = pickNames(dir, requested, { all });
+  const asked = JSON.stringify([requested, commit]); const loop = waitsInOne(dir, asked); ceilingSec = Math.max(0, Math.min(ceilingSec, LOOP_SEC - (Date.now() - loop.since) / 1000));
   const t0 = Date.now(); const first = tips(); let before = first; try { before = readFileSync(seenTips(dir), 'utf8').split('\n').filter(Boolean); } catch { /* the first wait */ } let arrived = false; let at = String(first);
   if (commit && !requested.length && !names.some((n) => { const st = readState(dir, n); return st && isPending(st); })) names.length = 0; // nothing but commits is waited for
   for (;;) {
@@ -434,7 +455,9 @@ export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, gre
   }
   const r = names.length || !commit ? tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec }) : { text: arrived ? '' : `run-bg: no commit within ${Math.round((Date.now() - t0) / 1000)}s: run \`wait --commit\` again as your next step`, pending: 0 };
   const now = first && (commit || existsSync(dir)) && tips(); let l = []; if (now) { try { l = before ? commitsAfter(before) : []; } catch { /* a branch is gone */ } mkdirSync(dir, { recursive: true }); writeFileSync(seenTips(dir), now.join('\n')); }
-  const lines = l.slice(0, 5).map((c) => `new commit ${c.line}`); if (l.length > 5) lines.push(`and ${l.length - 5} more`); return { ...r, arrived, text: [...lines, r.text].filter(Boolean).join('\n') };
+  const lines = l.slice(0, 5).map((c) => `new commit ${c.line}`); if (l.length > 5) lines.push(`and ${l.length - 5} more`); const looped = loop.note(r.pending > 0 || (commit && !arrived));
+  const end = looped ? `NOT FINISHED: ${names.filter((n) => isPending(readState(dir, n) || {})).join(', ') || 'nothing was committed'}${r.pending ? ' still runs, and what it writes is not complete' : ''}. This wait was repeated in one command and ends here, so that you see it: after five minutes without a step of yours all you have read is paid for again. Next, alone and not in the background: node ${relative(process.cwd(), SELF)} wait${[...requested, ...(commit ? ['--commit'] : [])].map((x) => ` ${x}`).join('')}` : '';
+  return { ...r, arrived, looped, text: [...lines, r.text, end].filter(Boolean).join('\n') };
 }
 
 export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); return tell(dir, names, { tail, grep, hidden }); }
@@ -483,7 +506,7 @@ export async function clean(dir, { all = false } = {}) {
     for (const p of [statePath(dir, j.name), logPath(dir, j.name), toldPath(dir, j.name)]) { try { unlinkSync(p); } catch { /* gone */ } }
     if (!targets.has(j.name)) out.push(`run-bg: removed ${j.name}`);
   }
-  if (!listJobs(dir).length) rmSync(seenTips(dir), { force: true });
+  if (!listJobs(dir).length) { rmSync(seenTips(dir), { force: true }); for (const f of existsSync(dir) ? readdirSync(dir) : []) if (f.endsWith('.waits')) rmSync(join(dir, f), { force: true }); }
   return out.join('\n');
 }
 
@@ -525,7 +548,7 @@ async function cli(argv) {
       console.log(`run-bg: queued ${r.name} → ${r.log}   (deadline ${r.timeoutSec ? `${r.timeoutSec}s` : 'none'}, ${r.timeoutSource}; next step: node stardust/scripts/replica/run-bg.mjs wait)`);
       return 0;
     }
-    case 'wait': { const r = await wait(o.dir, o.names, { maxSec: o.maxSec, tail: o.tail, grep: o.grep, all: o.all, commit: o.commit }); console.log(r.text); return r.pending || (o.commit && !r.arrived) ? STILL_RUNNING_EXIT : 0; }
+    case 'wait': { const r = await wait(o.dir, o.names, { maxSec: o.maxSec, tail: o.tail, grep: o.grep, all: o.all, commit: o.commit }); console.log(r.text); return !r.looped && (r.pending || (o.commit && !r.arrived)) ? STILL_RUNNING_EXIT : 0; }
     case 'status': { const r = status(o.dir, o.names, { tail: o.tail, grep: o.grep, all: o.all }); console.log(r.text); return 0; }
     case 'log': console.log(showLog(o.dir, o.names[0], { tail: o.tail ?? 40, grep: o.grep })); return 0;
     case 'clean': console.log(await clean(o.dir, { all: o.all })); return 0;
