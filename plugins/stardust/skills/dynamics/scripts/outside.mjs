@@ -6,7 +6,7 @@
  * host, and everything of any kind from the source's own address. Third-party pictures, fonts and style sheets are left out, so is what
  * a foreign frame loads inside itself. Not seen: what a web worker asks for, and a window a click opens.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathPattern, openBrowser, newContext, attachOriginAuth, uncounted, goto } from './lib.mjs';
 import { errorAnswer, idsIn } from './service-link.mjs';
@@ -142,6 +142,21 @@ export function sourceUses(dir) {
   };
 }
 
+/** Containers bring the other services along: a page with Google Tag Manager names no analytics host. */
+const CONTAINER = /googletagmanager\.com\/gtm|\bGTM-[A-Z0-9]{4,}\b|assets\.adobedtm\.com|tiqcdn\.com|ensighten\.com|tagcommander\.com/;
+/** Where a measuring host is built in, though no page asks for it here: → (host) => 'it stands in scripts/x.js', 'it comes with the tag container in …', or null. files: { path: text }; contract: hosts of the project's martech contract. Comments do not count. Pure. */
+export function measuringInCode(files, contract = []) {
+  const code = Object.entries(files).map(([f, t]) => [f, t.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, ' ')]);
+  return (host) => {
+    const own = code.find(([, t]) => t.includes(host)); if (own) return `it stands in ${own[0]}`; if (contract.some((h) => host === h || host.endsWith(`.${h}`))) return 'it stands in stardust/martech-contract.json';
+    const box = code.find(([, t]) => CONTAINER.test(t)); return box && !CONTAINER.test(`${host}/gtm`) ? `it comes with the tag container in ${box[0]}` : /googletagmanager\.com$/.test(host) && box && /\bGTM-[A-Z0-9]{4,}\b/.test(box[1]) ? `its container id stands in ${box[0]}` : null;
+  };
+}
+/** The code a visitor gets: → { path: text }. */
+export function deliveredCode(roots = ['scripts', 'blocks', 'head.html']) {
+  const out = {}; const add = (f) => { if (!existsSync(f)) return; if (statSync(f).isDirectory()) readdirSync(f).sort().forEach((x) => add(join(f, x))); else if (/\.(m?js|html|json)$/.test(f)) out[f] = readFileSync(f, 'utf8'); }; roots.forEach(add); return out;
+}
+
 const short = (l, n = 4) => `${[...new Set(l)].slice(0, n).join(', ')}${new Set(l).size > n ? ` and ${new Set(l).size - n} more` : ''}`;
 /**
  * A refusal nobody but the owner can lift: the service names the source as the address it allows, or the source's page uses this same address. A 401 or 403
@@ -151,10 +166,11 @@ export const byOwner = (x, kind, { source, uses }) => x.state === 'refused' && (
 
 /**
  * The verdict. seen: what the pages asked for, each with `where` (preview | live), `round` and `feature` (null: the look at every page). tried: the rounds made, ['preview 1', …].
- * measuring: of the named hosts, those that only measure: our tools keep every request to them in the browser (live-session keepIn), so nothing answers and no page has to ask.
+ * measuring: of the named hosts, those that only measure: our tools keep every request to them in the browser (live-session keepIn), so a page that asks is the proof. On a test
+ * address none has to, but then it must be built: inCode(host) = where it stands in what is delivered (measuringInCode), or null.
  * → rows [{ feature, type, pass, owner, detail }]. owner: the run cannot repair it, the owner has to allow our address. Pure.
  */
-export function judgeOutside({ seen, features, known = [], measuring = [], source = null, tried = [], uses = () => false }) {
+export function judgeOutside({ seen, features, known = [], measuring = [], inCode = () => null, source = null, tried = [], uses = () => false }) {
   const rows = []; const at = (l) => short(l.map((x) => x.page)); const named = new Set([...known, ...features.flatMap((f) => (f.outside || []).map((o) => o.host))]);
   const old = seen.filter((x) => isOld(x.host, source));
   if (old.length) rows.push({ feature: 'other hosts', type: 'old-address', pass: false, detail: `loaded from the site's old address, gone when the domain moves: ${short(old.map((x) => `${x.address} on ${x.page}`), 6)}` });
@@ -168,8 +184,12 @@ export function judgeOutside({ seen, features, known = [], measuring = [], sourc
       const what = o.kind === 'embedded' ? `embedded from ${o.host}` : `data from ${o.host}`;
       const refused = real.filter((x) => byOwner(x, o.kind, { source, uses })); const bad = real.filter((x) => x.state !== 'ok' && !refused.includes(x));
       const say = (y) => short(y.map((x) => `${x.address} ${x.why}${x.state === 'refused' && !refused.includes(x) ? ', which can be our mistake: the source is not recorded to use this address the same way' : ''} (${x.where})`), 3);
-      if (measuring.includes(o.host)) row(true, `${o.host} only measures: ${l.length ? `asked for on ${at(l)}, and no request left this browser. On a test address it has to stay off` : 'no page asks for it on a test address, as it should be'}. Whether it counts is seen on the customer's own domain`);
-      else if (!l.length) row(false, `${what}: named, but no page asks for it`);
+      if (measuring.includes(o.host)) {
+        const built = l.length ? null : inCode(o.host);
+        if (l.length) row(true, `${o.host} only measures: asked for on ${at(l)}, and no request left this browser. On a test address it has to stay off. Whether it counts is seen on the customer's own domain`);
+        else if (built) row(true, `${o.host} only measures: ${built}, and no page asks for it on a test address, as it should be. It waits for the customer's own domain, whether it counts is seen there`);
+        else row(false, `${o.host}: named, but neither a page nor the code asks for it`);
+      } else if (!l.length) row(false, `${what}: named, but no page asks for it`);
       else if (bad.length) row(false, `${what}: ${say(bad)}`);
       else if (!real.length && l.some((x) => !x.made)) row(false, `${what}: asked, but the page was closed or gave up before an answer came (${short(l.map((x) => x.address), 3)})`);
       else if (!real.length) row(true, `${what}: only a form's send, caught by this check. The service was not tried`);

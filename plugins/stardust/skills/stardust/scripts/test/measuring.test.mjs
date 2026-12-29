@@ -17,10 +17,11 @@ let failed = 0; const check = async (what, fn) => { try { await fn(); console.lo
 const vendors = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'dynamics', 'scripts', 'vendors.json'), 'utf8')).vendors.map((v) => ({ ...v, re: new RegExp(v.match, 'i') }));
 
 await check('only what measures: tag managers, analytics, recorders, ad pixels; never what a visitor sees, nor what changes the page', () => {
-  for (const u of ['https://www.googletagmanager.com/gtm.js?id=GTM-X', 'https://region1.google-analytics.com/g/collect?v=2', 'https://www.google.com/ccm/collect?a=1', 'https://assets.adobedtm.com/a/launch-1.min.js', 'https://x.sc.omtrdc.net/b/ss/a/1', 'https://metrics.example.com/b/ss/a/1',
-    'https://sst.example.com/gtm.js?id=GTM-X', 'https://connect.facebook.net/en_US/fbevents.js', 'https://www.facebook.com/tr/?id=1', 'https://px.ads.linkedin.com/collect', 'https://munchkin.marketo.net/munchkin.js', 'www.googletagmanager.com']) assert.ok(measures(u), u);
-  for (const u of ['https://apps.bazaarvoice.com/a.js', 'https://widget.trustpilot.com/a', 'https://cdn.cookielaw.org/otSDKStub.js', 'https://js.hsforms.net/forms/v2.js', 'https://js.hs-scripts.com/1.js', 'https://app-ab1.marketo.com/js/forms2/js/forms2.min.js', 'https://www.google.com/maps/embed',
-    'https://www.youtube.com/embed/x', 'https://connect.facebook.net/en_US/sdk.js', 'https://www.googleoptimize.com/a.js', 'https://a.tt.omtrdc.net/rest', 'https://cdn.example.com/scripts/alloy.min.js', 'https://metrics.example.com/chart.json', 'https://notgoogle-analytics.com/a', 'not an address']) assert.ok(!measures(u), u);
+  for (const u of ['www.googletagmanager.com/gtm.js?id=GTM-X', 'region1.google-analytics.com/g/collect?v=2', 'www.google.com/ccm/collect?a=1', 'assets.adobedtm.com/a/launch-1.min.js', 'x.sc.omtrdc.net/b/ss/a/1', 'metrics.example.com/b/ss/a/1',
+    'sst.example.com/gtm.js?id=GTM-X', 'connect.facebook.net/en_US/fbevents.js', 'www.facebook.com/tr/?id=1', 'px.ads.linkedin.com/collect', 'munchkin.marketo.net/munchkin.js']) assert.ok(measures(`https://${u}`), u);
+  for (const u of ['apps.bazaarvoice.com/a.js', 'widget.trustpilot.com/a', 'cdn.cookielaw.org/otSDKStub.js', 'js.hsforms.net/forms/v2.js', 'js.hs-scripts.com/1.js', 'app-ab1.marketo.com/js/forms2/js/forms2.min.js', 'www.google.com/maps/embed',
+    'www.youtube.com/embed/x', 'connect.facebook.net/en_US/sdk.js', 'www.googleoptimize.com/a.js', 'a.tt.omtrdc.net/rest', 'cdn.example.com/scripts/alloy.min.js', 'metrics.example.com/chart.json', 'notgoogle-analytics.com/a', 'not an address/']) assert.ok(!measures(`https://${u}`), u);
+  assert.ok(measures('www.googletagmanager.com') && !measures('not an address') && !measures('')); // a bare host, and none
 });
 await check('every host of the list is a measuring one in the vendor table too', () => {
   const list = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'live-session.mjs'), 'utf8').match(/MEASURING_HOSTS = `([^`]+)`/)[1].split(/\s+/);
@@ -38,7 +39,7 @@ await check('ours: this machine and the platform\'s preview addresses, never the
 try { createRequire(import.meta.url).resolve('playwright/package.json'); } catch { console.log('skip  the browser (playwright not importable from the scripts dir)'); process.exit(failed ? 1 : 0); }
 const listen = (answer) => new Promise((ok) => { const s = createServer(answer); s.listen(0, '127.0.0.1', () => ok({ s, port: s.address().port })); }); let hits = [];
 const outside = await listen((q, r) => { hits.push(q.url); r.writeHead(200, { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' }); r.end('window.tagRan = true;'); });
-const T = `http://www.googletagmanager.com:${outside.port}`; const A = `http://www.google-analytics.com:${outside.port}`; const C = `http://widget.trustpilot.com:${outside.port}`;
+const [T, A, C] = ['www.googletagmanager.com', 'www.google-analytics.com', 'widget.trustpilot.com'].map((h) => `http://${h}:${outside.port}`);
 // the container after "Accept", and all the ways a page sends a hit; the reviews are a service a visitor sees
 const html = `<!doctype html><title>x</title><button id="ok">Accept</button><script>window.said = [];
  const ways = () => { new Image().src = '${A}/collect?v=1'; navigator.sendBeacon('${A}/g/collect?v=2', 'a'); fetch('${A}/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then((r) => r.json()).then(() => said.push('fetch'), () => said.push('fetch failed'));

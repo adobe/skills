@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byOwner, causeOf, isOld, judgeOutside, mayDiffer } from '../outside.mjs';
+import { byOwner, causeOf, isOld, judgeOutside, mayDiffer, measuringInCode } from '../outside.mjs';
 import { ownerPart, roundOf } from '../dynamics-check.mjs';
 
 process.env.STARDUST_DIRECT = '1'; // own-job.mjs
@@ -44,10 +44,14 @@ check('without a try on the published host nothing passes; a form\'s service is 
   assert.match(judgeOutside({ seen: [{ ...x, made: true }], features: [f], tried: ['preview 1'] })[0].detail, /The service was not tried/);
   assert.equal(judgeOutside({ seen: [{ ...x, host: 'eu.tags.test' }], features: [], known: ['tags.test'], tried: [] }).length, 0, 'the martech contract names it');
 });
-check('a named host that only measures passes: nobody has to ask for it on a test address, and a request stayed here; unnamed it is still said', () => {
-  const f = { id: 't', feature: 'analytics', outside: [{ host: 'www.googletagmanager.com', kind: 'embedded', owner: 'nothing' }] }; const measuring = ['www.googletagmanager.com']; const x = { host: measuring[0], address: 'https://www.googletagmanager.com/gtm.js', type: 'Script', page: '/a', state: 'ok', where: 'preview', round: 1 };
-  const [none] = judgeOutside({ seen: [], features: [f], measuring, tried: ['preview 1'] }); assert.ok(none.pass); assert.match(none.detail, /no page asks for it on a test address/);
-  const [some] = judgeOutside({ seen: [x], features: [f], measuring, tried: ['preview 1'] }); assert.ok(some.pass); assert.match(some.detail, /asked for on \/a, and no request left this browser/);
+check('a named host that only measures: asked for, it passes, no request left; built and not asked for on a test address too; neither, it fails', () => {
+  const f = { id: 't', feature: 'analytics', outside: [{ host: 'www.googletagmanager.com', kind: 'embedded', owner: 'nothing' }, { host: 'www.google-analytics.com', kind: 'data', owner: 'nothing' }] }; const measuring = f.outside.map((o) => o.host);
+  const x = { host: measuring[0], address: 'https://www.googletagmanager.com/gtm.js', type: 'Script', page: '/a', state: 'ok', where: 'preview', round: 1 }; const judge = (seen, files, contract) => judgeOutside({ seen, features: [f], measuring, inCode: measuringInCode(files, contract), tried: ['preview 1'] });
+  const gtm = { 'scripts/consented.js': "if (location.hostname === 'www.example.org') load(`https://www.googletagmanager.com/gtm.js?id=${ID}`);" };
+  const asked = judge([x], gtm); assert.ok(asked.every((r) => r.pass)); assert.match(asked[0].detail, /asked for on \/a, and no request left this browser/);
+  const built = judge([], gtm); assert.ok(built.every((r) => r.pass)); assert.match(built[0].detail, /it stands in scripts\/consented\.js, and no page asks .* waits for the customer's own domain/); assert.match(built[1].detail, /comes with the tag container in scripts\/consented\.js/);
+  assert.match(judge([], { 'scripts/x.js': "const ID = 'GTM-ABC1234';" })[0].detail, /its container id stands in scripts\/x\.js/); assert.ok(judge([], {}, ['googletagmanager.com'])[0].pass, 'the martech contract');
+  for (const files of [{}, { 'scripts/x.js': '// https://www.googletagmanager.com/gtm.js was on the source\n/* GTM-ABC1234 */ const a = 1;' }]) { const none = judge([], files); assert.ok(none.every((r) => !r.pass), JSON.stringify(none)); assert.match(none[0].detail, /named, but neither a page nor the code asks for it/); }
   assert.equal(judgeOutside({ seen: [x], features: [], measuring, tried: [] })[0].type, 'not-named');
 });
 check('one more round: the checks that use it, no form and no made-up entry; a page without one is loaded', () => {

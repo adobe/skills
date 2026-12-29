@@ -105,7 +105,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
-import { byOwner, errorsProved, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
+import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
@@ -693,7 +693,7 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   const measuring = []; for (const h of new Set(features.flatMap((f) => (f.outside || []).map((x) => x.host)))) if (h && await measures(h)) measuring.push(h);
-  results.push(...judgeOutside({ seen, features, known, measuring, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  results.push(...judgeOutside({ seen, features, known, measuring, inCode: measuring.length ? measuringInCode(deliveredCode(), known) : undefined, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   const refused = outside.flatMap((f) => f.outside.flatMap((o) => seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id) && byOwner(x, o.kind, { source: from, uses })).map((x) => ({ f, o, page: x.page, url: x.url, own: x.feature === f.id, base: x.where === 'live' ? live : origin }))));
   const repair = await turn(() => withoutData({ origin, features: outside.filter((f) => !refused.some((x) => x.f === f)), seen, authHeader, headed })); const links = refused.length ? await turn(() => linkInstead({ due: contentsOf(refused), authHeader, headed })) : [];
   results.push(...[...repair, ...links].map((r) => ({ thirdParty: '', ms: 0, ...r })));
