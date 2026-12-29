@@ -468,7 +468,9 @@ if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath
 const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
 if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 // Which site answered (own-page.mjs, same place): asked for now, not after the pages are captured
+const OWN_JOB = BROWSER && new URL('own-job.mjs', BROWSER);
 const OWN_PAGE = BROWSER && new URL('own-page.mjs', BROWSER);
+const DIRECT_MAX = 40; // pages crawled in one step: up to 4.5 s each
 if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 let liveSessionModule;
 // the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
@@ -1946,6 +1948,8 @@ async function main() {
     console.log(String(Math.min(21600, 900 + 10 * (args.pages ? args.pages.length : args.max) + (OWN_PAGE ? (await import(OWN_PAGE.href)).againSeconds() : 0))));
     return;
   }
+  const job = OWN_JOB && existsSync(OWN_JOB) ? await import(OWN_JOB.href) : null;
+  if (job && !args.selectOnly && (args.pages ? args.pages.length : args.max) > DIRECT_MAX && job.notHere('crawl')) { process.exitCode = job.NOT_STARTED_EXIT; return; }
   // --skip-captured: read before any browser starts, so a missing or broken state file fails fast
   if (args.skipCaptured) {
     let state;
@@ -2267,7 +2271,10 @@ async function main() {
   await browser.close();
   const at = new Date().toISOString();
   let dead = await conclude(at, waiting.length > 0);
-  if (waiting.length) {
+  if (waiting.length && job && !job.inJob()) { // minutes between the loads: not while a step waits for this command
+    console.log(`[crawl] from another site came ${waiting.map((x) => `${x.slug} (${x.host})`).join(', ')}: NOT captured. Ask for them again as a job (${times}):\n  ${job.jobCommands('crawl-again', [process.argv[0], process.argv[1], '--url', args.url, '--pages', waiting.map((x) => x.url).join(','), '--out', args.out, ...(args.dynamics ? ['--dynamics'] : [])]).start}`);
+    dead = await conclude(at);
+  } else if (waiting.length) {
     console.log(`NOW: all other pages are captured, go on with them. From another site came ${waiting.map((x) => `${x.slug} (${x.host})`).join(', ')}: asked for again meanwhile, ${times}`);
     await again();
     dead = await conclude(at);

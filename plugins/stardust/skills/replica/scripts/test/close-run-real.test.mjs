@@ -14,6 +14,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as gateAll from '../gate-all.mjs';
 
+process.env.STARDUST_DIRECT = '1'; // own-job.mjs
+
 const need = createRequire(import.meta.url); try { for (const n of ['playwright', 'pngjs', 'pixelmatch']) need.resolve(n); } catch { console.log('skip  close-run-real (playwright, pngjs or pixelmatch not importable from the scripts dir)'); process.exit(0); }
 const { PNG } = need('pngjs'); let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1800)}`); } };
 const cwd = mkdtempSync(join(tmpdir(), 'close-real-')); const put = (f, x) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), typeof x === 'string' || Buffer.isBuffer(x) ? x : JSON.stringify(x)); };

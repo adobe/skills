@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+process.env.STARDUST_DIRECT = '1'; // own-job.mjs
+
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null;
 try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { modules = null; }
 if (!modules) { console.log('skip  check-once recheck (playwright or pixelmatch not importable from the scripts dir)'); process.exit(0); }

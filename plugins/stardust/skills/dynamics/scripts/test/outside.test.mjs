@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { byOwner, causeOf, isOld, judgeOutside, mayDiffer } from '../outside.mjs';
 import { ownerPart, roundOf } from '../dynamics-check.mjs';
 
+process.env.STARDUST_DIRECT = '1'; // own-job.mjs
+
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
 
 check('the source with and without www is the old address, its other subdomains are not', () => { assert.ok(isOld('example.org', 'www.example.org')); assert.ok(!isOld('api.example.org', 'www.example.org')); assert.ok(!isOld('', '')); });

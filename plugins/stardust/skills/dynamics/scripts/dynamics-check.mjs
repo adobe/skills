@@ -17,7 +17,8 @@
  * Writes (under --out, default stardust/qa):
  *   dynamics-report.md     for the owner first, then one row per replayed check (PASS/FAIL/OWNER/REPAIR, detail, third-party requests)
  *   dynamics-report.json   the same results with _provenance
- * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error.
+ * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error, 64 when
+ * --require-operated was not started as a job of run-bg.mjs: it prints that command and does nothing (STARDUST_DIRECT=1 starts it directly).
  *
  * Check types (* = required). Selectors and texts are read through open shadow roots:
  *   fetch-json     { url*, minRows?, expectKeys? }                 GET on the origin returns JSON with rows / keys
@@ -700,6 +701,8 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   }
   const origin = (arg('origin') || '').replace(/\/$/, '');
   if (!origin) { console.error('usage: dynamics-check.mjs --origin <published origin> [--parity stardust/dynamics/parity.json]'); process.exit(2); }
+  const jobFile = ['../../stardust/scripts/own-job.mjs', '../stardust/own-job.mjs', './stardust/own-job.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+  if (flag('require-operated') && jobFile) { const j = await import(jobFile.href); if (j.notHere('features')) process.exit(j.NOT_STARTED_EXIT); }
   const parityFile = arg('parity', 'stardust/dynamics/parity.json');
   const contractFile = arg('contract') || (existsSync(DEFAULT_CONTRACT) ? DEFAULT_CONTRACT : null);
   const contract = contractFile ? readJSON(contractFile) : null;

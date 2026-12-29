@@ -108,6 +108,8 @@ A page that passed is loaded again when its code, content or host changed. Its p
   --again, and the one check of a page fixed after it, wait until no other page is in work: failed with rounds left and changed since, or not judged yet.
   Not one with a service that refuses our address (dynamics-check.mjs --require-operated has said so): it cannot pass before the owner allows it.
   Only the home page gets its --again as soon as it was changed since it failed.
+freeze, recheck without a slug, and a check of more than one page start as a job of run-bg.mjs. Started directly they print that command and do nothing,
+  exit 64: no verdict (STARDUST_DIRECT=1 starts them directly).
 Writes: ${GATES}/check/{log.jsonl,pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
 
@@ -507,6 +509,7 @@ export const againText = (all) => [['taken again, the live page shows this on so
 /** A new load is the reference of a page × width now. */
 const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(from, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
 const OWN_PAGE = ['../../stardust/scripts/own-page.mjs', '../stardust/own-page.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+const OWN_JOB = ['../../stardust/scripts/own-job.mjs', '../stardust/own-job.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); // older copies of the scripts lack it: then nothing is refused
 const ownPage = () => { if (!OWN_PAGE) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); return import(OWN_PAGE.href); };
 /** The widths at which the live server gives a sister site's page and no other: they have no live picture and are not judged, the page cannot pass. → Map width → the host or words it came with */
 const awayOf = (slug) => new Map(readJson(join(CURRENT, 'other-site.json'), []).filter((r) => r.open && r.slug === slug && r.at !== 'saved').map((r) => [Number(r.at), r.host || `"${r.words.here.join('", "')}"`]));
@@ -1684,6 +1687,8 @@ async function main() {
     const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : pagesOf(o, gateAll).pages.length;
     console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers, o.cmd === 'freeze' ? (await ownPage()).againSeconds() : 0))); return 0;
   }
+  const pagesHere = o.only ? o.only.length : ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length;
+  if (OWN_JOB && (o.cmd === 'freeze' || (o.cmd === 'check' && pagesHere > 1) || (o.cmd === 'recheck' && !o.slug))) { const j = await import(OWN_JOB.href); if (j.notHere(o.cmd)) return j.NOT_STARTED_EXIT; }
   if (o.cmd !== 'detail') await ownPage(); // asked for now, not in the middle of the work
   const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };
   process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));

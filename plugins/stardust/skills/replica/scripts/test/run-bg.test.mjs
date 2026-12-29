@@ -5,7 +5,7 @@
 // slot, is never signalled), the value-flag swallow rule, log/clean (--all stops wrapper + instrument).
 // Run: node plugins/stardust/skills/replica/scripts/test/run-bg.test.mjs   (about 10 s)
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -112,6 +112,15 @@ await check('a job that runs and wrote nothing for five minutes is named with th
   assert.doesNotMatch(bg('status', 'still').out, /sign of life/); const at = new Date(Date.now() - 7 * 60000); utimesSync(log, at, at);
   const t0 = Date.now(); let r = bg('wait', '--max', '20', 'still'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.ok(Date.now() - t0 < 5000, 'the wait went on'); assert.ok(r.out.includes(`no sign of life since ${at.toISOString().slice(11, 16)} UTC (7 min without a line)`), r.out);
   const t1 = Date.now(); r = bg('wait', '--max', '1', 'still'); assert.ok(Date.now() - t1 >= 1000, 'told already: the wait goes on'); assert.match(r.out, /no sign of life/); r = bg('wait', '--max', '20', 'still'); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /sign of life/);
+});
+await check('wait --commit ends when a helper commits, names it, and does not count what was there before or a checkpoint; a wait for a job only names it', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'run-bg-git-')); const jobs = join(repo, 'bg'); const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const commit = (line) => git('commit', '-q', '--allow-empty', '-m', line); const wait = (...a) => new Promise((ok) => { const t0 = Date.now(); const c = spawn(process.execPath, [SCRIPT, 'wait', '--dir', jobs, ...a], { cwd: repo, env }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out, s: (Date.now() - t0) / 1000 })); });
+  git('init', '-q', '-b', 'main'); commit('first'); let r = await wait('--commit', '--max', '1'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /no commit within 1s/);
+  commit('my own work'); let w = wait('--commit', '--max', '20'); await sleep(1500); commit('stardust: checkpoint attempt 1'); await sleep(1500); git('checkout', '-q', '-b', 'helper'); commit('Prices page built\n\nmore'); r = await w; assert.equal(r.code, 0, r.out); assert.ok(r.s >= 3 && r.s < 10, `${r.s} s`);
+  assert.match(r.out, /^new commit [0-9a-f]+ Prices page built\nnew commit [0-9a-f]+ my own work$/m); assert.doesNotMatch(r.out, /checkpoint|first/);
+  const started = spawnSync(process.execPath, [SCRIPT, 'start', '--dir', jobs, '--name', 'j', '--', process.execPath, '-e', 'setTimeout(()=>{},4000)'], { cwd: repo, env, encoding: 'utf8' }); assert.equal(started.status, 0, started.stderr);
+  w = wait('--max', '20', 'j'); await sleep(1000); commit('News built'); r = await w; assert.equal(r.code, 0, r.out); assert.ok(r.s > 2, 'it waited for the job'); assert.match(r.out, /^new commit [0-9a-f]+ News built\nj {2}done exit=0/); rmSync(repo, { recursive: true, force: true });
 });
 await check('a job with more slots does not wait behind those that queue under fewer', () => {
   for (const [name, slots, ms] of [['s1', '1', 6000], ['s2', '1', 10], ['s3', '9', 10]]) assert.equal(bg('start', '--name', name, '--slots', slots, '--', process.execPath, '-e', `setTimeout(()=>{},${ms})`).code, 0);

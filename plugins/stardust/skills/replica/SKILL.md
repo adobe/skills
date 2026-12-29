@@ -110,7 +110,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
 | **End the run**: may it, and with which word | `replica/close-run.mjs --source <url> --live <live host>` |
-| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command |
+| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command. `freeze`, checks, the feature check, `close-run` and a large crawl start only so: started directly they print the command to use |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; write one importer per page type, for all its pages; build the home page in the first batch and
@@ -127,8 +127,9 @@ Helpers (agents that build beside you) are fine where many page types have littl
 soon as its design stands, the others start when theirs does; each when the page file of its first page is there
 (`page-file.mjs`, right after that page's freeze), and it gets the others as they come. Give it these files, a long one to
 be read part by part, and the block list (`stardust/blocks.md`), not the captured pages; for each block it asks `page-file.mjs styles`. Each builds and publishes its
-pages, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
-that is published by then, and commit their records. Pages that fail go to a new helper, with the check's lines, each
+pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
+that is published by then, and commit their records. While nothing runs but helpers, wait with
+`run-bg.mjs wait --commit`, one per step: it returns when one of them has committed. Pages that fail go to a new helper, with the check's lines, each
 `failing.jpg`, the page files and the first helper's lines; it asks `page-file.mjs off` for the cause before it changes code.
 What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file and read
 the part you need.

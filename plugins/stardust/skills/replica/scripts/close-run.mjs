@@ -29,6 +29,8 @@
  * They change no answer; a page that is not captured because the server answered with a sister site's is open.
  * Lines `not in the feature list` name what the live pages ask of a service and neither parity.json's features nor its `leftOut` name (services.mjs of the dynamics
  * skill, from the capture). The report says what becomes of each. They change no answer.
+ * When the features have to be used again it starts as a job of run-bg.mjs: started directly it prints that command, exit 64, no answer (STARDUST_DIRECT=1
+ * starts it directly).
  * "Differs only there": both pictures of the check are compared again with that place covered, by the same rule. They have to be here: check the page
  * again when they are not. Exit 1: an error.
  * Prints the first lines of the report: page, width, cause, what the owner has to do; then the line for stardust/status.jsonl.
@@ -183,6 +185,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const b = run(tools.blocks, arg('content') ? ['--content', arg('content')] : []); if (b.status) open.push(...b.stdout.trim().split('\n').slice(0, 8).map((l) => `blocks: ${l}`));
   const { buildDigest } = await import(new URL(`file://${other('dynamics', 'lib.mjs')}`).href); let report = readJson(REPORT); const p = report?._provenance || {};
   const valid = p.operated && p.origin === preview && p.live === live && p.build === buildDigest(PARITY);
+  if (!valid && tools === TOOLS && other('stardust', 'own-job.mjs')) { const j = await import(new URL(`file://${other('stardust', 'own-job.mjs')}`).href); if (j.notHere('close')) return j.NOT_STARTED_EXIT; }
   if (!valid) { console.error('close-run: the features are used again, their report is not about this build'); const x = run(tools.features, ['--origin', preview, '--live', live, '--source', arg('source'), '--require-operated']); report = [0, 1].includes(x.status) ? readJson(REPORT) : null; if (!report || report._provenance.build !== buildDigest(PARITY)) throw new Error(`dynamics-check: ${(x.stderr || '').trim().split('\n').pop()}`); }
   const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
   const f = featuresLeft(report.results, parity.features || [], works); const services = report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow })));

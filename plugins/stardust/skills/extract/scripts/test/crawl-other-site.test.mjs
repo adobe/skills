@@ -21,7 +21,7 @@ const server = createServer((q, r) => {
 });
 await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`; const out = join(root, 'current');
 const crawl = (list, to = out) => new Promise((ok) => {
-  const c = spawn(process.execPath, [fileURLToPath(new URL('../crawl.mjs', import.meta.url)), '--url', `${base}/`, '--pages', list.map((p) => (p === 'index' ? '/' : `/${p}`)).join(','), '--out', to, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { env: { ...process.env, STARDUST_OTHER_SITE_MS: '300' } });
+  const c = spawn(process.execPath, [fileURLToPath(new URL('../crawl.mjs', import.meta.url)), '--url', `${base}/`, '--pages', list.map((p) => (p === 'index' ? '/' : `/${p}`)).join(','), '--out', to, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { env: { ...process.env, STARDUST_OTHER_SITE_MS: '300', STARDUST_DIRECT: '1' } });
   let said = ''; early = null; for (const s of [c.stderr, c.stdout]) s.on('data', (d) => { said += d; if (!early && /so far\./.test(said)) early = { files: ['once', 'stays', 'about'].map((p) => existsSync(join(to, `pages/${p}.html`))), log: existsSync(join(to, '_crawl-log.json')) }; }); c.on('close', (code) => ok({ code, said }));
 });
 const json = (f, dir = out) => JSON.parse(readFileSync(join(dir, f), 'utf8')); const has = (p) => ['json', 'html'].map((x) => existsSync(join(out, `pages/${p}.${x}`))).concat(existsSync(join(out, `assets/screenshots/${p}.png`)));

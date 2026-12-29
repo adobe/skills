@@ -21,6 +21,7 @@
  * Usage:
  *   node run-bg.mjs start --name <job> [--timeout <s>] [--slots <n>] -- <cmd> [args…]
  *   node run-bg.mjs wait   [--max <s>] [--tail <n>] [--grep <re>] [<job>…]
+ *   node run-bg.mjs wait   --commit [--max <s>] [<job>…]
  *   node run-bg.mjs status [--tail <n>] [--grep <re>] [<job>…]
  *   node run-bg.mjs log    <job> [--tail <n>] [--grep <re>]
  *   node run-bg.mjs clean  [--all]
@@ -65,6 +66,10 @@
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes.
+ *        A commit on any local branch since the last wait is named in the report
+ *        with its first line. --commit ends the wait when one arrives while it
+ *        waits: a helper has finished (exit 0; none within --max: 75). Without a
+ *        job it waits for commits only. Commits called a checkpoint do not count.
  * status one pass of the same report, without waiting.
  * log    a bounded view of one job's log: the last --tail lines (default
  *        40) or the --grep matches (at most 200).
@@ -178,6 +183,7 @@ const SELF = fileURLToPath(import.meta.url);
 const HELP = `Usage:
   node run-bg.mjs start --name <job> [--timeout <s>=${DEFAULT_TIMEOUT_SEC}] [--slots <n>=${DEFAULT_SLOTS}] -- <cmd> [args…]
   node run-bg.mjs wait   [--max <s>=${DEFAULT_MAX_SEC}] [--tail <n>=${DEFAULT_TAIL}] [--grep <re>] [--all] [<job>…]
+  node run-bg.mjs wait --commit [--max <s>] [<job>…]   until a commit arrives that this wait did not make: a helper has finished
   node run-bg.mjs status [--tail <n>] [--grep <re>] [--all] [<job>…]
   node run-bg.mjs log    <job> [--tail <n>=40] [--grep <re>]
   node run-bg.mjs clean  [--all]
@@ -311,7 +317,7 @@ export function start(dir, name, cmd, args, { timeoutSec = null, slots = DEFAULT
   const st = { name, cmd, args, cwd: process.cwd(), timeoutSec: deadline.sec, timeoutSource: deadline.source, slots, queuedAt: new Date().toISOString(), wrapperPid: null, wrapperStart: null, launchedAt: null, childPid: null, childStart: null, endedAt: null, exit: null, timedOut: false };
   writeState(dir, st);
   const fd = openSync(logPath(dir, name), 'w');
-  const child = spawn(process.execPath, [SELF, '__run', '--dir', dir, '--name', name], { detached: true, stdio: ['ignore', fd, fd], cwd: process.cwd(), env: process.env });
+  const child = spawn(process.execPath, [SELF, '__run', '--dir', dir, '--name', name], { detached: true, stdio: ['ignore', fd, fd], cwd: process.cwd(), env: { ...process.env, STARDUST_JOB: name } }); // own-job.mjs: the command knows that somebody waits for it in steps
   closeSync(fd);
   child.unref();
   return { name, log: logPath(dir, name), wrapperPid: child.pid, timeoutSec: deadline.sec, timeoutSource: deadline.source, note: deadline.note };
@@ -406,18 +412,28 @@ function pickNames(dir, requested, { all = false } = {}) {
   return { names: recent.map((j) => j.name), hidden: jobs.length - recent.length };
 }
 
-export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false } = {}) {
+/** The tips of the local branches, and the commits that came after such a list: [{ id, line }], newest first. Commits called a checkpoint are the platform's, not a helper's. */
+const git = (...args) => { const r = spawnSync('git', args, { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim().split('\n').filter(Boolean) : null; };
+const tips = () => git('for-each-ref', '--format=%(objectname)', 'refs/heads');
+const commitsAfter = (old) => (git('log', '--branches', '--format=%h %s', '-n', '50', ...old.map((x) => `^${x}`)) || []).map((l) => ({ id: l.split(' ')[0], line: l.slice(0, 160) })).filter((c) => !/\bcheckpoint\b/i.test(c.line));
+const seenTips = (dir) => join(dir, 'tips.told');
+
+export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false, commit = false } = {}) {
   if (!Number.isFinite(maxSec) || maxSec < 0) throw new UsageError(`run-bg: --max must be a number of seconds\n${HELP}`);
   let ceilingSec = maxSec;
   if (maxSec > MAX_CEILING_SEC) { ceilingSec = MAX_CEILING_SEC; console.error(`run-bg: --max ${maxSec} clamped to ${MAX_CEILING_SEC}s — the agent's shell tool's default timeout is about two minutes and applies to a call that declares none; ${MAX_CEILING_SEC} s returns inside it and leaves startup and the report their room (a declared longer timeout is honoured, but a step must still return before the context cache expires)`); }
   const { names, hidden } = pickNames(dir, requested, { all });
-  const t0 = Date.now();
+  const t0 = Date.now(); const first = tips(); let before = first; try { before = readFileSync(seenTips(dir), 'utf8').split('\n').filter(Boolean); } catch { /* the first wait */ } let arrived = false; let at = String(first);
+  if (commit && !requested.length && !names.some((n) => { const st = readState(dir, n); return st && isPending(st); })) names.length = 0; // nothing but commits is waited for
   for (;;) {
+    if (commit && first) { const now = tips(); if (now && String(now) !== at) { at = String(now); if (commitsAfter(first).length) { arrived = true; break; } } }
     const pending = names.map((n) => readState(dir, n)).filter((st) => st && isPending(st));
-    if (!pending.length || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name))) break;
+    if ((!pending.length && !(commit && first && !names.length)) || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name))) break;
     await sleep(Math.min(POLL_MS, Math.max(50, ceilingSec * 1000 - (Date.now() - t0))));
   }
-  return tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec });
+  const r = names.length || !commit ? tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec }) : { text: arrived ? '' : `run-bg: no commit within ${Math.round((Date.now() - t0) / 1000)}s: run \`wait --commit\` again as your next step`, pending: 0 };
+  const now = first && (commit || existsSync(dir)) && tips(); let l = []; if (now) { try { l = before ? commitsAfter(before) : []; } catch { /* a branch is gone */ } mkdirSync(dir, { recursive: true }); writeFileSync(seenTips(dir), now.join('\n')); }
+  const lines = l.slice(0, 5).map((c) => `new commit ${c.line}`); if (l.length > 5) lines.push(`and ${l.length - 5} more`); return { ...r, arrived, text: [...lines, r.text].filter(Boolean).join('\n') };
 }
 
 export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); return tell(dir, names, { tail, grep, hidden }); }
@@ -466,6 +482,7 @@ export async function clean(dir, { all = false } = {}) {
     for (const p of [statePath(dir, j.name), logPath(dir, j.name), toldPath(dir, j.name)]) { try { unlinkSync(p); } catch { /* gone */ } }
     if (!targets.has(j.name)) out.push(`run-bg: removed ${j.name}`);
   }
+  if (!listJobs(dir).length) rmSync(seenTips(dir), { force: true });
   return out.join('\n');
 }
 
@@ -487,6 +504,7 @@ function parse(argv) {
     else if (a === '--tail') o.tail = num(a, value());
     else if (a === '--grep') { const v = value(); try { o.grep = new RegExp(v); } catch (e) { throw new UsageError(`run-bg: bad --grep ${v}: ${e.message}`); } }
     else if (a === '--all') o.all = true;
+    else if (a === '--commit') o.commit = true;
     else if (a.startsWith('--')) throw new UsageError(`run-bg: unknown flag ${a}\n${HELP}`);
     else o.names.push(a);
   }
@@ -506,7 +524,7 @@ async function cli(argv) {
       console.log(`run-bg: queued ${r.name} → ${r.log}   (deadline ${r.timeoutSec ? `${r.timeoutSec}s` : 'none'}, ${r.timeoutSource}; next step: node stardust/scripts/replica/run-bg.mjs wait)`);
       return 0;
     }
-    case 'wait': { const r = await wait(o.dir, o.names, { maxSec: o.maxSec, tail: o.tail, grep: o.grep, all: o.all }); console.log(r.text); return r.pending ? STILL_RUNNING_EXIT : 0; }
+    case 'wait': { const r = await wait(o.dir, o.names, { maxSec: o.maxSec, tail: o.tail, grep: o.grep, all: o.all, commit: o.commit }); console.log(r.text); return r.pending || (o.commit && !r.arrived) ? STILL_RUNNING_EXIT : 0; }
     case 'status': { const r = status(o.dir, o.names, { tail: o.tail, grep: o.grep, all: o.all }); console.log(r.text); return 0; }
     case 'log': console.log(showLog(o.dir, o.names[0], { tail: o.tail ?? 40, grep: o.grep })); return 0;
     case 'clean': console.log(await clean(o.dir, { all: o.all })); return 0;
