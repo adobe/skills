@@ -152,6 +152,9 @@
  *     that load: the first slide, as a visitor finds it. The record says timers.turns [{ every, at, y }]. A chain that
  *     goes to another page or opens a dialog moves nothing. --hold-first <baseline.json> holds the same delays on our
  *     page and in a second look at the live one, from the first load on. Any one-shot timeout of that delay is held with them;
+ *   - after the actions, last of all, each interval and each script animation that was running when the picture was taken is run
+ *     once in the same way, and no second load follows (they never ran before). What turns is added to timers.turns with `by`
+ *     ('interval', 'animation'), and `small` where only something smaller than 20 x 10 px changed; timers.loops = how many were tried;
  *   - an element.animate() that ends after --hold-min ms or more runs and is drawn to its end, but the page is not told
  *     that it finished (onfinish, the finish event, `finished`): a slideshow whose clock is such an animation stays on
  *     its first slide. What a page shows only after it is not in the picture either: `animations` in the record;
@@ -243,6 +246,7 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
                     so an interval carousel is captured on its first slide. A live page with a chain that moves something
                     is loaded once more, with its first turn held too: timers.turns [{ every, at, y }] in the record.
+                    What an interval or a script animation turns there is run once at the very end and added (by, small).
                     Shorter timers and requestAnimationFrame are untouched. The record gets timers { hold, held,
                     intervals, chains, delays }; a hold that is not installed in the captured document is exit 1, no PNG.
                     Pass it to BOTH sides (gate.sh / gate-all / reference.mjs carry it and record it on the reference).
@@ -482,6 +486,10 @@ export function installTimerHold(win, min, first = []) {
   let running = 0; let runs = null; // > 0 while the callback of a long timeout runs; runs = that callback and its delay
   // what turnsByHand runs: the chains whose first link has run, each once, with its latest callback. first = how many were held from the start.
   const again = new Map(); Object.defineProperty(state, 'again', { value: again }); if (first.length) state.first = 0;
+  // and, once each, what repeats by an interval or by the end of a script animation, as far as it was running when the picture was taken (`mark`, before the capture clears all timers)
+  const loops = new Map(); let marked = []; Object.defineProperty(state, 'loops', { get: () => marked }); const now = () => [...loops.values()].filter((x) => x.runs()); Object.defineProperty(state, 'mark', { value: () => { marked = now(); } });
+  Object.defineProperty(state, 'ends', { value: () => [...new Set(now().filter((x) => x.by === 'animation').map((x) => x.d))].slice(0, 20) }); // the animations somebody waits for the end of
+  for (const k of ['clearInterval', 'clearTimeout']) { const native = win[k]; if (native) win[k] = function clear(id) { loops.delete(id); return native.call(win, id); }; }
   if (first.length) { // does our page move something in another way? Then nobody can say that it stands still
     state.other = 0; const frame = win.requestAnimationFrame; let links = 0; // a loop asks for the next frame in the last one; a single frame, or two, is none
     if (frame) win.requestAnimationFrame = function requestAnimationFrame(cb) { const n = links + 1; if (n === LOOP) state.other += 1; return frame.call(win, (t) => { links = n; try { return cb(t); } finally { links = 0; } }); };
@@ -495,7 +503,7 @@ export function installTimerHold(win, min, first = []) {
   win.setInterval = function setInterval(cb, delay, ...args) {
     const d = ms(delay);
     if (d < min && first.length) state.other += 1;
-    return d >= min ? hold('intervals', d) : nativeInterval.call(win, cb, delay, ...args);
+    if (d < min) return nativeInterval.call(win, cb, delay, ...args); const id = hold('intervals', d); if (typeof cb === 'function') loops.set(id, { by: 'interval', d, runs: () => true, run: () => cb.apply(win, args) }); return id;
   };
   win.setTimeout = function setTimeout(cb, delay, ...args) {
     const d = ms(delay);
@@ -515,8 +523,9 @@ export function installTimerHold(win, min, first = []) {
   if (nativeAnimate) proto.animate = function animate(...args) {
     const a = nativeAnimate.apply(this, args); const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity;
     if (!Number.isFinite(end) || end < min) return a;
-    state.held += 1; state.animations = (state.animations || 0) + 1; const listen = a.addEventListener; const never = new Promise(noop); let own = null;
-    Object.defineProperties(a, { finished: { get: () => never }, onfinish: { get: () => own, set: (f) => { own = f; } }, addEventListener: { value(type, ...rest) { if (type !== 'finish') listen.call(a, type, ...rest); } } });
+    state.held += 1; state.animations = (state.animations || 0) + 1; const listen = a.addEventListener; let told; const never = new Promise((ok) => { told = ok; }); let own = null; let asked = false; const ends = [];
+    Object.defineProperties(a, { finished: { get: () => { asked = true; return never; } }, onfinish: { get: () => own, set: (f) => { own = f; } }, addEventListener: { value(type, ...rest) { if (type !== 'finish') listen.call(a, type, ...rest); else ends.push(rest[0]); } } });
+    loops.set(a, { by: 'animation', d: Math.round(end), runs: () => /^(running|finished)$/.test(a.playState) && !!(own || asked || ends.length), run: () => { const e = { type: 'finish', target: a, currentTarget: a }; for (const f of [own, ...ends]) if (f) (f.handleEvent || f).call(f.handleEvent ? f : a, e); told(a); } });
     return a;
   };
   Object.defineProperty(win, '__sdTimerHold', { value: state });
@@ -528,32 +537,36 @@ export const timerHoldScript = (min, first = []) => `(${installTimerHold})(windo
 export const turnsIn = (file) => { try { const t = JSON.parse(readFileSync(file, 'utf8')).timers.turns; return Array.isArray(t) ? t : []; } catch { return []; } };
 /** What follows the reader on the live page, from its record; null for one that does not say. Pure but for the read. */
 export const followsIn = (file) => { try { const l = JSON.parse(readFileSync(file, 'utf8')).follows; return Array.isArray(l) ? l : null; } catch { return null; } };
-export const firstDelays = (turns) => [...new Set((turns || []).map((t) => t.every))];
+/** The delays of timeouts to hold from the first one on. The live page needs it for its chains only (an interval never runs); ours for all: it may do with a chain what the live page does with an interval. Pure. */
+export const firstDelays = (turns, live = false) => [...new Set((turns || []).filter((t) => !live || !t.by).map((t) => t.every))];
 /**
  * Runs IN THE PAGE when everything is written: runs each caught chain once and says which of them moved something. → [{ every, at, y }]
+ * With `loops`: the intervals and script animations that were running when the picture was taken, `by` which it is. An animation counts only where its end
+ * starts another one. `small`: what moved is less than the size that counts. An error of the page's own code moves nothing and is kept (state.errors).
  * Counted is an element in sight that has another place, picture, colour or other words 1.2 s later, or came or went,, on a page as high as before; not one that also moves
  * without them, nor what lies in such a one. `at` = the box that cuts it off (a slider's window), or what holds it.
  */
-export async function turnsInPage({ settle = 1200 } = {}) {
-  const chains = window.__sdTimerHold ? [...window.__sdTimerHold.again.values()] : []; const wait = (ms) => new Promise((r) => { setTimeout(r, ms); }); const found = []; if (!chains.length) return found;
+export async function turnsInPage({ settle = 1200, loops = false } = {}) {
+  const state = window.__sdTimerHold; const chains = state ? (loops ? state.loops.slice(0, 12) : [...state.again.values()]) : []; const wait = (ms) => new Promise((r) => { setTimeout(r, ms); }); const found = []; if (!chains.length) return found;
   const all = () => {
     const m = new Map(); const walk = (root, up) => {
       for (const e of root.children) {
         const cs = /^(script|style|link|meta|title|noscript|template)$/i.test(e.localName) ? null : getComputedStyle(e); if (cs && cs.display !== 'none') {
-          const b = e.getBoundingClientRect(); const o = up * Number(cs.opacity); const seen = o > 0.5 && cs.visibility === 'visible' && b.width >= 20 && b.height >= 10;
-          m.set(e, { seen, is: `${Math.round(b.x + scrollX)} ${Math.round(b.y + scrollY)} ${seen} ${cs.backgroundColor} ${cs.backgroundImage} ${e.localName === 'img' ? e.src : ''} ${[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join('')}` }); walk(e.shadowRoot || e, o);
+          const b = e.getBoundingClientRect(); const o = up * Number(cs.opacity); const shows = o > 0.5 && cs.visibility === 'visible' && b.width > 1 && b.height > 1; const seen = shows && b.width >= 20 && b.height >= 10;
+          m.set(e, { seen, shows, is: `${Math.round(b.x + scrollX)} ${Math.round(b.y + scrollY)} ${seen} ${cs.backgroundColor} ${cs.backgroundImage} ${e.localName === 'img' ? e.src : ''} ${[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join('')}` }); walk(e.shadowRoot || e, o);
         }
       }
     }; walk(document.body, 1); return m;
   };
-  const changed = (a, b) => [...b].filter(([e, v]) => { const w = a.get(e); return (v.seen || (w && w.seen)) && (!w || w.is !== v.is); }).map(([e]) => e);
+  const changed = (a, b, how = 'seen') => [...b].filter(([e, v]) => { const w = a.get(e); return (v[how] || (w && w[how])) && (!w || w.is !== v.is); }).map(([e]) => e);
   // back at the top a page may move once more as a whole (a bar that opens): asked again until only what never rests is left
-  let before = all(); let alone = []; for (let n = 0; n < 3; n += 1) { const was = before; await wait(settle); before = all(); alone = changed(was, before); if (!alone.length) break; }
+  let before = all(); let alone = []; for (let n = 0; n < 3; n += 1) { const was = before; await wait(settle); before = all(); alone = changed(was, before, loops ? 'shows' : 'seen'); if (!alone.length) break; }
   const cut = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (/hidden|clip|auto|scroll/.test(getComputedStyle(a).overflowX)) return a; return e.parentElement && e.parentElement !== document.body ? e.parentElement : e; };
-  for (const { d, run } of chains) {
-    const tall = document.documentElement.scrollHeight; try { run(); } catch { /* it moved nothing */ } await wait(settle); const after = all();
-    const moved = changed(before, after).filter((e) => !alone.some((a) => a.contains(e) || e.contains(a))); before = after;
-    if (moved.length && document.documentElement.scrollHeight === tall) { const box = cut(moved[0]); found.push({ every: d, at: `${box.localName}${box.id ? `#${box.id}` : box.classList.length ? `.${box.classList[0]}` : ''}`, y: Math.round(box.getBoundingClientRect().y + scrollY) }); }
+  for (const { d, run, by } of chains) {
+    const tall = document.documentElement.scrollHeight; const was = state.animations || 0; try { run(); } catch (e) { if (loops) state.errors = [...(state.errors || []), String((e && e.message) || e).slice(0, 120)].slice(0, 3); /* it moved nothing */ } await wait(settle); const after = all();
+    const of = (how) => changed(before, after, how).filter((e) => !alone.some((a) => a.contains(e) || e.contains(a))); let moved = of('seen'); const small = loops && !moved.length; if (small) moved = of('shows'); before = after;
+    if (by === 'animation' && (state.animations || 0) === was) continue; // the end of something that happens once
+    if (moved.length && document.documentElement.scrollHeight === tall) { const box = cut(moved[0]); found.push({ ...(by ? { by } : {}), ...(small ? { small } : {}), every: d, at: `${box.localName}${box.id ? `#${box.id}` : box.classList.length ? `.${box.classList[0]}` : ''}`, y: Math.round(box.getBoundingClientRect().y + scrollY) }); }
   }
   return found;
 }
@@ -563,17 +576,18 @@ export function muteInPage(off) {
   const was = window.__sdMute || (window.__sdMute = all.map(([o, k]) => o && o[k])); all.forEach(([o, k], i) => { if (o) o[k] = off ? () => true : was[i]; }); if (!off) delete window.__sdMute;
 }
 /** turnsInPage with the network shut: no request leaves the page, by no way, no dialog stays open, and a page that was to be left, or opened a window, says nothing. Never throws. */
-async function turnsByHand(page, alive) {
+async function turnsByHand(page, alive, loops = false) {
   let other = false; const shut = (r) => { if (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame()) other = true; return r.abort().catch(() => {}); };
   const dialog = (d) => { other = true; d.dismiss().catch(() => {}); }; const popup = (p) => { other = true; p.close().catch(() => {}); };
+  const leaves = (q) => { try { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) other = true; } catch { /* of no frame of ours */ } }; page.on('request', leaves); // also where another route, the actions', answers it first
   const beat = setInterval(alive, 5000); page.on('dialog', dialog); page.on('popup', popup); await page.context().route('**/*', shut); const mute = (off) => Promise.all(page.frames().map((f) => f.evaluate(muteInPage, off).catch(() => {}))); await mute(true);
-  try { const found = await page.evaluate(turnsInPage); return other ? [] : found; } catch { return []; } finally { clearInterval(beat); await mute(false); await page.context().unroute('**/*', shut).catch(() => {}); page.off('dialog', dialog); page.off('popup', popup); }
+  try { const found = await page.evaluate(turnsInPage, { loops }); return other ? [] : found; } catch { return []; } finally { clearInterval(beat); await mute(false); await page.context().unroute('**/*', shut).catch(() => {}); page.off('dialog', dialog); page.off('popup', popup); page.off('request', leaves); }
 }
 // What the capture read back from the captured document (win.__sdTimerHold) → the record's `timers`. A document
 // without the state, or with another threshold, is not a held capture: throws (exit 1, nothing written).
 export function timersOutcome(state, min) {
   if (!state || typeof state !== 'object' || state.min !== min || !Number.isInteger(state.held)) throw new Error(`--hold-timers: the timer hold is not installed in the captured document (${state ? JSON.stringify(state).slice(0, 80) : 'no state'}) — not captured: this capture would read as held`);
-  return { hold: min, held: state.held, intervals: state.intervals, chains: state.chains, ...(state.animations ? { animations: state.animations } : {}), delays: [...state.delays].sort((a, b) => a - b), ...(Number.isInteger(state.first) ? { first: state.first, other: Math.floor(state.other) } : {}) };
+  return { hold: min, held: state.held, intervals: state.intervals, chains: state.chains, ...(state.animations ? { animations: state.animations } : {}), delays: [...state.delays].sort((a, b) => a - b), ...(Number.isInteger(state.first) ? { first: state.first, other: Math.floor(state.other), ...(state.ends?.length ? { ends: state.ends } : {}) } : {}) };
 }
 export const timersLine = (t) => `timers held: ${t.held} of ≥ ${t.hold} ms (${t.intervals} interval(s), ${t.chains} timeout chain link(s)${t.animations ? `, ${t.animations} script animation(s) whose end the page was not told` : ''}${t.delays.length ? `; delays ${t.delays.join(', ')} ms` : ''})${t.chains ? ' — a timeout chain is held after its first tick: that region shows the state after one advance' : ''}${t.first ? `; ${t.first} held from the first turn on` : ''}`;
 
@@ -1132,8 +1146,14 @@ export async function thaw(page) {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, FREEZE_CSS);
 }
-/** The record says that its chains were tried and move nothing: `turns: []`. */
-const noteTurns = (file) => { const r = JSON.parse(readFileSync(file, 'utf8')); r.timers.turns = []; writeJsonAtomic(file, r); };
+/** The record says that its chains were tried and which turn: none, `turns: []`. With `loops`, that its intervals and animations were tried too, and what the page's own code threw. */
+const noteTurns = (file, turns = [], loops = null) => { const r = JSON.parse(readFileSync(file, 'utf8')); r.timers.turns = turns; if (loops) { r.timers.loops = loops.tried; if (loops.errors) r.timers.errors = loops.errors; } writeJsonAtomic(file, r); };
+/** What turns by an interval or a script animation, on a live page: after everything else, its actions too, since the page stands on its second slide then. */
+async function loopsByHand(page, alive, note, known) {
+  const count = () => page.evaluate(() => { const s = window.__sdTimerHold; return s ? { tried: s.loops.length, errors: s.errors } : { tried: 0 }; }).catch(() => ({ tried: 0 })); if (!(await count()).tried) return;
+  const found = await turnsByHand(page, alive, true); for (const t of found) console.log(`it turns by itself, by ${t.by === 'interval' ? 'an interval' : 'a script animation'}: ${t.at} at y ${t.y}, every ${t.every / 1000} s${t.small ? ', a small part' : ''}`);
+  note([...known, ...found], await count());
+}
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
 async function takeActions(page, opts, alive) {
   try {
@@ -1177,6 +1197,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
   let seen = 0; let doubt = false; let written = false; const alive = () => { seen = Date.now(); doubt = false; };
   const watch = opts.stuck ? setInterval(() => {
     if (!seen || Date.now() - seen < opts.stuck * 1000) return; if (!doubt) { doubt = true; return; }
+    if (written === 'loops') { console.error(`stitch-shot: what turns by an interval or an animation was not tried to its end: STUCK for ${opts.stuck} s; all else stands`); process.exit(0); }
     if (written) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: STUCK: no new action for ${opts.stuck} s; the pictures stand`); process.exit(0); }
     console.error(`stitch-shot: STUCK: no new screen for ${opts.stuck} s`); process.exit(124);
   }, 1000).unref() : null;
@@ -1192,7 +1213,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
-    if (opts.holdTimers || opts.still || listen || set) await ctx.addInitScript({ content: `${set}${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns)) : ''}` });
+    if (opts.holdTimers || opts.still || listen || set) await ctx.addInitScript({ content: `${set}${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
     const page = await ctx.newPage(); const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); };
@@ -1249,7 +1270,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     await liveSession.checkLanding(page, url, expectUrl, entry, { denial: false });
 
     // --hold-timers: what the hold did on the document that is captured (a reload starts a new count). Fails closed.
-    const timers = opts.holdTimers ? timersOutcome(await page.evaluate(() => { const s = window.__sdTimerHold; return s ? { min: s.min, held: s.held, intervals: s.intervals, chains: s.chains, animations: s.animations, delays: s.delays, first: s.first, other: s.other } : null; }), opts.holdTimers) : null; if (timers && opts.turns) timers.turns = opts.turns;
+    const timers = opts.holdTimers ? timersOutcome(await page.evaluate(() => { const s = window.__sdTimerHold; return s ? { min: s.min, held: s.held, intervals: s.intervals, chains: s.chains, animations: s.animations, delays: s.delays, first: s.first, other: s.other, ends: s.first == null ? undefined : s.ends() } : null; }), opts.holdTimers) : null; if (timers && opts.turns) timers.turns = opts.turns;
     if (timers) console.log(timersLine(timers));
 
     // Freeze animations/transitions/carets for stable chunks — AFTER settle.
@@ -1271,6 +1292,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // lazyload — the settle pass already ran.
     await markFilms(page);
     const late = await page.evaluate(async () => {
+      if (window.__sdTimerHold) window.__sdTimerHold.mark();
       const vids = [...document.querySelectorAll('video')];
       const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => { setTimeout(r, 100); }); return ok(); };
       // a film still loading, or a large one whose start must be fetched again, takes seconds to show its first frame
@@ -1447,12 +1469,14 @@ async function main(turns = null) { // turns = what the first load of a live pag
       }
     }
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
-    if (timers && timers.chains && !opts.build && !opts.turns) { // what turned once before the hold knew it: everything again, on its first slide
-      await thaw(page); const found = await turnsByHand(page, alive);
+    const byHand = timers && !opts.build && (!opts.turns || turns); const record = opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar; let thawed = false; // a second look at a live page knows its turns
+    if (byHand && timers.chains && !opts.turns) { // what turned once before the hold knew it: everything again, on its first slide
+      await thaw(page); thawed = true; const found = await turnsByHand(page, alive);
       if (found.length) { console.log(`it turns by itself: ${found.map((t) => `${t.at} at y ${t.y}, every ${t.every / 1000} s`).join('; ')}: loaded once more, with the first turn held`); clearInterval(watch); await browser.close(); await main(found); return; }
-      noteTurns(opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar);
+      noteTurns(record);
     }
-    if (opts.actions) { written = true; alive(); await takeActions(page, opts, alive); }
+    if (opts.actions) { written = true; alive(); await takeActions(page, opts, alive); thawed = true; }
+    if (byHand && timers.intervals + (timers.animations || 0)) { written = 'loops'; alive(); if (!thawed) await thaw(page); await loopsByHand(page, alive, (t, l) => noteTurns(record, t, l), opts.turns || []); }
   } finally {
     await browser.close();
   }

@@ -52,7 +52,7 @@ const run=(f)=>{const a=b.animate([{width:0},{width:'100%'}],{duration:2500,fill
 const c=s.animate([{opacity:.5},{opacity:1}],300);c.onfinish=()=>{document.body.style.background='#ff0'}</script>`;
   const at = (img, y) => [...img.data.subarray((y * img.width + 340) * 4, (y * img.width + 340) * 4 + 3)].join(); const off = await shot('--wait', '3500'); const on = await shot('--wait', '3500', '--hold-timers');
   check(`a slideshow by ${how}: with --hold-timers it stays on its first slide, its bar is drawn to its end, a short animation is told as before`, () => assert.deepEqual([at(on.img, 50), at(on.img, 150), at(on.img, 1000)], ['255,0,0', '0,0,255', '255,255,0']));
-  check(`a slideshow by ${how}: what waits for the long one is not there, and the record counts it`, () => assert.deepEqual([at(on.img, 250), on.record.timers], ['255,255,0', { hold: 2000, held: 1, intervals: 0, chains: 0, animations: 1, delays: [] }]));
+  check(`a slideshow by ${how}: what waits for the long one is not there, and the record counts it and says what turns`, () => assert.deepEqual([at(on.img, 250), on.record.timers], ['255,255,0', { hold: 2000, held: 1, intervals: 0, chains: 0, animations: 1, delays: [], turns: [{ by: 'animation', every: 2500, at: 'div#s', y: 0 }], loops: 1 }]));
   check(`a slideshow by ${how}: without --hold-timers it goes on`, () => assert.equal(at(off.img, 50), '0,255,0'));
 }
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot entrance: ${failed} check(s) failed` : '\nstitch-shot entrance: all checks passed'); process.exit(failed ? 1 : 0);

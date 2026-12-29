@@ -749,6 +749,11 @@ await check('installTimerHold: with the delays of known turns every timeout of t
   const loop = () => a.win.requestAnimationFrame(loop); loop(); a.advance(2000); assert.equal(state.other > 0, true);
   a = clockWindow(); state = installTimerHold(a.win, 2000, [5000]); a.win.setInterval(() => {}, 100); assert.equal(state.other, 1);
 });
+await check('installTimerHold: intervals that are held can be run by hand once they were running at the mark; one that was cleared before is none, one that is cleared after it stays', () => {
+  const a = clockWindow(); const state = installTimerHold(a.win, 2000); const ran = []; const one = a.win.setInterval((x) => ran.push(x), 5000, 'one'); const two = a.win.setInterval(() => ran.push('two'), 3000);
+  assert.deepEqual(state.loops, []); a.win.clearInterval(two); state.mark(); a.win.clearInterval(one); a.advance(20000); assert.deepEqual(ran, []);
+  assert.deepEqual(state.loops.map((x) => [x.by, x.d]), [['interval', 5000]]); state.loops[0].run(); assert.deepEqual(ran, ['one']); assert.equal(Object.keys(state).includes('loops'), false);
+});
 await check('installTimerHold: an unrelated one-shot timeout with the delay of one that already fired still runs — only the same callback code is a chain', () => {
   const a = clockWindow(); const state = installTimerHold(a.win, 2000); const ran = [];
   a.win.setTimeout(() => { ran.push('A'); }, 2000); a.advance(2500);
@@ -932,7 +937,7 @@ if (pwProbe.status !== 0) {
       for (const r of [ivHeld, ivHeld2, ivFree]) assert.equal(r.status, 0, r.stderr + r.stdout);
       assert.equal(hex(ivHeld.out, 400, 150), SLIDES[0]); assert.equal(hex(ivHeld2.out, 400, 150), SLIDES[0]);
       assert.ok(readFileSync(ivHeld.out).equals(readFileSync(ivHeld2.out)), 'two held captures are the same bytes');
-      assert.deepEqual(ivHeld.cap.timers, { hold: 2000, held: 1, intervals: 1, chains: 0, delays: [5000] });
+      assert.deepEqual(ivHeld.cap.timers, { hold: 2000, held: 1, intervals: 1, chains: 0, delays: [5000], turns: [{ by: 'interval', every: 5000, at: 'div#hero', y: 0 }], loops: 1 });
       const keys = Object.keys(ivHeld.cap); assert.equal(keys[keys.indexOf('timers') + 1], 'closedNotes', keys.join(','));
       assert.match(ivHeld.stdout, /^timers held: 1 of ≥ 2000 ms \(1 interval\(s\), 0 timeout chain link\(s\); delays 5000 ms\)$/m);
       assert.notEqual(hex(ivFree.out, 400, 150), SLIDES[0], 'unheld: the carousel advanced before the capture');
