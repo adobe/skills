@@ -881,7 +881,7 @@ if (pwProbe.status !== 0) {
         assert.doesNotMatch(r.stderr, /scroll stall/);
         assert.deepEqual(pngSize(r.out), { width: 800, height: 1197 });
         assert.equal(r.cap.height, 1197); assert.equal(r.cap.chunks, n); assert.deepEqual(r.cap.heightChange, { initial: 1205, final: 1197 });
-        const keys = Object.keys(r.cap); assert.equal(keys[keys.indexOf('heightChange') + 1], 'clock', keys.join(','));
+        const keys = Object.keys(r.cap); assert.equal(keys[keys.indexOf('heightChange') + 1], 'closedNotes', keys.join(','));
         assert.equal(warnings(r).length, 1, r.stderr); assert.match(warnings(r)[0], /the document's height changed during the capture \(1205px → 1197px\)/);
         const { PNG } = await import('pngjs');
         const png = PNG.sync.read(readFileSync(r.out));
@@ -913,7 +913,7 @@ if (pwProbe.status !== 0) {
       assert.equal(hex(ivHeld.out, 400, 150), SLIDES[0]); assert.equal(hex(ivHeld2.out, 400, 150), SLIDES[0]);
       assert.ok(readFileSync(ivHeld.out).equals(readFileSync(ivHeld2.out)), 'two held captures are the same bytes');
       assert.deepEqual(ivHeld.cap.timers, { hold: 2000, held: 1, intervals: 1, chains: 0, delays: [5000] });
-      const keys = Object.keys(ivHeld.cap); assert.equal(keys[keys.indexOf('timers') + 1], 'clock', keys.join(','));
+      const keys = Object.keys(ivHeld.cap); assert.equal(keys[keys.indexOf('timers') + 1], 'closedNotes', keys.join(','));
       assert.match(ivHeld.stdout, /^timers held: 1 of ≥ 2000 ms \(1 interval\(s\), 0 timeout chain link\(s\); delays 5000 ms\)$/m);
       assert.notEqual(hex(ivFree.out, 400, 150), SLIDES[0], 'unheld: the carousel advanced before the capture');
       assert.equal('timers' in ivFree.cap, false); assert.doesNotMatch(ivFree.stdout, /timers held/);
@@ -934,7 +934,7 @@ if (pwProbe.status !== 0) {
       assert.equal(ok.status, 0, ok.stderr);
       assert.ok(existsSync(ok.out), 'the PNG');
       assert.ok(ok.cap, 'the sidecar');
-      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'films', 'entrances', 'clock', 'at']);
+      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'films', 'entrances', 'closedNotes', 'clock', 'at']);
       assert.equal(ok.cap.freeze, 'applied');
       assert.deepEqual(ok.cap.fontsFailed, [], 'a page with no @font-face: every declared face loaded');
       assert.deepEqual(ok.cap.fixedLayers, { capture: 'once', count: 0, late: 0 });
