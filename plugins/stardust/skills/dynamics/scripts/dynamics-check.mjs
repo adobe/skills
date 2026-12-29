@@ -66,7 +66,11 @@
  *   form-flow      { path*, form?, submit*, fill*, statusSelector?, endpointPattern?, successIncludes?, answer?, sends? } empty submit refused,
  *                  filled submit sent to the right address. NOTHING LEAVES THE ORIGIN: from the first press on, a send to any other address is
  *                  caught and gets a made-up answer (200 with `answer`, default {}), so the success text can be tested; it proves nothing about
- *                  that service. sends: false = the form has no address yet: it must send nothing and show successIncludes ("not connected yet")
+ *                  that service. A form of several steps is filled and pressed until no new step comes, at most five times: `fill` names the fields
+ *                  of all steps. sends: false = the form has no address yet: it must send nothing, and at the end a visitor must see an element
+ *                  with the attribute data-not-sent that says so. What appears at the end may not be a sentence of the source's page
+ *                  (stardust/current/pages): there it was sent. The sentence stands in the report, for the owner
+ *   --require-operated   a form marked interim without a form-flow check FAILS
  *   video-plays    { path*, trigger?, iframeSelector?, videoSelector?, playbackHost?, reducedMotionPauses?, sourceTrigger? }
  *                  PLAYBACK, not presence: a vendor iframe must issue a playback request to playbackHost with
  *                  status < 400; a native <video> (scrolled to ≥ ¼ visible) must be PLAYING — not paused,
@@ -91,7 +95,7 @@
  * appends the martech feature; with a contract and no parity file only the martech checks run.
  */
 /* eslint-disable no-await-in-loop, no-restricted-syntax, max-len */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
@@ -128,14 +132,43 @@ export async function lockSends(ctx, origin, { fill = {}, answer = {} } = {}) {
   return { sent, on: () => { on = true; } };
 }
 
-/** The verdict of a form-flow check. sent = every send, the first emptyPosted of them by the empty press; says = the success text is there. Pure. */
-export function judgeForm({ emptyRefused, emptyStatus = '', sent, emptyPosted, says }, c = {}) {
-  const filled = sent.slice(emptyPosted); const caught = sent.find((x) => x.caught); const none = c.sends === false;
-  const arrived = c.endpointPattern ? filled.some((x) => new RegExp(c.endpointPattern).test(x.to)) : filled.length > 0; const right = none ? sent.length === 0 && !!c.successIncludes : arrived;
+/** The words of one text as sentences, spelled alike: small letters, one space, no mark at the end. Fewer than three words are no sentence, unless the language sets no spaces. Pure. */
+export const sentencesOf = (text) => String(text).split(/(?<=[.!?…])\s+|(?<=[。！？])|\n+/).map((t) => t.replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.!?…。！？\s]+$/, '')).filter((t) => t.split(' ').length > 2 || (/[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]/.test(t) && t.length > 7));
+/** What the source's captured pages say, hidden texts too: a function that tells whether a sentence is theirs, or null when no page was captured. They are read when the first is asked for. */
+export function saidBySource(dir) {
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.html')) : []; if (!files.length) return null;
+  const chars = { amp: '&', nbsp: ' ', quot: '"', apos: "'", lt: '<', gt: '>', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…', ndash: '–', mdash: '—' }; const texts = new Map();
+  const textOf = (f) => { if (!texts.has(f)) texts.set(f, readFileSync(join(dir, f), 'utf8').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&#(x?)([\da-f]+);/gi, (_, x, n) => String.fromCodePoint(parseInt(n, x ? 16 : 10) || 32)).replace(/&(\w+);/g, (m, n) => chars[n] || m).replace(/\s+/g, ' ').toLowerCase()); return texts.get(f); };
+  return (sentence) => files.some((f) => textOf(f).includes(sentence));
+}
+/**
+ * The verdict of a form-flow check. sent = every send, the first emptyPosted of them by the empty press; says = the success text is there. For a form
+ * without an address: told = what the element with data-not-sent says at the end, '' when a visitor sees none; copied = sentences of the source's page
+ * that came with the last press. Pure.
+ */
+export function judgeForm({ emptyRefused, emptyStatus = '', sent, emptyPosted, says, steps = 1, told = '', copied = [], unfilled = [] }, c = {}) {
+  const filled = sent.slice(emptyPosted); const caught = sent.find((x) => x.caught); const none = c.sends === false; const q = (t) => `"${t.slice(0, 160)}"`;
+  const arrived = c.endpointPattern ? filled.some((x) => new RegExp(c.endpointPattern).test(x.to)) : filled.length > 0; const right = none ? sent.length === 0 && !!told && !copied.length : arrived;
+  const honest = told ? `says at the end: ${q(told)}` : 'NOBODY IS TOLD that nothing was sent: no element with data-not-sent is seen at the end, with a sentence that says so';
   return {
-    pass: emptyRefused && right && says,
-    detail: `empty refused: ${emptyRefused}${emptyStatus ? ` ("${emptyStatus}")` : ''} · ${none ? `nothing sent: ${sent.length === 0}` : `filled sent: ${arrived}`}${sent.length ? ` (${sent.at(-1).to.slice(0, 80)})` : ''} · success copy: ${says}${none && !c.successIncludes ? ' · successIncludes is missing: what does the visitor read?' : ''}${caught ? ` · CAUGHT, NOT SENT: ${caught.to.slice(0, 80)}. Its answer was made up by this check, the service was not tried` : ''}`,
+    pass: emptyRefused && right && says, ...(none && { told }),
+    detail: `empty refused: ${emptyRefused}${emptyStatus ? ` ("${emptyStatus}")` : ''} · ${none ? `nothing sent: ${sent.length === 0}` : `filled sent: ${arrived}`}${sent.length ? ` (${sent.at(-1).to.slice(0, 80)})` : ''}${steps > 1 ? ` · ${steps} steps` : ''} · ${none ? honest : `success copy: ${says}`}${none && !says ? ` · successIncludes is not there: ${q(c.successIncludes)}` : ''}${copied.length ? ` · shows the source's own words, and there it was sent: ${q(copied[0])}` : ''}${unfilled.length ? ` · left empty, \`fill\` does not name: ${unfilled.join(', ')}` : ''}${caught ? ` · CAUGHT, NOT SENT: ${caught.to.slice(0, 80)}. Its answer was made up by this check, the service was not tried` : ''}`,
   };
+}
+/** In the page: the texts a visitor sees or can scroll to, each { t, label: on a button or link, mark: on or in data-not-sent }. */
+function seenTexts() {
+  const up = (e) => e.parentElement || e.getRootNode().host || null; const own = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+  const seen = (e) => {
+    if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || /^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(e).color)) return false;
+    const b = e.getBoundingClientRect(); let [l, t, r, d] = [b.left, b.top, b.right, b.bottom]; let clear = 1; let fixed = false;
+    for (let p = e; p; p = up(p)) {
+      const s = getComputedStyle(p); clear *= Number(s.opacity); fixed ||= s.position === 'fixed'; if (/inset\((50|100)%/.test(s.clipPath) || /^rect\((0|1)px, (0|1)px, (0|1)px, (0|1)px\)$/.test(s.clip)) return false;
+      if (p !== e && p !== document.body && p !== document.documentElement && s.overflow !== 'visible') { const o = p.getBoundingClientRect(); const x = /auto|scroll/.test(s.overflowX); const y = /auto|scroll/.test(s.overflowY); if (!x) { l = Math.max(l, o.left); r = Math.min(r, o.right); } if (!y) { t = Math.max(t, o.top); d = Math.min(d, o.bottom); } }
+    }
+    if (clear < 0.2 || r - l < 3 || d - t < 3 || r <= 0 || l >= window.innerWidth) return false; return fixed ? d > 0 && t < window.innerHeight : d + window.scrollY > 0;
+  };
+  return window.stardustRead.els(document.body).filter((e) => !/^(script|style|template|noscript|option)$/.test(e.localName) && own(e) && !(e.parentElement && own(e.parentElement)) && seen(e))
+    .map((e) => { let mark = false; for (let p = e; p; p = up(p)) mark ||= p.hasAttribute('data-not-sent'); return { t: (e.innerText || '').replace(/\s+/g, ' ').trim(), label: !!e.closest('a[href],button,[role=button]'), mark }; }).filter((x) => x.t);
 }
 
 async function openPage(ctx, origin, path) {
@@ -217,6 +250,9 @@ export const PASSIVE = ['dom-count', 'fetch-json', 'no-page-errors', 'load'];
 export function notOperated(features = []) {
   return features.filter((f) => /^(done|interim)/.test(f.status || '') && !(f.checks || []).some((c) => !PASSIVE.includes(c.type)));
 }
+
+/** Forms that send nothing yet and that no form-flow check goes through: nobody knows what they tell the visitor. Pure. */
+export const notGoneThrough = (features = []) => features.filter((f) => /^interim/.test(f.status || '') && /^(f|forms?)$/i.test(f.class || '') && !(f.checks || []).some((c) => c.type === 'form-flow'));
 
 /**
  * Features whose answer to "what updates this?" does not hold: [{ f, why }]. Pure.
@@ -470,7 +506,7 @@ const RUNNERS = {
     const { pass, detail } = compareSearchResults(results, c);
     return { pass, detail, thirdParty };
   },
-  async 'form-flow'(c, { origin, fresh }) {
+  async 'form-flow'(c, { origin, fresh, said }) {
     const ctx = await fresh(); const lock = await lockSends(ctx, origin, c); const sent = lock.sent;
     try {
       const { page, thirdParty } = await openPage(ctx, origin, c.path);
@@ -481,15 +517,29 @@ const RUNNERS = {
       const emptyPosted = sent.length;
       const invalid = await page.locator(`${scope} :invalid`).count() > 0;
       const emptyRefused = emptyPosted === 0 && (invalid || emptyStatus.length > 0);
-      for (const [name, value] of Object.entries(c.fill || {})) {
-        const sel = `${scope} [name="${name}"]`;
-        const field = page.locator(sel); const kind = await field.count() ? await field.first().evaluate((el) => `${el.tagName.toLowerCase()}:${el.type || ''}`) : '';
-        if (kind.startsWith('select')) await page.selectOption(sel, String(value)).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel).catch(() => {}); else await page.fill(sel, String(value)).catch(() => {});
+      const look = () => page.evaluate(seenTexts).catch((e) => { if (c.sends === false && !sent.length) throw e; return []; }); // a form that is sent may leave the page
+      const buttons = page.locator(`${scope} button, ${scope} input[type=submit]`).locator('visible=true');
+      const stands = (l) => l.evaluateAll((els) => els.map((e, i) => [i, !e.disabled && !e.closest('[inert],[aria-disabled=true]') && e.checkVisibility({ visibilityProperty: true, opacityProperty: true })]).filter(([, ok]) => ok).map(([i]) => i)).catch(() => []);
+      let fresh = []; let steps = 0; let end = []; let known = [];
+      for (; steps < 5;) { // one step after the other, until something was sent or nothing new comes
+        for (const [name, value] of Object.entries(c.fill || {})) {
+          const sel = `${scope} [name="${name}"]`;
+          const field = page.locator(sel); const kind = await field.count() ? await field.first().evaluate((el) => `${el.tagName.toLowerCase()}:${el.type || ''}`) : ''; if (steps && !(await field.locator('visible=true').count())) continue; const wait = steps ? { timeout: 1500 } : {};
+          if (kind.startsWith('select')) await page.selectOption(sel, String(value), wait).catch(() => {}); else if (/:(checkbox|radio)$/.test(kind)) await page.check(sel, wait).catch(() => {}); else await page.fill(sel, String(value), wait).catch(() => {});
+        }
+        const before = await look(); const labels = await buttons.allInnerTexts().catch(() => []);
+        if (!steps) await press(); else {
+          const again = page.locator(`${scope} ${c.submit}`); const [i] = await stands(again); const other = i === undefined ? (await stands(buttons)).find((n) => !known.includes(labels[n])) : undefined; if (i === undefined && other === undefined) break; // the button of the check, else one that came with this step
+          if (!await (i === undefined ? buttons.nth(other) : again.nth(i)).click({ timeout: 3000 }).then(() => true, () => false)) break;
+        }
+        await settle(2000); known = labels; end = await look(); const came = end.filter((x) => !before.some((y) => y.t === x.t)); if (!steps || came.length) fresh = came;
+        if (steps && !came.length) break; steps += 1; if (sent.length > emptyPosted || !came.length) break;
       }
-      await press();
-      await settle(2000);
-      const text = (await page.evaluate(() => window.stardustRead.text(document.body))).toLowerCase();
-      return { ...judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()) }, c), thirdParty };
+      const text = (await page.evaluate(() => window.stardustRead.text(document.body))).toLowerCase(); const none = c.sends === false;
+      const told = end.filter((x) => x.mark).map((x) => x.t).join(' '); const copied = none && said ? [...new Set(fresh.filter((x) => !x.label).flatMap((x) => sentencesOf(x.t)))].filter(said) : [];
+      const unfilled = none && !told ? await page.locator(`${scope} :is(input:not([type=hidden],[type=submit],[type=button],[type=checkbox],[type=radio]), select, textarea)`).locator('visible=true').evaluateAll((els) => els.filter((e) => !e.value && !e.closest('[inert]')).map((e) => e.name || e.id || e.placeholder)).catch(() => []) : [];
+      const v = judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()), steps, told, copied, unfilled: unfilled.filter((n) => !(n in (c.fill || {}))) }, c);
+      return { ...v, ...(none && !said && { detail: `${v.detail} · the source's page is not here (stardust/current/pages): not compared with its words` }), thirdParty };
     } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
   async 'video-plays'(c, { ctx, origin, films }) {
@@ -548,7 +598,7 @@ export function filmsOf({ report = null, code = null, origin = null, urlOf = () 
 }
 
 /** replay every check of every feature; returns results with per-check third-party statuses */
-export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf() }) {
+export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
   const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
@@ -561,9 +611,9 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
       const asked = []; const take = (made) => { asked.push(...takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made }))); }; // what a check answers itself is made up; before that it can call real()
-      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), films: { played: films.played, source } }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), said, films: { played: films.played, source } }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }
@@ -618,9 +668,10 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
 
 /** The report's part for the owner, services that refuse our address first, then those that depend on the place. Pure. */
 export function ownerPart(results, fixed = []) {
-  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); if (!l.length && !old.length) return [];
+  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); const silent = results.filter((r) => r.type === 'form-flow' && r.told !== undefined); if (!l.length && !old.length && !silent.length) return [];
   return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner || !!b.place - !!a.place).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : r.place ? 'NOT CERTAIN for every visitor until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
-    ...old.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
+    ...old.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`),
+    ...silent.map((r) => `- **${r.feature}**: sends nothing until it gets an address. ${r.told ? `At its end the visitor reads: "${r.told}"` : 'It does NOT tell the visitor so'}`), ''];
 }
 
 /** The report's part on what is still ours to repair, and fails nothing. Pure. */
@@ -657,6 +708,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
+    for (const f of notGoneThrough(featuresOf(parity, null))) fail(f, 'form-flow', 'a form that is not connected yet, and no form-flow check goes through it: what does it tell the visitor at the end?');
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
     await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films });
     for (const r of results) { delete r.asked; delete r.mine; }

@@ -24,7 +24,9 @@ site search (`index-backed`, needs a results page); email + message = intake (`r
 | SharePoint / Google Drive | POST to the published `incoming` sheet works | sheet | sheet, forms service, vendor endpoint |
 | Document Authoring | **none** (origin `.json` POST → 405, admin form endpoint → 404) | definition-driven block + configurable endpoint + **local capture with an explicit "no backend connected" message** | forms service, the customer's endpoint on the production host, or a relay the owner runs |
 
-Never pretend: success copy on a captured submission says it was captured locally.
+Never pretend: a form that sends nothing yet says so at its end, in a sentence of ours that the visitor sees, on an
+element with the attribute `data-not-sent`. The source's own thank-you does not appear there: it says that it was sent.
+`form-flow` with `sends: false` goes through the form to its last step and fails without that sentence.
 
 ## 4. The block — or the widget
 

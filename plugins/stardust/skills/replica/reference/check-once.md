@@ -200,4 +200,5 @@ day, only you can see.
 
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
-that has no endpoint yet gets `form-flow` with `sends: false` and what it says then, and is marked `interim`.
+that has no endpoint yet is marked `interim` and gets `form-flow` with `sends: false`: at its end it tells the visitor that
+nothing was sent, on an element with `data-not-sent`, and never shows the source's thank-you.

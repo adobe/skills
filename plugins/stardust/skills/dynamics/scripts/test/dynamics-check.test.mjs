@@ -14,7 +14,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated, notUpdated, withTestEntry, judgeForm } from '../dynamics-check.mjs';
+import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated, notUpdated, withTestEntry, judgeForm, notGoneThrough, sentencesOf } from '../dynamics-check.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'dynamics-check.mjs');
@@ -200,7 +200,9 @@ check('judgeForm: a caught send counts as sent and the detail says that nobody a
   const r = judgeForm(all, { endpointPattern: 'forms\\.example/in' }); assert.equal(r.pass, true); assert.match(r.detail, /CAUGHT, NOT SENT: https:\/\/forms\.example\/in\?a=1\. Its answer was made up by this check, the service was not tried/);
   assert.equal(judgeForm(all, { endpointPattern: 'other' }).pass, false); assert.equal(judgeForm({ ...all, emptyPosted: 1 }).pass, false, 'only the empty press sent'); assert.equal(judgeForm({ ...all, says: false }).pass, false);
   assert.doesNotMatch(judgeForm({ ...all, sent: [{ to: 'https://own/in', caught: false }] }).detail, /made up/);
-  const none = { ...all, sent: [] }; assert.equal(judgeForm(none).pass, false); assert.equal(judgeForm(none, { sends: false, successIncludes: 'not connected' }).pass, true); assert.equal(judgeForm(none, { sends: false }).pass, false); assert.equal(judgeForm(all, { sends: false, successIncludes: 'x' }).pass, false);
+  const none = { ...all, sent: [] }; assert.equal(judgeForm(none).pass, false); const open = { ...none, told: 'Not connected yet' }; assert.equal(judgeForm(open, { sends: false }).pass, true); assert.equal(judgeForm(none, { sends: false, successIncludes: 'not connected' }).pass, false, 'words nobody has marked as honest'); assert.equal(judgeForm({ ...open, copied: ['thanks for writing'] }, { sends: false }).pass, false); assert.equal(judgeForm({ ...open, says: false }, { sends: false, successIncludes: 'x' }).pass, false); assert.equal(judgeForm({ ...all, told: 'x' }, { sends: false }).pass, false, 'it did send');
+  assert.deepEqual(sentencesOf('Thanks for writing. We will answer soon!\nSubscribed'), ['thanks for writing', 'we will answer soon']); assert.deepEqual(sentencesOf('ご登録ありがとうございます。'), ['ご登録ありがとうございます']);
+  const f = (id, status, cls, ...types) => ({ id, status, class: cls, checks: types.map((type) => ({ type })) }); assert.deepEqual(notGoneThrough([f('a', 'interim', 'form', 'click-changes'), f('b', 'interim', 'F', 'form-flow'), f('c', 'decided-out', 'form'), f('d', 'interim', 'carousel'), f('e', 'interim (no address)', 'F')]).map((x) => x.id), ['a', 'e']);
 });
 
 check('--help prints the header (naming expectCount) and writes nothing', () => {
