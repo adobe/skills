@@ -531,6 +531,16 @@ export async function applyFreeze(page, css = FREEZE_CSS) {
 }
 export const freezeLines = (freeze) => (freeze === 'applied' ? [] : [`stitch-shot WARNING: the animation / transition freeze was not applied (${String(freeze).replace(/^failed: /, '')}) — CSS animations and transitions run during this capture: two captures of the same page may differ. The record says freeze: failed.`]);
 /**
+ * Runs IN THE PAGE after the freeze: the same rules for every open shadow root. No rule of the document matches what is in one: a widget's card kept its
+ * transitions, and where it asks for the mouse itself it was drawn in its mouse-over state in the piece whose corner it lay in. Asked again for every
+ * piece: a widget may start when it comes into view. → how many there are.
+ */
+export function freezeRoots() {
+  const sheet = document.__sdFreeze; if (!sheet) return 0; const roots = [];
+  const walk = (root) => root.querySelectorAll('*').forEach(({ shadowRoot: r }) => { if (!r) return; if (!r.adoptedStyleSheets.includes(sheet)) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet]; roots.push(r); walk(r); });
+  walk(document); document.__sdRoots = roots; return roots.length;
+}
+/**
  * Runs IN THE PAGE after the freeze: an animation that has an end is shown at its end, as a visitor sees it a moment later. Many sites start an entrance
  * whenever a part comes into view: started under the freeze it stayed at its first frame, and the picture showed a gap or words cut off by
  * their box. Its end is set, not reached: no animationend, so no autoplay goes on. Endless ones, those the page holds itself and those driven by
@@ -538,7 +548,7 @@ export const freezeLines = (freeze) => (freeze === 'applied' ? [] : [`stitch-sho
  */
 export function endEntrances() {
   const sheet = document.__sdFreeze; if (!sheet) return []; const done = (window.__sdEnded ??= new WeakSet());
-  const list = document.getAnimations().filter((a) => a instanceof CSSAnimation && !done.has(a) && a.playState === 'paused' && a.timeline === document.timeline && a.effect?.target && Number.isFinite(a.effect.getComputedTiming().endTime));
+  const list = [...new Set([document, ...(document.__sdRoots || [])].flatMap((r) => r.getAnimations()))].filter((a) => a instanceof CSSAnimation && !done.has(a) && a.playState === 'paused' && a.timeline === document.timeline && a.effect?.target && Number.isFinite(a.effect.getComputedTiming().endTime));
   if (!list.length) return []; sheet.disabled = true; // for a moment: what the page itself says about them
   const own = list.map((a) => { const s = getComputedStyle(a.effect.target, a.effect.pseudoElement); const i = s.animationName.split(', ').lastIndexOf(a.animationName); return i >= 0 && s.animationPlayState.split(', ')[i % s.animationPlayState.split(', ').length] !== 'paused'; });
   sheet.disabled = false; getComputedStyle(document.body).animationPlayState; // eslint-disable-line no-unused-expressions
@@ -1044,7 +1054,7 @@ async function takeSnapshot(page, url, opts, { html, status, tier, alive }) {
 export async function thaw(page) {
   await uncoverEmbeds(page); await page.evaluate(layerPassScript(0));
   await page.evaluate((css) => {
-    if (document.__sdFreeze) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== document.__sdFreeze);
+    if (document.__sdFreeze) for (const r of [document, ...(document.__sdRoots || [])]) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== document.__sdFreeze);
     for (const s of document.querySelectorAll('style')) if (s.textContent === css) s.remove();
     for (const v of document.querySelectorAll('video')) { delete v.play; if ((window.__sdFilms || []).includes(v)) { v.autoplay = true; v.play().catch(() => {}); } }
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1168,7 +1178,7 @@ async function main() {
     // Freeze animations/transitions/carets for stable chunks — AFTER settle.
     // A constructed stylesheet (applyFreeze): a strict style-src CSP rejects an injected <style>. Never throws.
     const freeze = await applyFreeze(page);
-    for (const line of freezeLines(freeze)) console.error(line);
+    for (const line of freezeLines(freeze)) console.error(line); if (freeze === 'applied') await page.evaluate(freezeRoots).catch(() => {});
     // The mouse is parked in the window's corner, and another part of the page lies under it in every piece: it answers no mouse now (moved outside, it
     // would open the pop-ups that wait for a visitor who leaves). One step, so that the page takes back what it shows under it.
     if (!opts.noDismiss) await page.mouse.move(0, opts.vh - 2).catch(() => {});
@@ -1283,7 +1293,7 @@ async function main() {
         });
         while (pend() && Date.now() - t0 < 3000) await new Promise((r) => { setTimeout(r, 150); });
       });
-      if (freeze === 'applied') { const n = (await page.evaluate(endEntrances).catch(() => [])).length; if (n) { entrances += n; await frames(page); } } // before the height is read: an entrance can hold it open
+      if (freeze === 'applied') { await page.evaluate(freezeRoots).catch(() => {}); const n = (await page.evaluate(endEntrances).catch(() => [])).length; if (n) { entrances += n; await frames(page); } } // before the height is read: an entrance can hold it open
       const actualY = await page.evaluate(() => window.scrollY);
       // the document's height now, and this chunk's target clamped to it (heightNow; growth capped at heightCap)
       const measuredH = await measureH().catch(() => null);

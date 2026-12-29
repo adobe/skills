@@ -3,7 +3,7 @@
  * stitch-shot.mjs: an entrance that starts when its part comes into view is in the picture at its end, for a live page and for ours (--still):
  * not at its first frame, cut off by its box or not there at all. What never ends, what the page holds itself and an autoplay stay as they are.
  * And no part is in its mouse-over state, wherever the mouse is parked; a sticky card that crosses the edge between two pieces is whole, once;
- * and with --hold-timers a slideshow whose clock is a script animation stays on its first slide. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
+ * the same inside a widget's shadow root; and with --hold-timers a slideshow whose clock is a script animation stays on its first slide. Real Chrome, local server. Run: node stitch-shot-entrance.test.mjs
  */
 import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http'; import { createRequire } from 'node:module'; import { tmpdir } from 'node:os'; import { dirname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
@@ -31,6 +31,19 @@ for (const [side, args] of [['a live page', []], ['a page of ours', ['--still', 
   check(`${side}: nothing is in its mouse-over state`, () => { let n = 0; for (let i = 0; i < r.img.data.length; i += 4) if (r.img.data[i] < 50 && r.img.data[i + 1] > 200 && r.img.data[i + 2] < 50) n += 1; assert.equal(n, 0); });
   check(`${side}: a sticky card across the edge of two pieces (y 6100 to 6500) is whole, at its own place, once`, () => { const blue = []; for (let y = 0; y < r.img.height; y += 1) { const i = (y * r.img.width + 50) * 4; if (r.img.data[i + 2] > 200 && r.img.data[i] < 30 && r.img.data[i + 1] < 30) blue.push(y); } assert.deepEqual([blue.length, blue[0], blue.at(-1)], [400, 6100, 6499]); });
   check(`${side}: the record says how many`, () => assert.ok(r.record.entrances >= 3, JSON.stringify(r.record.entrances)));
+}
+// the same in a widget's shadow root, whose cards ask for the mouse themselves: two lie in the corner where the mouse is parked, across the edge of two pieces; one
+// more does and is made only when it comes into view. What fades or moves in is whole, and a layer that is really there stays
+html = `<!doctype html><title>x</title><style>body{margin:0;height:7200px;position:relative}</style><div id="w"></div><div id="l" style="position:absolute;top:5392px"></div><script>
+const css='<style>.c{position:absolute;left:0;width:200px;height:300px;background:#f00;pointer-events:auto}.o{position:absolute;inset:0;background:#0f0;opacity:0;transition:opacity .3s}.css:hover .o,.js.on .o{opacity:1}.fade{opacity:0;transition:opacity .4s}.fade.in{opacity:1}.up{overflow:hidden;background:none}.up i{display:block;height:300px;background:#f00}.up.in i{animation:up .6s .2s both}@keyframes up{from{transform:translateY(100%)}to{transform:none}}</style>';
+const card=(y,k,o='')=>'<div class="c '+k+'" style="top:'+y+'px"><i></i><b class="o" style="'+o+'"></b></div>';const r=w.attachShadow({mode:'open'});r.innerHTML=css+card(892,'css')+card(1792,'js')+card(2900,'fade')+card(3800,'up')+card(4500,'','opacity:1');
+const j=r.querySelector('.js');j.onmouseenter=()=>j.classList.add('on');j.onmouseleave=()=>j.classList.remove('on');const o=new IntersectionObserver((es)=>es.forEach((e)=>e.target.classList.toggle('in',e.isIntersecting)));r.querySelectorAll('.fade,.up').forEach((e)=>o.observe(e));
+new IntersectionObserver((es)=>{if(!es[0].isIntersecting)return;l.replaceChildren();const h=document.createElement('div');l.append(h);h.attachShadow({mode:'open'}).innerHTML=css+card(0,'css')}).observe(l)</script>`;
+for (const [side, args] of [['a live page', []], ['a page of ours', ['--still', '--build']]]) {
+  const r = await shot(...args); check(`${side}, a widget: captured`, () => assert.equal(r.code, 0, r.err)); if (r.code) continue; const rows = (y0, want) => { let k = 0; for (let y = y0; y < y0 + 300; y += 1) { const i = (y * r.img.width + 50) * 4; if (want.every((v, q) => Math.abs(r.img.data[i + q] - v) < 6)) k += 1; } return k; };
+  check(`${side}, a widget: no card across the edge of two pieces is in its mouse-over state, by style, by script, or made late`, () => assert.deepEqual([892, 1792, 5392].map((y) => rows(y, [255, 0, 0])), [300, 300, 300]));
+  check(`${side}, a widget: what fades in or moves in is whole`, () => assert.deepEqual([2900, 3800].map((y) => rows(y, [255, 0, 0])), [300, 300]));
+  check(`${side}, a widget: a layer that is there without the mouse stays in the picture`, () => assert.equal(rows(4500, [0, 255, 0]), 300));
 }
 // a slideshow whose clock is a script animation of 2.5 s (y 0, the bar under it), and words that wait for the end of one (y 200)
 for (const [how, tell] of [['onfinish', 'a.onfinish=f'], ['the finish event', "a.addEventListener('finish',f)"], ['finished', 'a.finished.then(f)']]) {
