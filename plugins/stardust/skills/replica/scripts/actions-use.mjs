@@ -197,7 +197,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // slides back: they end first, or their rows count as restless on every action
   const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); all.forEach((c, i) => { known.add(c.id); c.n = i + 1; });
   const shown = Object.values(rest.rows); const height = rest.state.height;
-  const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
+  const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y, w: x.w })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
   // the header first; what closes or lengthens the page last; a slider's way forward before its way back
   const late = (c) => (CLOSE.test(nameOf(c)) ? 2 : MORE.test(c.text) ? 1 : 0); const forward = (c) => Number(NEXT.test(c.says) && !c.off);
   for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) await useOne(c);

@@ -319,9 +319,21 @@ await check('a control seen on the live page only after another one was used: ou
   const live1 = [c('Search', { did: did({ appeared: [row('Find')] }) }), c('Send', { x: 300, late: true, unused: UNUSED.form })]; const open = (inside) => [c('Search', { did: did({ appeared: [row('Find')] }), inside })];
   assert.deepEqual(said(live1, open([c('Send', { x: 300, unused: UNUSED.form })]))[0], []); assert.match(said(live1, open([]))[0].join(), /"Send" missing/); assert.match(said([live1[0], { ...live1[1], late: undefined }], open([c('Send', { x: 300, unused: UNUSED.form })]))[0].join(), /"Send" missing/);
 });
-await check('a slider that starts on another slide here: a link of a slide our presses did not reach is on our page; one that is nowhere is missing', () => {
-  const arrow = (n) => c('Next', { x: 200, y: 800, did: did({ appeared: [row(`Bar ${n}`, { href: `http://a/${n}` })] }) }); const judge = (links) => compareActions(rec([arrow(1)]), rec([arrow(2)], { words: ['Bar 1'], links }), { place }).problems.map((p) => p.what);
-  assert.deepEqual(judge([{ t: 'Bar 1', href: 'http://b/1' }]), []); assert.deepEqual(judge([]), ['links missing']);
+await check('a slider that starts on another slide here: a link that stands in it before any press is on our page; one elsewhere, beside the page or nowhere is missing', () => {
+  const arrow = (n) => c('Next', { x: 200, y: 800, h: 40, did: did({ appeared: [row(`Bar ${n}`, { href: `http://a/${n}`, y: 900 })] }) }); const judge = (link) => compareActions(rec([arrow(1)]), rec([arrow(2)], { words: ['Bar 1'], links: link ? [{ t: 'Bar 1', href: 'http://b/1', x: 1292, y: 890, w: 300, ...link }] : [] }), { place, width: 1440 }).problems.map((p) => p.what);
+  assert.deepEqual(judge({}), [], 'half in view'); assert.deepEqual(judge({ x: -200 }), []); for (const l of [null, { y: 3000 }, { y: 100 }, { x: 1500 }, { x: -320 }]) assert.deepEqual(judge(l), ['links missing'], JSON.stringify(l));
+});
+await check('what the header had opened stands on the live page as controls of the page: ours shows it where our header was used, on this page or an earlier one', () => {
+  const at = { at: 'header', late: true, y: 30, h: 44 }; const theirs = [c('Tab'), c('Search', { at: 'header', x: 335, y: 74, unused: UNUSED.header }), c('Submit', { ...at, kind: 'send', x: 32, unused: UNUSED.form }), c('', { ...at, kind: 'field', x: 155, unused: UNUSED.form }), c('Cancel', { ...at, x: 319, did: did({ appeared: [row('Shop')] }) })];
+  const shows = [row('Find a product', { k: 'field', y: 8, h: 44 }), row('', { k: 'img', y: 20, h: 20 }), row('Cancel', { y: 20, h: 20 })]; const search = (more) => rec([c('Search', { at: 'header', x: 335, y: 74, ...more })]);
+  const here = rec([c('Tab'), c('Search', { at: 'header', x: 335, y: 74, unused: UNUSED.header })], { header: { key: 'k', same: 'home' } }); const missing = (header, live = theirs) => compareActions(rec(live), here, { place, header }).problems.map((p) => `${p.control} ${p.what}`);
+  assert.deepEqual(missing(search({ did: did({ appeared: shows }) })), []); assert.deepEqual(missing(search({ did: did({ appeared: [row('x')] }), inside: [c('Submit', { kind: 'send', x: 32 }), c('', { kind: 'field', x: 155 }), c('Cancel', { x: 319, did: did({ appeared: [row('Shop')] }) })] })), []);
+  assert.equal(missing(null).length, 3, 'our header was used nowhere'); assert.equal(missing(search({ did: did({ none: true, appeared: [] }) })).length, 3, 'it opens nothing'); assert.deepEqual(missing(search({ did: did({ appeared: shows.slice(1) }) })), ['Submit missing', '(field at 155, 30) missing'], 'a search without a field');
+  assert.equal(missing(search({ did: did({ appeared: shows }) }), theirs.map((x) => ({ ...x, at: x.late ? 'page' : x.at }))).length, 3, 'not of the header'); assert.equal(missing(search({ did: did({ appeared: shows }) }), theirs.map((x) => ({ ...x, late: undefined }))).length, 3, 'there from the start');
+});
+await check('a dot that is out of reach here cannot be used: that is its reason, not time', () => {
+  const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`)] }) }); const r = compareActions(rec([1, 2, 3].map((n) => dot(n, shows(n)))), rec([dot(1, shows(1)), dot(2, { unused: UNUSED.reach }), dot(3, shows(3))], { words: ['Story 1 2 3'] }), { place }).problems;
+  assert.deepEqual(r.map((p) => [p.control[0], p.what, p.detail, !!p.time]), [['Page 2', 'cannot be used', UNUSED.reach, false]]);
 });
 await check('dots ours had no time for: neither a fault nor a pass, also with every word in the page; a dead one at the end is found where it was pressed again', () => {
   const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`)] }) }); const time = { unused: UNUSED.time }; const none = (sure) => ({ did: did({ none: true, ...(sure ? { sure } : {}) }) });

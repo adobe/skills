@@ -107,9 +107,9 @@ const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return
 
 /**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
- * openedArea, or null: the pictures are not compared. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
+ * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
-export function compareActions(live, build, { place, eyes = null }) {
+export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity }) {
   const problems = []; const notes = []; let compared = 0;
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
   const addresses = (rows, spell) => new Set(rows.filter((r) => r.href).map((r) => spell(r.href)));
@@ -159,7 +159,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
-    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e && b.unused === UNUSED.time) { slider.open += 1; return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
+    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else say('cannot be used', b.unused); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
       if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
@@ -186,10 +186,20 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
+  // what our header opens, on this page or on the one it was used on: the controls in it, and what else it showed. An opening that changed as much as it
+  // showed is not looked into (actions-use), its rows are all that is known of it
+  const heads = [...build.controls, ...(header ? header.controls.filter((c) => c.at === 'header') : [])]; const insides = inner(heads); const rowsOf = heads.filter((c) => c.at === 'header' && c.did && !c.did.none).map((c) => c.did.appeared);
+  const inHeader = (l) => l.late && l.at === 'header' && rowsOf.some((rows) => {
+    const field = (r) => r.k === 'field'; const name = words(nameOf(l)).join(' '); if (l.kind === 'field') return rows.some((r) => field(r) && (!name || !words(r.t).length || overlap(r.t, nameOf(l)) > 0.5));
+    if (l.kind === 'send') return rows.some((r) => field(r) && rows.some((q) => q.k === 'img' && Math.abs(q.y + q.h / 2 - r.y - r.h / 2) < 30)); // the picture that sends it
+    return !!name && rows.some((r) => words(r.t).join(' ') === name);
+  });
   const level = (Ls, Bs, way, near, over) => {
-    const { got } = pairs(Ls, Bs); const under = way.length ? [] : inner(Bs); Ls.forEach((l, i) => {
+    const { got } = pairs(Ls, Bs); const under = way.length ? [] : insides; Ls.forEach((l, i) => {
       // seen on the live page only after another control was used, whichever that was: ours may have been recorded inside the one that opens it
       const b = got.has(i) ? Bs[got.get(i)] : l.late && under.length && pairs([l], under).got.has(0) ? under[pairs([l], under).got.get(0)] : null;
+      // the header stayed open on the live page after it was used: what it had opened stands there as controls of the page
+      if (!b && !way.length && inHeader(l)) { compared += 1; return; }
       const n = problems.length; one(l, b, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near, over); if (!way.length && l.at === 'header') problems.slice(n).forEach((p) => { p.header = true; });
     }); return got;
   };
@@ -206,8 +216,11 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`, { time: true }); continue; } // what those bring is neither missing nor there
     const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
     const missing = said(there).filter((w) => !known.has(w)); const other = new Set(said(there));
-    // our page has the link, in a slide that our presses did not reach: the two sides may start on different slides
-    const have = new Set([...addresses(here, B), ...(build.links || []).map((x) => B(x.href))]); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x));
+    // our page shows the link in this slider before any press: the two sides may start on different slides, or with another arrow. Where the slider is: at its
+    // steps and at what they bring, on both sides; the live page's by as much lower or higher as the first step is here
+    const [[l0, b0]] = mine; const placed = [...mine.map(([, b]) => ({ y: b.y, h: b.h || 0 })), ...here, ...there.map((r) => ({ ...r, y: r.y + b0.y - l0.y }))].filter((r) => Number.isFinite(r.y)); const top = Math.min(...placed.map((r) => r.y)); const foot = Math.max(...placed.map((r) => r.y + (r.h || 0)));
+    const rests = (build.links || []).filter((x) => x.y >= top - 20 && x.y <= foot + 20 && x.x < width && x.x + (x.w || 1) > 0);
+    const have = new Set([...addresses(here, B), ...rests.map((x) => B(x.href))]); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x));
     if (missing.length > 1) say('words missing', some(missing, 14), { of: missing, instead: said(here).filter((w) => !other.has(w)).length });
     if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...have].filter((x) => !asked.has(x)).length });
   }

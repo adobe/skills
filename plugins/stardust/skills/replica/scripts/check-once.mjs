@@ -913,7 +913,7 @@ async function judgeActions(o, slug, w, old, why = null) {
   if (shared) { const k = `${on} ${w}`; judged.set(k, await judgeActions(o, on, w, judged.get(k))); header = headerOnce(judged.get(k).problems || [], on); }
   const without = shared || (here.header.same && there); const ours = without ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (without ? withoutHeader(r) : withHeader(r, live.owner));
   const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const place = (href, side) => linkKey(href, side === 'live' ? live.first.url : here.url, own);
-  const how = { place, eyes: await pictureEyes() }; const a = compareActions(known(live.first), ours, how);
+  const how = { place, eyes: await pictureEyes(), width: w, header: here.header.same ? menus || menusOf(o, here, w).record : null }; const a = compareActions(known(live.first), ours, how);
   if (live.second && a.problems.length) { const all = a.problems; a.problems = bothSay(all, compareActions(live.second, ours, how).problems, live.second); a.notes.push(...livesOwn(all, a.problems)); }
   return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
 }
