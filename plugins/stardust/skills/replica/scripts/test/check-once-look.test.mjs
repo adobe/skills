@@ -23,6 +23,10 @@ try {
     const at = (right, x) => look(`.b{width:100px;margin-right:${right}px;margin-left:${x}px}p{width:100px}`, TWO); const same = await at(0, 9); assert.equal(await at(50, 9), same, 'nothing stands to its right'); assert.notEqual(await at(0, 10), same);
     const sign = (m) => look(`.b::before{content:"x";float:left;margin-top:${m}px}p{width:100px;height:60px}`, TWO); assert.notEqual(await sign(4), await sign(5));
   });
+  await check('a change of colour that is still on its way is drawn as it ends: the look is the one of the page at rest', async () => {
+    const css = 'p{color:#111;transition:color 5s}p.on{color:#c00}'; const rest = await look(css, '<p>Words</p>'); const back = () => p.evaluate(async () => { const e = document.querySelector('p'); const f = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); await f(); e.className = 'on'; await f(); e.getAnimations().forEach((a) => a.finish()); e.className = ''; await f(); e.removeAttribute('class'); });
+    assert.equal(await look(css, '<p>Words</p>', back), rest); assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('p')).color), 'rgb(17, 17, 17)');
+  });
   await check('@font-face: the families in another order are the same look; two rules of one family in another order are not', async () => {
     const [a, b] = [face('A', FILE), face('B', LOCAL)]; assert.equal(await look(a + b, T('A')), await look(b + a, T('A')));
     const [c, d] = [face('A', FILE), face('A', LOCAL)]; const one = await look(c + d, T('A')); const w = () => p.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); return r.getBoundingClientRect().width; }); const first = await w();

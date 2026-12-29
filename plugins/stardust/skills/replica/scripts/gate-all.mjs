@@ -351,7 +351,7 @@ Verdict = pixel criterion AND |Δh| ≤ height-tol × origin height AND clipped 
   tolerance: …"), counted in totals.offsetsWithinTolerance. gate.sh and --stage prototype keep the strict bound.
   Origin = the page's frozen reference (reference.mjs: primed, noise floor measured): the archetype gate dir's
   (gates/<slug>-<width>/), else one frozen once into the page's dir and reused; its self-varying rows are masked and
-  the row records noiseFloor and variableRows (--compare-queue: for check-once.mjs, which gives its browser place back at "captured <slug>"; comparisons of the project then share two places; --ref-captures <n>: reference.mjs --captures; --ref-actions: its --actions; --tint <dE>, --spots: pixel-compare's; --still: stitch-shot's, for the build side; a spot fails
+  the row records noiseFloor and variableRows (--compare-queue: for check-once.mjs, which gives its browser place back at "captured <slug>"; comparisons of the project then share two places; --ref-captures <n>: reference.mjs --captures; --ref-actions: its --actions; --tint <dE>, --spots: pixel-compare's; --still, --read: stitch-shot's, for the build side; a spot fails
   the pixel criterion). A source that changed (exit 8 of the origin capture) is an error
   row, SOURCE CHANGED: <url> now <final URL | HTTP n>, with no crawl shot in its place. An UNSTABLE reference is an
   error row — reference-unstable: <line> — never a FAIL or a pass: pin the page's state (--consent / --dismiss /
@@ -447,7 +447,7 @@ export function parseArgs(argv) {
     else if (a === '--skip-existing') o.skip = true; else if (a === '--recapture-eds') o.recaptureEds = true; else if (a === '--recapture-origin') o.recaptureOrigin = true;
     else if (a === '--eds-host') o.edsHost = hostOrigin(v()); else if (a === '--blocked') o.blocked = new RegExp(v()); else if (a === '--try-blocked') o.tryBlocked = true; else if (a === '--crawl-shots') o.crawlShots = v();
     else if (a === '--origin-concurrency') o.oc = Number(v()); else if (a === '--eds-concurrency') o.ec = Number(v()); else if (a === '--probe-concurrency') o.pc = Number(v());
-    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--tint') o.tint = Number(v()); else if (a === '--still') o.still = true; else if (a === '--spots') o.spots = true; else if (a === '--compare-queue') o.compareQueue = true; else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--ref-actions') o.refActions = true; else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
+    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--tint') o.tint = Number(v()); else if (a === '--still') o.still = true; else if (a === '--read') o.read = true; else if (a === '--spots') o.spots = true; else if (a === '--compare-queue') o.compareQueue = true; else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--ref-actions') o.refActions = true; else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
     else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
@@ -869,6 +869,8 @@ const readJsonSafe = (p) => { try { return readJson(p); } catch { return null; }
 // asymmetric diff. A live.png copied from the frozen baseline (live.json origin "baseline") has no capture record;
 // baseline.json's fixedLayers decides. → true when the capture must be retaken.
 export const captureRecordOf = (png) => `${png.replace(/\.png$/i, '')}.capture.json`;
+/** What a page of ours said in the load that took this picture (--read, stitch-shot's), for check-once.mjs. */
+export const readOf = (png) => `${png.replace(/\.png$/i, '')}.read.json`;
 // `hold` (the timer hold the run captures this page under: ms, or null) joins the rule: a capture taken under another
 // hold — none against one, or another threshold — is retaken too (record.timers.hold; stitch-shot --hold-timers).
 // staleReason → null (reusable) | the words for the log line; staleCapture → true when the capture must be retaken.
@@ -1322,7 +1324,7 @@ async function main() {
   const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail), tail.includes('--still') ? { timeoutMs: STILL_LIMIT_MS } : {})); };
   // Before a side is captured again its previous PNG, record and diff go: a capture that fails leaves no picture, so
   // the row is a missing capture (an error, no percentage) — never a diff of the old PNG against the other side.
-  const forgetCapture = (d, out) => { for (const f of [out, captureRecordOf(out), join(d, 'diff.png')]) rmSync(f, { force: true }); };
+  const forgetCapture = (d, out) => { for (const f of [out, captureRecordOf(out), readOf(out), join(d, 'diff.png')]) rmSync(f, { force: true }); };
 
   // The page's frozen reference (header § ORIGIN). usable(dir): stitch-shot's `baseline <dir>` — the one definition
   // of a usable frozen baseline, no browser. fromReference: origin.png = its copy, the capture record from baseline.json
@@ -1443,7 +1445,7 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const follows = refFor(p, 'follows'); const broken = refFor(p, 'broken'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : []), ...(follows ? ['--follows', follows] : []), ...(broken && brokenIn(broken).length ? ['--broken', broken] : [])], optsFor(p));
+    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const follows = refFor(p, 'follows'); const broken = refFor(p, 'broken'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : []), ...(follows ? ['--follows', follows] : []), ...(broken && brokenIn(broken).length ? ['--broken', broken] : []), ...(opts.read ? ['--read', readOf(out)] : [])], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
     const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);

@@ -106,6 +106,8 @@ A film that plays by itself is a plain area in the picture; the film (address, f
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
   has now, and any other is not judged.
+What a page says (texts, links, names, what is cut) is read in the load that takes its picture, and once more in a load
+  of its own only where a text of the live page is not there. Its actions are used in a load of their own.
 A page that passed is loaded again when its code, content or host changed. Its picture stands only when it draws exactly
   what passed: every box, style, text, image and font. Its actions are used once it passes without them at every width, or fails a second time (the home page: from its first check on), and again
   when its document, a fragment, a script, a block's style or the host changed. When only styles/ changed since a page passed they
@@ -785,7 +787,7 @@ export function lookInPage(refused = []) {
   const add = (t) => { const x = plain(t); for (let i = 0; i < x.length; i += 1) { const c = x.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ 31, 2654435761); b = Math.imul(b ^ 37, 1597334677); };
   const box = (r) => [r.x + scrollX, r.y + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(' ');
   const all = (cs) => names.map((n) => cs.getPropertyValue(n)).join(';');
-  for (const m of document.getAnimations()) { try { m.pause(); m.currentTime = 0; } catch { /* not ours to stop */ } }
+  for (const m of document.getAnimations()) { try { if (m.constructor.name === 'CSSTransition') m.finish(); else { m.pause(); m.currentTime = 0; } } /* a change of colour on its way, after a note was closed over a link: drawn as it ends */ catch { /* not ours to stop */ } }
   let canvas = false; const range = document.createRange(); const placed = names.filter((n) => !n.startsWith('margin-')); const texts = new Set(); // the font lists in use
   const walk = (node) => {
     for (const n of node.childNodes) {
@@ -830,22 +832,53 @@ const strollInPage = async (limit) => {
   for (let y = 0; y < document.documentElement.scrollHeight && y < 60000 && performance.now() < end; y += 600) { to(y); await new Promise((r) => { setTimeout(r, 130); }); }
   to(0);
 };
+/** What a page of ours asks its own host for, from its first request on: scripts and styles (`code`), fragments (`parts`), what was `refused`; and the pictures and fonts that are still `coming`. */
+export function watchOwn(page, url) {
+  const refused = new Set(); const parts = new Set(); const code = new Set(); const coming = new Set(); const own = new URL(url).host;
+  const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
+  const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
+  page.on('request', (q) => { const f = file(q.url()); if (f) code.add(f); const x = new URL(q.url()); if (x.host === own && x.pathname.endsWith('.plain.html')) parts.add(`content${decodeURIComponent(x.pathname).replace(/\.plain\.html$/, '.html')}`); });
+  page.on('response', (r) => { if (r.status() >= 400) bad(r.url(), r.status()); }); page.on('requestfailed', (r) => bad(r.url(), 'failed'));
+  // asked for by the page itself and not here yet. A lazy picture nobody has scrolled to is not asked for; those of a film's or map's frame are its own
+  const mine = (q) => { try { return /^(image|font)$/.test(q.resourceType()) && q.frame() === page.mainFrame(); } catch { return false; } };
+  page.on('request', (q) => { if (mine(q)) coming.add(q); }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => coming.delete(q));
+  return { refused, parts, code, coming, file };
+}
+const comingNow = ({ coming }) => [...coming].map((q) => q.url().replace(/[?#].*/, '').slice(-80)).sort();
+/** What the page says as it stands: words, links, names, what sticks out, what is cut. The same questions in a load of its own (readPage) and beside its picture (readBeside). */
+async function sayPage(page, asks, { code }, { res, late = [] }) {
+  const said = await page.evaluate(withAnswers(shownInPage));
+  const seen = await page.evaluate(() => {
+    const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+    // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
+    const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
+    const out = overflow ? [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !clipped(e); }) : [];
+    const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
+    return { overflow, wide };
+  });
+  const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
+  const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null; const blocks = smoothing ? await page.evaluate(searchDataInPage).catch(() => null) : null; const marks = smoothing ? await page.evaluate(marksInPage).catch(() => null) : null;
+  return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), ...(blocks ? { data: kindsIn(blocks) } : {}), ...(marks != null ? { marks } : {}), code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
+}
+/**
+ * Reads a page of ours in the load that takes its picture (stitch-shot.mjs --read), as the live page's words were read in the load of its picture: right
+ * after it, in the same state, without a scroll or a wait of its own. Called before the page is asked for → (answer) => the read, or { error }.
+ */
+export async function readBeside(page, url) {
+  const own = watchOwn(page, url); const { asks } = await questions();
+  return async (res) => { try { return { ...await sayPage(page, asks, own, { res, late: comingNow(own) }), parts: [...own.parts], refused: [...own.refused].sort() }; } catch (e) { return { error: last(e.message.split('\n')[0]) }; } };
+}
+/** The look of that page, once nobody needs its picture any more: it moves as little as in a load of its own (readPage), so that the two can be compared. */
+export const lookBeside = async (page, refused) => { await page.emulateMedia({ reducedMotion: 'reduce' }); await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })); return page.evaluate(lookInPage, refused).catch(() => null); };
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto, uncountedScript }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null, first = [], locale = 'en-US' } = {}) {
+export async function readPage({ newContext, newPage, goto, uncountedScript }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, tidy = null, clock = null, first = [], locale = 'en-US' } = {}) {
   const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', locale, ...clockZone(clock) }); // in the language of its picture and of the live record, not in this machine's: a page can show other boxes for another one
   try {
     const { timerHoldScript, stillScript, untilStill, watchRequests } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
     await ctx.addInitScript({ content: `${uncountedScript(url)}${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` });
-    const page = await newPage(ctx); const net = lacks && watchRequests(page); const refused = new Set(); const parts = new Set(); const own = new URL(url).host;
-    const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
-    const code = new Set(); const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
-    page.on('request', (q) => { const f = file(q.url()); if (f) code.add(f); const x = new URL(q.url()); if (x.host === own && x.pathname.endsWith('.plain.html')) parts.add(`content${decodeURIComponent(x.pathname).replace(/\.plain\.html$/, '.html')}`); });
+    const page = await newPage(ctx); const net = lacks && watchRequests(page); const own = watchOwn(page, url); const { code, parts, coming, file } = own;
     if (newer.length) await page.route((u) => newer.includes(file(u.href)), (route) => { const f = file(route.request().url()); return route.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' }); });
-    page.on('response', (r) => { if (r.status() >= 400) bad(r.url(), r.status()); }); page.on('requestfailed', (r) => bad(r.url(), 'failed'));
-    // asked for by the page itself and not here yet. A lazy picture nobody has scrolled to is not asked for; those of a film's or map's frame are its own
-    const coming = new Set(); const mine = (q) => { try { return /^(image|font)$/.test(q.resourceType()) && q.frame() === page.mainFrame(); } catch { return false; } };
-    page.on('request', (q) => { if (mine(q)) coming.add(q); }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => coming.delete(q));
     const drawn = async () => { // → the addresses that have not come within PICTURES_MS
       const end = Date.now() + Math.min(PICTURES_MS, limitMs - (Date.now() - begun) - 5000);
       let still = 0; while (Date.now() < end) {
@@ -853,7 +886,7 @@ export async function readPage({ newContext, newPage, goto, uncountedScript }, b
         const open = await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => { const l = [...document.images].filter((e) => !e.complete && e.checkVisibility()); for (const e of l) if (e.loading === 'lazy') e.loading = 'eager'; r(l.length); })); }));
         still = open || coming.size ? 0 : still + 1; if (still > 1) break; await new Promise((r) => { setTimeout(r, 50); });
       }
-      return [...coming].map((q) => q.url().replace(/[?#].*/, '').slice(-80)).sort();
+      return comingNow(own);
     };
     const res = await goto(page, url, { waitUntil: 'load', timeout: limitMs + 5000 });
     if (res && res.status() >= 400) return { error: `build answered ${res.status()}` };
@@ -866,21 +899,7 @@ export async function readPage({ newContext, newPage, goto, uncountedScript }, b
       let prev = sig(); let still = 0;
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
-    const take = async () => {
-      const late = await drawn(); const said = await page.evaluate(withAnswers(shownInPage));
-      const seen = await page.evaluate(() => {
-        const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
-        // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
-        const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
-        const out = overflow ? [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !clipped(e); }) : [];
-        const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
-        return { overflow, wide };
-      });
-      const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
-      const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-      const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null; const blocks = smoothing ? await page.evaluate(searchDataInPage).catch(() => null) : null; const marks = smoothing ? await page.evaluate(marksInPage).catch(() => null) : null;
-      return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), ...(blocks ? { data: kindsIn(blocks) } : {}), ...(marks != null ? { marks } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
-    };
+    const take = async () => { const late = await drawn(); const said = await sayPage(page, asks, own, { res, late }); if (tidy) await tidy(page).catch(() => {}); tidy = null; return { ...said, look: await page.evaluate(lookInPage, [...own.refused].sort()).catch(() => null) }; };
     let read = await take(); const lacked = lacks ? lacks(read) : [];
     if (lacked.length) {
       const room = () => limitMs - (Date.now() - begun) - 5000; await page.evaluate(strollInPage, Math.max(0, Math.min(ARRIVE_MS, room())));
@@ -893,15 +912,21 @@ export async function readPage({ newContext, newPage, goto, uncountedScript }, b
 
 /** What a read asks the page: its visible items (content-presence) and every text that is cut (clip-probe). From the diff scripts' functions. */
 export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPage, morePrelude, MAX_FINDINGS }) => `({ items: ${inPage(presenceInventoryInPage, {}, morePrelude())}.items, cuts: ${inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude())}.findings.filter((f) => /^TEXT/.test(f.kind)) })`;
+/** What a read of ours asks: the diff scripts' own functions, the ones the live side was asked with. */
+async function questions() {
+  const { diffDir } = await siblings();
+  const [{ presenceInventoryInPage }, clip, { DEFAULT_PATHS, snapshot }, { smoothingInPage }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs'), join(diffDir, 'live-snapshot-capture.mjs')].map((f) => import(pathToFileURL(f).href)));
+  return { asks: { inventory: readScript({ presenceInventoryInPage, ...clip }), smoothing: smoothingInPage }, DEFAULT_PATHS, snapshot };
+}
 /** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
-export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null, clock = null, first = [], locale } = {}) {
+export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null, tidy = null, clock = null, first = [], locale } = {}) {
   const LATE = { late: true }; const STOPPED = { error: 'the page stopped answering' };
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     const gone = n === 1 && (r.error || (r.used || {}).error) && browser.isConnected && !browser.isConnected(); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
@@ -1203,19 +1228,23 @@ async function checkNow(o) {
   if (left.length) { console.log(`left out, neither passed nor failed: ${[...new Set(left.map((x) => x.why))].map((why) => `${some(left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`); log(o, 'left out', { pages: left }); }
   const pageFile = (slug) => join(out, 'pages', `${slug}.json`);
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
-  const { diffDir } = await siblings();
-  const [{ presenceInventoryInPage }, clip, { DEFAULT_PATHS, snapshot }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs')].map((f) => import(pathToFileURL(f).href)));
-  const { smoothingInPage } = await import(pathToFileURL(join(diffDir, 'live-snapshot-capture.mjs')).href); const asks = { inventory: readScript({ presenceInventoryInPage, ...clip }), smoothing: smoothingInPage };
+  const { asks, DEFAULT_PATHS, snapshot } = await questions();
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
+  const fullLook = (look) => (look ? `${look}-${named}-${READ_WAY}` : null);
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const lacksOf = (slug, w) => { const live = liveSide(o, slug, w); const but = readJson(join(out, 'text-allow.json'), {})[slug]; return live && ((read) => { const t = textRead(live, read, but); return [...t.missing, ...t.content.filter((x) => /^(words|link|alt)$/.test(x.kind))].map((x) => `${x.kind} ${x.text}`); }); };
+  /** Closes on our page what was closed on the live one (closedNotes), after its words are read: its picture is taken without it, its look is that picture's, and its actions are used without it. */
+  const tidyOf = (slug, w) => {
+    if (o.pass.includes('--no-dismiss')) return null; const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); }; const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null;
+    return (page) => front.dismissOverlays(page, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false });
+  };
   const load = async (browser, slug, url, w, newer, use = null) => { // at the hour of its live picture (capture-clock.mjs)
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), tidy: tidyOf(slug, w), use: use && ((page, read, files) => use(page, read, files, fullLook(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived });
-    return { ...r, look: full(r.look) };
+    return { ...r, look: fullLook(r.look) };
   };
   // the actions of a page are used again when what they are made of changed: its document, the fragments, scripts and styles it loads, the host
   const sum = (f) => gateAll.fileDigest(f) || 'not here'; const made = (build, doc, files) => ({ build, doc, files: Object.fromEntries(files.map((f) => [f, sum(f)])), key: gateAll.digest([ACTIONS_VERSION, build, doc, files.map((f) => [f, sum(f)])]) });
@@ -1246,8 +1275,6 @@ async function checkNow(o) {
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 3 * ACTION_LIMIT_MS + 60000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
-        if (!o.pass.includes('--no-dismiss')) { const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null; await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false }); }
         const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
@@ -1366,7 +1393,7 @@ async function checkNow(o) {
   const shots = lanes(o.browsers + AHEAD); const failures = []; let reads = 0; let kept = 0;
   // `captured()` is called when the picture is on disk: what follows is the comparison, which needs no browser
   const pictures = async (w, slugs, captured = () => {}) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--still', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--compare-queue', ...(wants(w) ? ['--ref-actions'] : []), '--max-browsers', '1', '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--still', '--read', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--compare-queue', ...(wants(w) ? ['--ref-actions'] : []), '--max-browsers', '1', '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     const r = await run('node', [...args, '--only', slugs.join(',')], { heard: (t) => { if (/^captured /m.test(t)) captured(); } });
@@ -1379,6 +1406,12 @@ async function checkNow(o) {
   const rowsOf = new Map([...chosen.keys()].map((s) => [s, {}]));
   // the recorded passes first, one job a width: they open no browser
   await Promise.all(o.widths.map((w) => { const l = [...chosen.keys()].filter((s) => same.has(`${s} ${w}`)); return l.length ? lane(() => browse(o, null, async () => { for (const [s, row] of await pictures(w, l)) rowsOf.get(s)[w] = row; })) : null; }));
+
+  /** What our page said in the load that took its picture (stitch-shot.mjs --read). null: it is read in a load of its own, which the log says: it could not be read there, or lacks a text of the live page (a widget can still be on its way: readPage waits for it). */
+  const saidThere = (slug, w) => {
+    const r = readJson(join(tableDir(o, w), slug, 'eds.read.json')); const lacks = r && !r.error ? lacksOf(slug, w)(r) : []; const why = !r ? 'no read beside its picture' : r.error || (lacks.length ? `${lacks.length} text(s) not there` : null);
+    log(o, 'read', { slug, width: w, ...(why ? { alone: why } : { beside: true }) }); return why ? null : { ...r, look: fullLook(r.look) };
+  };
 
   // `prev` = the page's record from before this check, `got` = what was read of it, `again` = after the second looks.
   // → the widths whose failure waits for its second look: the page is not judged then
@@ -1396,6 +1429,7 @@ async function checkNow(o) {
     // one browser reads the build page at every width that needs it: overflow and text
     const toRead = o.widths.filter((w) => !got[w] && !reuse(w) && rows[w] && !(rows[w].error && rows[w].pct == null));
     for (const w of toRead) if (stands.has(`${slug} ${w}`)) got[w] = stands.get(`${slug} ${w}`); else if (!liveSide(o, slug, w)) got[w] = { error: 'no live snapshot (reference.mjs freeze)' };
+    for (const w of toRead) if (!got[w]) got[w] = saidThere(slug, w); // in the state of its picture, as the live page was read
     const open = toRead.filter((w) => !got[w]);
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
@@ -1479,7 +1513,7 @@ async function checkNow(o) {
       // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
       // before the fix (a passed page keeps only its record, which is its reuse key)
       const d = join(tableDir(o, w), slug);
-      if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
+      if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'eds.read.json', 'diff.png']) rmSync(join(d, f), { force: true });
       const what = { step: 'picture', slug, width: w, ...(takes > 1 ? { alone: true } : {}) }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); await new Promise((free) => { row = pictures(w, [slug], free).finally(free); });
         if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }, takes); // a recorded pass that still holds takes no picture
     }); rowsOf.get(slug)[w] = (await row).get(slug); })));
@@ -1709,7 +1743,7 @@ async function recheck(o) {
   if (!ref) throw new Error(`no live reference for ${o.slug} at ${w}: check-once.mjs freeze --only ${o.slug}`);
   const R = await import(pathToFileURL(join(HERE, 'reference.mjs')).href);
   const { dir, base } = ref; const log = readJson(join(dir, 'rechecks.json'), []); const visits = log.filter((x) => !x.kept); const compare2 = R.realDeps.compare; const round = roundsOf(page);
-  const clear = () => { const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png', FAILING]) rmSync(join(t, n), { force: true }); };
+  const clear = () => { const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'eds.read.json', 'diff.png', FAILING]) rmSync(join(t, n), { force: true }); };
   // a load that is here already, first: it costs the live site nothing
   for (const state of ref.states) if (await rightAgainst(o, r, base, state)) {
     const d = swap(dir, state, compare2); writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: 'state', kept: true, round, other: d }]); clear(); logStep(o, 'other state', { slug: o.slug, width: w, kept: true });

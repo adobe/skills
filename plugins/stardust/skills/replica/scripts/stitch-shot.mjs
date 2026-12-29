@@ -255,6 +255,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     stand here: stands [{ name, why }] in the record (capture-follow.mjs). With --settle only
   --broken <file>   a page of ours: the pictures that are broken on the live page itself (broken in this baseline.json). Where a
                     loaded picture of ours stands in the place of one: leaves [{ src, x, yA, yB, w, h, share }] (capture-broken.mjs)
+  --read <file>     a page of ours: what it says (words, links, names, what is cut), read right after the picture in this very load, as
+                    --snapshot reads the live page, for check-once.mjs. { error } where it could not be read
   --hold-first <file>  the delays in timers.turns of this baseline.json are held from their first timeout on
   --hold-min <ms>   a higher threshold for the hold; implies --hold-timers (default 2000, which is also the floor:
                     below it are the timers pages render with, and the capture's own in-page waits)
@@ -341,6 +343,7 @@ export function parseArgs(argv) {
     else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--build') { opts.build = true; }
     else if (a === '--notes') { const f = rest[i += 1]; if (!f) throw new UsageError('--notes needs <baseline.json>'); opts.notes = closedNotesIn(f); }
+    else if (a === '--read') { opts.read = rest[i += 1]; if (!opts.read) throw new UsageError('--read needs <file>'); }
     else if (a === '--follows') { const f = rest[i += 1]; if (!f) throw new UsageError('--follows needs <baseline.json>'); opts.follows = followsIn(f); }
     else if (a === '--broken') { const f = rest[i += 1]; if (!f) throw new UsageError('--broken needs <baseline.json>'); opts.places = brokenIn(f); }
     else if (a === '--hold-first') { const f = rest[i += 1]; if (!f) throw new UsageError('--hold-first needs <baseline.json>'); opts.turns = turnsIn(f); opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
@@ -359,6 +362,7 @@ export function parseArgs(argv) {
   if (!url || !out) { throw new UsageError('need <url> and <out.png>'); }
   if (opts.wait == null) opts.wait = opts.settle ? 3000 : 1200;
   if (opts.still && !(opts.build && opts.settle)) throw new UsageError('--still needs --build and --settle: only a page of ours says when it is ready');
+  if (opts.read && !opts.build) throw new UsageError('--read needs --build: the live page is read with --snapshot');
   if (opts.build && opts.expectUrl) throw new UsageError('--build compares no landing: drop --expect-url');
   if (opts.menus && !(opts.actions && opts.page)) throw new UsageError('--menus needs --actions and --page: whose menus are recorded?');
   return { url, out, opts };
@@ -1228,6 +1232,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // solveWindow only under --headed: headless clearance never lands, and
     // the solve loop would spend the Akamai block budget (1 hit vs up to 4).
     const expectUrl = expectUrlFor(url, opts);
+    const reader = opts.read ? await import('./check-once.mjs') : null; const words = reader && await reader.readBeside(page, url); // it listens from the first request on
     const seconds = {}; let since = started; const step = (n) => { const t = Date.now(); seconds[n] = Math.round((t - since) / 100) / 10; since = t; }; step('browser'); // where a picture's time goes: the capture record keeps it
     const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
     // --snapshot: the served HTML, read now (the drift check hashes the same text later)
@@ -1464,6 +1469,12 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.freezeBaseline) {
       writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
+    }
+    // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
+    if (words) {
+      await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo(0, 0)); await page.evaluate(layerPassScript(0));
+      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); }
+      writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
     let snapshot = null;
