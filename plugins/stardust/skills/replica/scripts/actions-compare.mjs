@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 8; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 9; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -45,15 +45,17 @@ export function pairs(L, B) {
   const number = (c) => (/\b(slide|carousel|page|item)\b/i.test(c.says) ? Number((c.says.match(/\d+/) || [0])[0]) : 0); const numbers = (l, b) => number(l) && number(b);
   const alike = (l, b) => (numbers(l, b) ? Number(number(l) === number(b)) : l.text && l.text === b.text ? 1 : l.text && b.text ? overlap(l.text, b.text) : Math.max(overlap(l.says, b.says), overlap(nameOf(l), nameOf(b))));
   const once = (list, c) => list.filter((o) => nameOf(o) === nameOf(c)).length === 1;
-  each((l, b) => { const w = alike(l, b); return w > 0.6 && once(L, l) && once(B, b) ? w + (l.at === b.at ? 0.5 : 0) + (b.did ? 0.1 : 0) : 0; });
+  // names can differ in capitals only ("More about us", "More About Us"): the very same name goes first, then the one that leads to the same chapter
+  const same = (l, b) => (nameOf(l) && nameOf(l) === nameOf(b) ? 1 : 0) + (l.to && l.to === b.to ? 0.7 : 0);
+  each((l, b) => { const w = alike(l, b); return w > 0.6 && once(L, l) && once(B, b) ? w + same(l, b) + (l.at === b.at ? 0.5 : 0) + (b.did ? 0.1 : 0) : 0; });
   const shift = L.map((l) => { let best = null; got.forEach((j, i) => { const d = Math.abs(L[i].y - l.y) + (L[i].at === l.at ? 0 : 1e5); if (!best || d < best.d) best = { d, y: B[j].y - L[i].y }; }); return best ? best.y : 0; });
   const apart = (l, b, i) => { // null: too far to be the same one
     const both = Math.min(l.x + l.w / 2, b.x + b.w / 2) - Math.max(l.x - l.w / 2, b.x - b.w / 2); const dy = Math.min(Math.abs(b.y - l.y - shift[i]), Math.abs(b.y - l.y));
     return (both >= Math.min(l.w, b.w) * 0.5 || Math.abs(l.x - b.x) <= 40) && dy <= 80 ? (Math.abs(l.x - b.x) + dy) / 200 : null;
   };
-  each((l, b, i) => { const f = apart(l, b, i); return f !== null && alike(l, b) > 0.6 ? 3 - f : 0; });
+  each((l, b, i) => { const f = apart(l, b, i); return f !== null && alike(l, b) > 0.6 ? 3 - f + same(l, b) / 4 : 0; });
   each((l, b, i) => { const f = apart(l, b, i); return f === null || (numbers(l, b) && number(l) !== number(b)) ? 0 : 1.5 - f; });
-  each((l, b, i) => (alike(l, b) > 0.6 && !apart(l, b, i) ? 0.5 : 0));
+  each((l, b, i) => (alike(l, b) > 0.6 && !apart(l, b, i) ? 0.5 + same(l, b) : 0));
   // a field without a name on one side: the only one of its size in its column, not far away
   const field = (l, b) => l.kind === 'field' && b.kind === 'field' && (!nameOf(l) || !nameOf(b)) && [l.x - b.x, l.w - b.w, l.h - b.h].every((d) => Math.abs(d) <= 8);
   each((l, b) => (field(l, b) && Math.abs(l.y - b.y) <= Math.max(200, l.y / 20) && L.filter((o, i) => !got.has(i) && field(o, b)).length === 1 && B.filter((o, j) => !taken.has(j) && field(l, o)).length === 1 ? 0.4 : 0));
