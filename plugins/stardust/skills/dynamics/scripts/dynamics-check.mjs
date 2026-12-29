@@ -109,7 +109,7 @@ import { byOwner, errorsProved, judgeOutside, lookAtPages, sourceUses, watchOuts
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
-import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
+import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -692,7 +692,8 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
     await prove(made.flat().flatMap((r) => r.asked)); rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
-  results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  const measuring = []; for (const h of new Set(features.flatMap((f) => (f.outside || []).map((x) => x.host)))) if (h && await measures(h)) measuring.push(h);
+  results.push(...judgeOutside({ seen, features, known, measuring, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   const refused = outside.flatMap((f) => f.outside.flatMap((o) => seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id) && byOwner(x, o.kind, { source: from, uses })).map((x) => ({ f, o, page: x.page, url: x.url, own: x.feature === f.id, base: x.where === 'live' ? live : origin }))));
   const repair = await turn(() => withoutData({ origin, features: outside.filter((f) => !refused.some((x) => x.f === f)), seen, authHeader, headed })); const links = refused.length ? await turn(() => linkInstead({ due: contentsOf(refused), authHeader, headed })) : [];
   results.push(...[...repair, ...links].map((r) => ({ thirdParty: '', ms: 0, ...r })));

@@ -86,6 +86,8 @@ export function resolveAuthHeader({ authHeader = arg('auth-header'), tokenEnv = 
  */
 export const attachOriginAuth = viaFrontDoor('attachOriginAuth');
 export const uncounted = viaFrontDoor('uncounted');
+/** Does this address or host only measure or advertise (live-session measures)? A promise, like all of the front door. */
+export const measures = viaFrontDoor('measures');
 
 /* ------------------------------------------------------------- hosts ---- */
 export function registrable(host) { return String(host || '').split(':')[0].split('.').slice(-2).join('.'); }

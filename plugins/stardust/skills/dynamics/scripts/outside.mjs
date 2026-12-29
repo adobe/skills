@@ -151,9 +151,10 @@ export const byOwner = (x, kind, { source, uses }) => x.state === 'refused' && (
 
 /**
  * The verdict. seen: what the pages asked for, each with `where` (preview | live), `round` and `feature` (null: the look at every page). tried: the rounds made, ['preview 1', …].
+ * measuring: of the named hosts, those that only measure: our tools keep every request to them in the browser (live-session keepIn), so nothing answers and no page has to ask.
  * → rows [{ feature, type, pass, owner, detail }]. owner: the run cannot repair it, the owner has to allow our address. Pure.
  */
-export function judgeOutside({ seen, features, known = [], source = null, tried = [], uses = () => false }) {
+export function judgeOutside({ seen, features, known = [], measuring = [], source = null, tried = [], uses = () => false }) {
   const rows = []; const at = (l) => short(l.map((x) => x.page)); const named = new Set([...known, ...features.flatMap((f) => (f.outside || []).map((o) => o.host))]);
   const old = seen.filter((x) => isOld(x.host, source));
   if (old.length) rows.push({ feature: 'other hosts', type: 'old-address', pass: false, detail: `loaded from the site's old address, gone when the domain moves: ${short(old.map((x) => `${x.address} on ${x.page}`), 6)}` });
@@ -167,7 +168,8 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
       const what = o.kind === 'embedded' ? `embedded from ${o.host}` : `data from ${o.host}`;
       const refused = real.filter((x) => byOwner(x, o.kind, { source, uses })); const bad = real.filter((x) => x.state !== 'ok' && !refused.includes(x));
       const say = (y) => short(y.map((x) => `${x.address} ${x.why}${x.state === 'refused' && !refused.includes(x) ? ', which can be our mistake: the source is not recorded to use this address the same way' : ''} (${x.where})`), 3);
-      if (!l.length) row(false, `${what}: named, but no page asks for it`);
+      if (measuring.includes(o.host)) row(true, `${o.host} only measures: ${l.length ? `asked for on ${at(l)}, and no request left this browser. On a test address it has to stay off` : 'no page asks for it on a test address, as it should be'}. Whether it counts is seen on the customer's own domain`);
+      else if (!l.length) row(false, `${what}: named, but no page asks for it`);
       else if (bad.length) row(false, `${what}: ${say(bad)}`);
       else if (!real.length && l.some((x) => !x.made)) row(false, `${what}: asked, but the page was closed or gave up before an answer came (${short(l.map((x) => x.address), 3)})`);
       else if (!real.length) row(true, `${what}: only a form's send, caught by this check. The service was not tried`);

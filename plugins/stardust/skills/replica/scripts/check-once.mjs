@@ -878,11 +878,11 @@ export async function readBeside(page, url) {
 export const lookBeside = async (page, refused) => { await page.emulateMedia({ reducedMotion: 'reduce' }); await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })); return page.evaluate(lookInPage, refused).catch(() => null); };
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto, uncountedScript }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, tidy = null, clock = null, first = [], locale = 'en-US' } = {}) {
+export async function readPage({ newContext, newPage, goto, uncountedScript, keepIn, keptIn }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, tidy = null, clock = null, first = [], locale = 'en-US' } = {}) {
   const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', locale, ...clockZone(clock) }); // in the language of its picture and of the live record, not in this machine's: a page can show other boxes for another one
   try {
     const { timerHoldScript, stillScript, untilStill, watchRequests } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
-    await ctx.addInitScript({ content: `${uncountedScript(url)}${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` });
+    await ctx.addInitScript({ content: `${uncountedScript(url)}${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` }); await keepIn(ctx, url);
     const page = await newPage(ctx); const net = lacks && watchRequests(page); const own = watchOwn(page, url); const { code, parts, coming, file } = own;
     if (newer.length) await page.route((u) => newer.includes(file(u.href)), (route) => { const f = file(route.request().url()); return route.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' }); });
     const drawn = async () => { // → the addresses that have not come within PICTURES_MS
@@ -912,7 +912,7 @@ export async function readPage({ newContext, newPage, goto, uncountedScript }, b
       const from = Date.now(); await untilStill(page, net, { max: Math.max(0, Math.min(ARRIVE_MS, room())), timers: true });
       const waited = Math.round((Date.now() - from) / 100) / 10; read = await take(); const left = lacks(read); read.arrived = { waited, came: lacked.filter((t) => !left.includes(t)).length, left: left.length };
     }
-    return use ? { ...read, used: await use(page, read, () => [...code, ...parts].sort()) } : read;
+    if (use) read = { ...read, used: await use(page, read, () => [...code, ...parts].sort()) }; const hosts = Object.keys(keptIn(ctx)); return hosts.length ? { ...read, keptIn: hosts } : read;
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await within(ctx.close().catch(() => {}), 10000); }
 }
 
@@ -1238,6 +1238,7 @@ async function checkNow(o) {
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
   const fullLook = (look) => (look ? `${look}-${named}-${READ_WAY}` : null);
+  const tagged = new Map(); const tags = (slug, r) => { if (r && r.keptIn) tagged.set(slug, [...new Set([...(tagged.get(slug) || []), ...r.keptIn])]); }; // page → the measuring services it asked for
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const lacksOf = (slug, w) => { const live = liveSide(o, slug, w); const but = readJson(join(out, 'text-allow.json'), {})[slug]; return live && ((read) => { const t = textRead(live, read, but); return [...t.missing, ...t.content.filter((x) => /^(words|link|alt)$/.test(x.kind))].map((x) => `${x.kind} ${x.text}`); }); };
   /** Closes on our page what was closed on the live one (closedNotes), after its words are read: its picture is taken without it, its look is that picture's, and its actions are used without it. */
@@ -1249,7 +1250,7 @@ async function checkNow(o) {
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
     const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), tidy: tidyOf(slug, w), use: use && ((page, read, files) => use(page, read, files, fullLook(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
-    if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived });
+    if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived }); tags(slug, r);
     return { ...r, look: fullLook(r.look) };
   };
   // the actions of a page are used again when what they are made of changed: its document, the fragments, scripts and styles it loads, the host
@@ -1417,7 +1418,7 @@ async function checkNow(o) {
 
   /** What our page said in the load that took its picture (stitch-shot.mjs --read). null: it is read in a load of its own, which the log says: it could not be read there, or lacks a text of the live page (a widget can still be on its way: readPage waits for it). */
   const saidThere = (slug, w) => {
-    const r = readJson(join(tableDir(o, w), slug, 'eds.read.json')); const lacks = r && !r.error ? lacksOf(slug, w)(r) : []; const why = !r ? 'no read beside its picture' : r.error || (lacks.length ? `${lacks.length} text(s) not there` : null);
+    const r = readJson(join(tableDir(o, w), slug, 'eds.read.json')); tags(slug, r); const lacks = r && !r.error ? lacksOf(slug, w)(r) : []; const why = !r ? 'no read beside its picture' : r.error || (lacks.length ? `${lacks.length} text(s) not there` : null);
     log(o, 'read', { slug, width: w, ...(why ? { alone: why } : { beside: true }) }); return why ? null : { ...r, look: fullLook(r.look) };
   };
 
@@ -1600,6 +1601,7 @@ async function checkNow(o) {
   if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : `Start ${FREEZE_JOB} again, it takes only what is missing`}, then check. No round is used by it, and the pictures are judged: repair what they show`);
+  if (tagged.size) { const hosts = [...new Set([...tagged.values()].flat())]; console.log(`${tagged.size} page(s) ask for measuring services on this test address (${some([...tagged.keys()])}: ${hosts.slice(0, 4).join(', ')}${hosts.length > 4 ? ` and ${hosts.length - 4} more` : ''}). Nothing left this browser, but every other visitor of it is counted in the customer's figures: load tags only on the customer's own domain (dynamics/reference/martech.md)`); log(o, 'measuring kept in', { pages: tagged.size, hosts }); }
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Repair photos with the next change of their block, not one by one`);

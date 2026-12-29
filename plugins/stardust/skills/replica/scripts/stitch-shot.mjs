@@ -1217,6 +1217,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       ua: opts.ua, locale: opts.locale,
       viewport: { width: opts.width, height: opts.vh },
       stateUrl: url, ...clockZone(opts.clock),
+      ours: opts.build ? url : null, // every context of this capture, the second look too: nothing of it is counted in the customer's figures
     };
     const ctx = await newLiveContext(browser, asVisitor);
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
@@ -1234,7 +1235,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const expectUrl = expectUrlFor(url, opts);
     const reader = opts.read ? await import('./check-once.mjs') : null; const words = reader && await reader.readBeside(page, url); // it listens from the first request on
     const seconds = {}; let since = started; const step = (n) => { const t = Date.now(); seconds[n] = Math.round((t - since) / 100) / 10; since = t; }; step('browser'); // where a picture's time goes: the capture record keeps it
-    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
+    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl, source: !opts.build });
     // --snapshot: the served HTML, read now (the drift check hashes the same text later)
     const entryHtml = opts.snapshot ? await entry.text().catch(() => null) : null;
     // One rule per selector, so an invalid one drops only itself; a stylesheet rule also covers elements
@@ -1450,7 +1451,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
 
     // capture-broken.mjs: a picture that is broken on the live page, seen in one more load; on ours, the one that stands in its place
     const again = async (list) => {
-      const other = await newLiveContext(browser, asVisitor); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl });
+      const other = await newLiveContext(browser, asVisitor); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl, source: !opts.build });
       await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo(0, v); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
       for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
       return { page: p, answers: got, close: () => other.close() };
@@ -1473,7 +1474,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
     if (words) {
       await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo(0, 0)); await page.evaluate(layerPassScript(0));
-      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); }
+      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
@@ -1485,7 +1486,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

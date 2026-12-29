@@ -44,6 +44,12 @@ check('without a try on the published host nothing passes; a form\'s service is 
   assert.match(judgeOutside({ seen: [{ ...x, made: true }], features: [f], tried: ['preview 1'] })[0].detail, /The service was not tried/);
   assert.equal(judgeOutside({ seen: [{ ...x, host: 'eu.tags.test' }], features: [], known: ['tags.test'], tried: [] }).length, 0, 'the martech contract names it');
 });
+check('a named host that only measures passes: nobody has to ask for it on a test address, and a request stayed here; unnamed it is still said', () => {
+  const f = { id: 't', feature: 'analytics', outside: [{ host: 'www.googletagmanager.com', kind: 'embedded', owner: 'nothing' }] }; const measuring = ['www.googletagmanager.com']; const x = { host: measuring[0], address: 'https://www.googletagmanager.com/gtm.js', type: 'Script', page: '/a', state: 'ok', where: 'preview', round: 1 };
+  const [none] = judgeOutside({ seen: [], features: [f], measuring, tried: ['preview 1'] }); assert.ok(none.pass); assert.match(none.detail, /no page asks for it on a test address/);
+  const [some] = judgeOutside({ seen: [x], features: [f], measuring, tried: ['preview 1'] }); assert.ok(some.pass); assert.match(some.detail, /asked for on \/a, and no request left this browser/);
+  assert.equal(judgeOutside({ seen: [x], features: [], measuring, tried: [] })[0].type, 'not-named');
+});
 check('one more round: the checks that use it, no form and no made-up entry; a page without one is loaded', () => {
   assert.deepEqual(roundOf({ id: 'm', checks: [{ type: 'dom-count', path: '/a' }, { type: 'click-changes', path: '/a' }, { type: 'new-entry', path: '/b' }, { type: 'form-flow', path: '/a' }] }).checks, [{ type: 'click-changes', path: '/a' }, { type: 'load', path: '/b' }]);
   assert.deepEqual(roundOf({ id: 'm' }, '/c').checks, [{ type: 'load', path: '/c' }]);

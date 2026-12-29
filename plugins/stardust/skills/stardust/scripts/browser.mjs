@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installFastClose, isInstalledChrome, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
+import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
 
 export * from './live-session.mjs';
 
@@ -122,4 +122,5 @@ async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright 
 
 export const newContext = (browser, options = {}) => browser.newContext(options);
 export const newPage = (browser, options = {}) => browser.newPage(options);
-export const goto = (page, url, options = {}) => page.goto(url, options);
+/** A page of ours keeps its measuring requests in this browser (live-session keepIn), whatever tool opens it. */
+export const goto = async (page, url, options = {}) => { await keepOursIn(page, url); return page.goto(url, options); };

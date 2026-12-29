@@ -34,7 +34,10 @@ re-implemented on the site. When a tag-manager rule injects the CMP, leave `cons
 
 ## Runtime switches
 
-Tags load only on the contract's `productionHosts`. On preview, `?martech=on` loads the enabled parts and
+Tags load only on the customer's own domain (a comparison of the host name; the contract's `productionHosts`). On every
+preview and test address they stay off, whoever wrote the code, and the report says so: a tag that loads there counts each
+test visit in the customer's figures. Our own tools ask for nothing outside: a request to a measuring or advertising service
+stays in their browser, with an empty answer. On preview, `?martech=on` loads the enabled parts and
 `&consent=accept` grants every category; `?consent=decline` keeps `consented.js` and its tags unloaded. No
 override works on a production host.
 

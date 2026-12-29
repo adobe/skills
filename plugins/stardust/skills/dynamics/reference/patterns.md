@@ -147,7 +147,8 @@ First-party collector subdomains need a CNAME on the new host — an owner item.
 suppressing the banner. Existing library: its martech already does this; keep it behind a hostname
 guard on sandbox hosts and document the config. When the owner asks to carry the source CMP and tag
 managers over, `martech.md` is the contract. **Verify.** Consent declined → no request to any
-gated host; accepted → host-list parity with `_dynamics.json`. Status in the parity report reads
+gated host; accepted → with `?martech=on` (off on a test address without it) the pages ask for every host in `_dynamics.json`;
+the request itself is the proof, our tools do not let it out. Status in the parity report reads
 `scaffolded-awaiting-owner`, never "dropped".
 
 ## forms → forms.md · off-origin-data → off-origin-data.md · listings → listings.md · locale → locale-trees.md

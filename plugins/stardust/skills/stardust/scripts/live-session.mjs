@@ -965,10 +965,10 @@ export function contextOptions({ ua, locale, viewport, identity = null } = {}) {
  * newContext + contextOptions, resolving userAgent to the caller's `ua` or the cached browserUserAgent. Header identity
  * still receives the caller's `ua`: real-Chrome tiers state their version and OS, while bundled Chromium hints ride.
  * The existing navigator.webdriver spoof lands on every context unless STARDUST_STEALTH=0. Extra Playwright context
- * options pass through (reducedMotion, ...).
+ * options pass through (reducedMotion, ...). ours = the address when the context is for a page of ours (keepIn).
  */
 export async function newLiveContext(browser, {
-  ua, locale, viewport, authOrigin, authHeader, storageState, stateUrl, stateRoot, stateNow, stateTtlMs, stateEnv, ...rest
+  ua, locale, viewport, authOrigin, authHeader, storageState, stateUrl, stateRoot, stateNow, stateTtlMs, stateEnv, ours = null, ...rest
 } = {}) {
   // F-B2 (financial-services site, 2026-08-25): the standard header set must ride on
   // DOCUMENT requests only. Forcing it via extraHTTPHeaders on every request
@@ -1000,6 +1000,7 @@ export async function newLiveContext(browser, {
     });
   } else reportStealthDisabled();
   if (authOrigin && authHeader) await attachOriginAuth(ctx, authOrigin, authHeader);
+  if (ours) await keepIn(ctx, ours);
   return ctx;
 }
 
@@ -1009,7 +1010,60 @@ export async function newLiveContext(browser, {
  * script for the context: nothing is chosen, loaded or sent, so nothing is refused either. What the page sets there is ignored; no other telemetry is touched.
  */
 export const uncountedScript = (url) => `if (location.origin === ${JSON.stringify(new URL(url).origin)}) Object.defineProperty(window, 'SAMPLE_PAGEVIEWS_AT_RATE', { get: () => 'off', set() {}, configurable: true });`;
-export const uncounted = (context, url) => context.addInitScript({ content: uncountedScript(url) });
+export const uncounted = async (context, url) => { await context.addInitScript({ content: uncountedScript(url) }); await keepIn(context, url); };
+
+/**
+ * Services that only count, record or advertise: a request to one of them is a hit in the customer's own figures. Narrower than class T of
+ * dynamics/scripts/vendors.json, which also has what a visitor sees (consent question, chat, reviews, feeds, forms) and what changes the page (A/B tests):
+ * those stay out. A row of vendors.json that only measures belongs here too.
+ */
+const MEASURING_HOSTS = `googletagmanager.com google-analytics.com analytics.google.com googleadservices.com googlesyndication.com doubleclick.net adobedtm.com tiqcdn.com tealiumiq.com
+  ensighten.com commander1.com tagcommander.com demdex.net sc.omtrdc.net adobedc.net everesttech.net hotjar.com hotjar.io crazyegg.com clarity.ms fullstory.com mouseflow.com contentsquare.net
+  quantummetric.com logrocket.io logrocket.com smartlook.com glassboxdigital.io decibelinsight.net owox.com munchkin.marketo.net mktoresp.com hs-analytics.net hscollectedforms.net track.hubspot.com
+  demandbase.com company-target.com zoominfo.com zi-scripts.com dynatrace.com ruxit.com js-agent.newrelic.com nr-data.net go-mpulse.net pingdom.net datadoghq.com datadoghq.eu datadoghq-browser-agent.com
+  browser-intake-datadoghq.com browser-intake-datadoghq.eu sentry.io sentry-cdn.com bugsnag.com rollbar.com adsrvr.org criteo.com criteo.net bat.bing.com snap.licdn.com ads.linkedin.com ads-twitter.com
+  analytics.twitter.com alb.reddit.com amazon-adsystem.com analytics.tiktok.com ct.pinterest.com adnxs.com rubiconproject.com quantserve.com quantcount.com trc.taboola.com tr.outbrain.com amplify.outbrain.com`.split(/\s+/);
+/** The same services at an address that also serves other things, or at the customer's own. */
+const MEASURING_PATHS = /\/b\/ss\/|\/gtm\.js\?(.*&)?id=GTM-|\/gtag\/js\?|\/g\/collect\?|^(www\.)?google\.[a-z.]+\/(ccm|pagead|rmkt|ads|measurement)\/|^(www\.)?facebook\.com\/tr[/?]|^connect\.facebook\.net\/(signals\/|.*fbevents)|^t\.co\/(1\/)?i\/adsct|^(www\.)?linkedin\.com\/px|redditstatic\.com\/ads\//i;
+/** Is this address (or a bare host) one of a service that only measures or advertises? Pure. */
+export function measures(address) {
+  let u; try { u = new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}/`); } catch { return false; }
+  return MEASURING_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) || MEASURING_PATHS.test(u.host + u.pathname + u.search);
+}
+/** An answer with nothing in it: the page goes on as if the service had come and had nothing to do. No failed request, no broken script, no error. */
+function nothingAt(request) {
+  const type = request.resourceType(); const origin = request.headers().origin;
+  const headers = { 'cache-control': 'no-store', ...(origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' } : { 'access-control-allow-origin': '*' }) };
+  const [contentType, body] = { script: ['text/javascript', ''], document: ['text/html', '<!doctype html><title></title>'], stylesheet: ['text/css', ''], xhr: ['application/json', '{}'], fetch: ['application/json', '{}'], image: ['image/gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')] }[type] || [];
+  return contentType ? { status: 200, headers, contentType, body } : { status: 204, headers };
+}
+const kept = new WeakMap(); // context → Map(host → how often)
+/**
+ * For pages of ours, never for the source: what they ask of a measuring or advertising service stays in this browser. A copy of the site that loads the
+ * customer's real tags would send a hit with every look of ours, and its timers hold up every picture. The page still ASKS (its `request` event is there, so
+ * "only after consent" can be proven), the answer is empty (nothingAt). keptIn(context) = what was asked.
+ */
+export async function keepIn(context, url) {
+  if (!context || typeof context.route !== 'function' || kept.has(context)) return; const asked = new Map(); kept.set(context, asked); const own = new URL(url).origin;
+  await context.route((u) => u.origin !== own && measures(u.href), (route) => { const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
+}
+/** The measuring services the pages of this context asked for, none of which got the request: { host: times }. */
+export const keptIn = (context) => Object.fromEntries([...(kept.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
+/** The tools that read the source and nothing else: they see it as it is, wherever it is hosted. */
+const READS_SOURCE = /^(crawl|style-census|dynamics-detect|snapshot-(api|forms)|spec-|live-snapshot|refusal)/;
+/**
+ * Is this a page of ours: on this machine or on a preview address of the platform? The front door asks it at every navigation, so no tool can forget
+ * keepIn. Not when it is the source itself, which can be hosted there too (stardust/state.json). A build at another address: the tool says so (--build).
+ */
+export function isOurs(url) {
+  try {
+    const { protocol, hostname, host } = new URL(url); if (!/^https?:$/.test(protocol) || (isLiveHttpUrl(url) && !EDS_HOST_RE.test(hostname)) || READS_SOURCE.test(path.basename(process.argv[1] || ''))) return false;
+    let source = ''; try { source = new URL(JSON.parse(readFileSync('stardust/state.json', 'utf8')).site.originUrl).host; } catch { /* no project here */ }
+    return host !== source;
+  } catch { return false; }
+}
+/** keepIn for the page's context when the address is ours. */
+export const keepOursIn = async (page, url) => { if (isOurs(url) && typeof page.context === 'function') await keepIn(page.context(), url); };
 
 /**
  * Origin-scoped site auth (protected demo origins: access allow-list + site
@@ -1359,6 +1413,7 @@ export async function checkLanding(page, url, expectUrl, resp, { early = false, 
  *     the settle and the denial probe → LiveRedirectError when the loaded
  *     document is not the page (with settleMs 0 the requested URL also counts:
  *     the caller checks again after its wait). Without it nothing is compared.
+ *   - source: true — the page is the source, wherever it is hosted: its measuring requests are let through (keepIn is for ours)
  * Returns the response.
  */
 async function gotoLiveNavigation(page, url, {
@@ -1467,6 +1522,7 @@ export function logLiveNavigation(url, env = process.env) {
 /** Navigate with adaptive per-host success and bot-signal accounting. */
 export async function gotoLive(page, url, options = {}) {
   logLiveNavigation(url);
+  if (!options.expectUrl && !options.source) await keepOursIn(page, url); // either one: the page is the source
   try {
     const response = await gotoLiveNavigation(page, url, options);
     try {
