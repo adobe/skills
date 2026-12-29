@@ -36,7 +36,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   few show every difference. It is a proposal: split or join. Use it for each page's `type` in `state.json`, put the home
   page and then the pages to build first at the top there (the live captures follow that order), and build a type against all of its pages
   on that list, not against one example.
-- **Which blocks.** Before the first block, write `stardust/blocks.md`: a table with one row per pattern (Pattern; Kind:
+- **Which blocks.** Before the first block of a page, write its rows in `stardust/blocks.md`, the home page's first: a table with one row per pattern (Pattern; Kind:
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
   what updates it on the source, and what does here. Read `stardust/dynamics/services.md` for these rows (`freeze` writes
   it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason. Look in this order: plain content, a block of this project, the
@@ -117,14 +117,15 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command. `freeze`, checks, the feature check, `close-run` and a large crawl start only so: started directly they print the command to use |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
-the page list exists; write one importer per page type, for all its pages; build the home page in the first batch and
-repair it first when it fails; after the first publication the next step is the check, never a comparison of your own:
+the page list exists; build the home page alone first: shared styles, header, footer and its blocks, publish that one document
+with `nav` and `footer`, check it, and repair it first when it fails. Where it lists other pages (the latest news), publish those
+it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
+then; write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
-On a site with several designs build the home page's first and nothing of the others: then the home page, publish it, check it.
-All else comes after that or beside it.
+On a site with several designs build the home page's first and nothing of the others.
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and names what does not work: repair that with the pages. Use all of them after the last change.
 Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours: build it,

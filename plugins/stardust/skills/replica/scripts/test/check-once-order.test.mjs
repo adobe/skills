@@ -19,6 +19,7 @@ const judged = async (...args) => { const had = t.steps('picture').length; r = a
 await t.check('the first round: the home page first, and nothing is taken along', async () => {
   t.put('blocks/list/list.css', 'ul{margin:0}\n'); rmSync(join(t.cwd, 'content/contact.html')); r = await t.freeze('--only', slugs.filter((s) => s !== 'guide').join(',')); assert.equal(r.code, 0, r.out);
   assert.match(r.out, /NOW: the first page of every type .* --only index,one,tool,contact\n[^]*references ready/, 'said before the rest is captured');
+  assert.match(r.out, /NOW: the home page has its live pictures\. Write only what it needs: [^\n]*Publish this one document[^\n]*--only index\.[^\n]*come after its first check\n[^]*NOW: the first page of every type/, 'the home page alone, before the types');
   assert.deepEqual(await judged('--only', 'bad,index'), ['index', 'bad'], r.out); assert.deepEqual([t.record('index').pass, t.record('bad').pass], [false, false]); assert.doesNotMatch(r.out, /taken along/);
   assert.doesNotMatch(r.out, /no page on aem\.page/, 'one order only'); assert.match(r.out.trim().split('\n').at(-1), /^NEXT: the home page\. .*\(--only index\)/);
 });
@@ -36,7 +37,7 @@ await t.check('its third round: the type without a result comes first, and every
   assert.match(r.out, /taken along before the second rounds: tool; not judged now: contact \(not built yet\), guide \(no live pictures yet\)/); assert.match(r.out, /never judged, taken along before the third rounds: one; 2 not built or without live pictures yet/);
 });
 await t.check('all pages: the types without a result before a second round', async () => {
-  t.put('content/contact.html', '<main><div>contact</div></main>'); r = await t.freeze('--only', 'guide'); assert.equal(r.code, 0, r.out); change('bad', 90);
+  t.put('content/contact.html', '<main><div>contact</div></main>'); r = await t.freeze('--only', 'guide,index'); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /the home page has its live pictures/, 'it was checked already'); change('bad', 90);
   assert.deepEqual(await judged(), ['contact', 'guide', 'bad'], r.out); assert.equal(t.record('bad').pass, false);
 });
 await t.check('every type has a result: a page that failed and did not change gives way to one that did', async () => { change('one', 60); await judged('--only', 'one'); change('one', 0); assert.deepEqual(await judged('--only', 'bad,one'), ['one', 'bad'], r.out); assert.equal(t.record('one').pass, true); assert.doesNotMatch(r.out, /no page of these types/); });

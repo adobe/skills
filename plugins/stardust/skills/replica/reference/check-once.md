@@ -122,7 +122,8 @@ three or more widths: that is the build), and takes the layout the build has if 
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
-**Do not wait for the whole `freeze`.** It takes the first page of every type first and prints `NOW: …` with their names
+**Do not wait for the whole `freeze`.** It takes the home page first and says `NOW` when its pictures are there: build, publish and
+check that page alone, before you write anything for the others. Then it takes the first page of every type and prints `NOW: …` with their names
 when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured. A check leaves out
 a page without live pictures and says why: neither passed nor failed. When it ends, it names the pages whose pictures came
 meanwhile: check those next, do not wait for the capture of the others. A page that stopped advancing for 90 s is taken once more by itself; `NOW` says which
