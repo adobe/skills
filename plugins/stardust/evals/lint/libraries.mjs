@@ -21,6 +21,7 @@ export const LIBRARIES = {
   'dynamics/scripts/lib.mjs': 'library: shared arg/io/playwright helpers for the dynamics instruments; no CLI',
   'dynamics/scripts/outside.mjs': 'library: requests of our pages to other hosts and whose fault a failed one is, imported by dynamics-check; no CLI',
   'dynamics/scripts/used.mjs': 'library: which features of the list were used and worked, written by dynamics-check and read by check-once; no CLI',
+  'dynamics/scripts/service-link.mjs': 'library: the link that has to stand where a service refuses our address, imported by dynamics-check and outside; no CLI',
   'dynamics/scripts/refusal.mjs': 'library: a player that takes the machine for a robot, here and on the source, imported by dynamics-check; no CLI',
   'dynamics/scripts/martech.mjs': 'library: martech contract + hand-off for dynamics-plan --martech; no CLI',
   'qa/scripts/lib.mjs': 'library: shared helpers for qa.mjs and its checks; no CLI',

@@ -51,7 +51,9 @@
  *                  "data", owner: "what the owner has to allow" }]`. Such a feature is used twice on --origin and twice on --live (default: the
  *                  .aem.live of an .aem.page origin), one after the other. A request that fails there FAILS: 404, a wrong address, our own
  *                  security rules, no answer. When the service itself refuses our address, and serves the source, the row says OWNER: not done,
- *                  first in the report with what to allow, and the exit code does not count it. An answer that a cache may keep, with a permission
+ *                  first in the report with what to allow, and the exit code does not count it. The hole it leaves is ours: `service-link` FAILS when no
+ *                  link stands in that place, at 360 and 1440 px, to the service's own page of this very content (service-link.mjs says what is enough).
+ *                  An answer 200 of nothing but an error is a refusal too, when the source's page, loaded once for it, gets the content. An answer that a cache may keep, with a permission
  *                  that may not be the same for everyone (one address, Vary: Origin, a file store that gives it on request), passes and "depends on
  *                  the place". NOT SEEN: a service that gives `*` on request only, without any of these signs. An embedded widget is loaded once more
  *                  with its data refused in this browser: a page without a link to the service then is REPAIR, listed, no failure. Third-party pictures, fonts and style sheets
@@ -103,7 +105,8 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
-import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
+import { byOwner, errorsProved, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
+import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
@@ -678,18 +681,21 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
   if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
   const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
   const uses = sourceUses('stardust/current/pages'); const owners = (r) => { if (r.mine) return false; const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
-  for (const r of results) if (!r.pass && owners(r)) r.owner = true;
+  const prove = errorsProved({ sourceOf: films.urlOf, headed, turn });
+  await prove([...seen, ...results.flatMap((r) => r.asked || [])]); for (const r of results) if (!r.pass && owners(r)) r.owner = true;
   const only = (f) => (results.some((r) => r.id === f.id && (r.owner || r.robot)) ? { ...f, checks: (f.checks || []).map(({ path }) => ({ type: 'load', path })) } : f); // refused already: its checks would only wait
   const again = outside.map((f) => roundOf(only(f), seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
   const rounds = outside.length ? [on(origin, 2), ...(live && live !== origin ? [on(live, 1), on(live, 2)] : [])] : [];
   if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
     console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`);
     const made = await turn(async () => { const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); return Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films }))).finally(() => browser.close().catch(() => {})); });
-    rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
+    await prove(made.flat().flatMap((r) => r.asked)); rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
-  results.push(...(await turn(() => withoutData({ origin, features: outside, seen, authHeader, headed }))).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  const refused = outside.flatMap((f) => f.outside.flatMap((o) => seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id) && byOwner(x, o.kind, { source: from, uses })).map((x) => ({ f, o, page: x.page, url: x.url, own: x.feature === f.id, base: x.where === 'live' ? live : origin }))));
+  const repair = await turn(() => withoutData({ origin, features: outside.filter((f) => !refused.some((x) => x.f === f)), seen, authHeader, headed })); const links = refused.length ? await turn(() => linkInstead({ due: contentsOf(refused), authHeader, headed })) : [];
+  results.push(...[...repair, ...links].map((r) => ({ thirdParty: '', ms: 0, ...r })));
   for (const x of results.filter((r) => r.type === 'outside' && r.owner)) for (const r of results) if (r.id === x.id) r.status = `${x.kind}, does not load from the new address`;
   for (const r of results.slice(had)) console.error(`[dynamics-check] ${word(r)} ${r.feature} · ${r.type} — ${r.detail}`);
 }

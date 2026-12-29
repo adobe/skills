@@ -19,7 +19,7 @@ site *do* now?".
       "disposition": "rebuild-native", "reproducibility": "self",
       "status": "done | interim | scaffolded-awaiting-owner | decided-out | pending <phase> | skipped-source-broken",
       "updates": { "source": "nobody | author | <address>", "here": "nobody | author | <address>" },
-      "outside": [ { "host": "maps.example.net", "kind": "embedded | data", "owner": "what the owner has to allow, and where" } ],
+      "outside": [ { "host": "maps.example.net", "kind": "embedded | data", "owner": "what the owner has to allow, and where", "page": "optional: the service's own page of this content, null = it has none", "noPage": "why" } ],
       "verifiedBy": "numbers: dialog 731px; heading; 22 fields; Escape closes",
       "owner": "optional: the exact decision the owner must take",
       "environmentLimit": "optional: what the test network cannot reach, egress region, why it is not a defect",
@@ -72,7 +72,8 @@ while the typeahead returned 10 entries for a source answer of 3.
    `outside`; without it the feature is rebuilt. `dynamics-check.mjs --require-operated` finds the hosts by itself, fails
    the ones no feature names, and uses such a feature on the preview and on the published host, twice each. A service
    that refuses our address, and serves the source, is the owner's: the feature is not done and stands first in the
-   report. An answer that a cache may keep, with a permission that may not be the same for everyone, passes and "depends on
+   report. The hole on the page is ours: without a visible link in that place to the service's own page of that content
+   (`page`, where the address does not name it by an id) the row `service-link` fails. An answer that a cache may keep, with a permission that may not be the same for everyone, passes and "depends on
    the place": the owner reads that some visitors may see it empty. The check does not see a service that gives `*` on request
    only and shows no sign of it. A widget without a link to its service when its data is refused is `REPAIR`: listed, no
    failure. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.

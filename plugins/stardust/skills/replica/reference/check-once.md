@@ -219,11 +219,14 @@ that refuses our address is the owner's: write `dynamics-report.md`'s part "For 
 has to do in your report, and never call that feature done.
 An embedded widget has a link to the service's own page. Show it when the script does not load, and when what the widget
 should show (its list, its map entries: the block names the selector) is not there after 8 s: that covers data that is
-refused and data that never comes, however the widget words it. The check loads the page once more with the data refused and
-lists a missing link as `REPAIR`: ours, repair it. "Depends on the place" in the report means: answered here, but a cache may keep
-the answer and its permission may not be the same for everyone, so some visitors may see the feature empty. Say that
-to the owner as it stands there. **Never ask such a service without an origin** (`curl` does): a cache could keep that answer
-and refuse the customer's own visitors.
+refused and data that never comes, however the widget words it. The check loads the page once more with the data refused
+and lists a missing link as `REPAIR`: ours, repair it. Where the service refuses our address, a missing link fails the
+page's feature (`service-link`): it has to stand in that place and lead to the film, map or form itself, not to the
+service's home page. A service without a public page of it: `page: null` and `noPage: "why"` in `outside`, and it is
+told to the owner.
+"Depends on the place" in the report means: answered here, but a cache may keep the answer and its permission may not be
+the same for everyone, so some visitors may see the feature empty. Say that to the owner as it stands there. **Never ask
+such a service without an origin** (`curl` does): a cache could keep that answer and refuse the customer's own visitors.
 
 **A number the live page changes is not text.** A share count, places left, a price or a date of today: load it from where
 the live page gets it, or type it and name it in `parity.json`'s `fixed: [{ value, on, source }]`, for the owner. The

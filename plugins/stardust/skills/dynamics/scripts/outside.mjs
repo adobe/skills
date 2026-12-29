@@ -9,11 +9,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathPattern, openBrowser, newContext, attachOriginAuth, uncounted, goto } from './lib.mjs';
+import { errorAnswer, idsIn } from './service-link.mjs';
 
 const KINDS = ['Script', 'XHR', 'Fetch', 'EventSource', 'WebSocket', 'Frame'];
 /** The platform's own measuring script: it comes on some page views only. */
 const PLATFORM = ['rum.hlx.page', 'ot.aem.live'];
 const OUTSIDE = ['embedded', 'data'];
+/** Small answers are read for an error in them (service-link.mjs errorAnswer). */
+const ERROR_MAX = 20000;
+const scrollThrough = (page) => page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await new Promise((k) => { setTimeout(k, 60); }); } });
 const urlOf = (u) => { try { return new URL(u); } catch { return null; } };
 const bare = (h) => String(h || '').replace(/^www\./, '');
 /** The source's own address, with and without www. Another subdomain of the customer is another host. */
@@ -62,7 +66,7 @@ export async function watchOutside(ctx, { ours, source = null }) {
     const ask = (id, url, type, frameId, method = 'GET') => {
       const u = urlOf(url); asked.delete(id); if (!u || !/^(https?|wss?):$/.test(u.protocol) || type === 'Document' || !mine(frameId)) return;
       if (own.has(u.host) || PLATFORM.includes(u.host) || !(KINDS.includes(type) || isOld(u.host, source))) return;
-      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '', needs: () => method === 'GET' && named.has(id) }; asked.set(id, q); seen.push(q); if (early.has(id)) { headers(q, early.get(id)); early.delete(id); }
+      const q = { host: u.host, address: `${u.origin}${u.pathname}`, url: u.href, type, page: (urlOf(page.url()) || {}).pathname || '', needs: () => method === 'GET' && named.has(id) }; asked.set(id, q); seen.push(q); if (early.has(id)) { headers(q, early.get(id)); early.delete(id); }
     };
     cdp.on('Network.requestWillBeSent', (e) => { if (e.redirectResponse) end(e.requestId, {}); ask(e.requestId, e.request.url, e.type, e.frameId, e.request.method); });
     cdp.on('Network.responseReceived', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.response.status; if (q.type === 'EventSource') end(e.requestId, {}); } }); // an event stream has no end
@@ -71,8 +75,11 @@ export async function watchOutside(ctx, { ours, source = null }) {
     // only a request that names an origin needs the permission (data, module scripts): that too comes on its own, before the request is named or after
     const named = new Set(); cdp.on('Network.requestWillBeSentExtraInfo', (e) => { if (Object.keys(e.headers).some((n) => n.toLowerCase() === 'origin')) named.add(e.requestId); });
     cdp.on('Network.responseReceivedExtraInfo', (e) => { const q = asked.get(e.requestId); if (q) headers(q, e); else early.set(e.requestId, e); });
-    const close = page.close.bind(page); page.close = async (o) => { for (let i = 0; i < 20 && [...asked.values()].some((q) => q.end?.cors && q.allows === undefined); i += 1) await new Promise((k) => { setTimeout(k, 50); }); return close(o); };
-    cdp.on('Network.loadingFinished', (e) => end(e.requestId, {}));
+    const close = page.close.bind(page); page.close = async (o) => { for (let i = 0; i < 20 && [...asked.values()].some((q) => q.reading || (q.end?.cors && q.allows === undefined)); i += 1) await new Promise((k) => { setTimeout(k, 50); }); return close(o); };
+    cdp.on('Network.loadingFinished', (e) => {
+      end(e.requestId, {}); const q = asked.get(e.requestId); if (!q || q.status !== 200 || !['XHR', 'Fetch', 'Script'].includes(q.type) || e.encodedDataLength > ERROR_MAX) return; // a refusal can come as a good answer
+      q.reading = true; cdp.send('Network.getResponseBody', { requestId: e.requestId }).then((b) => { q.said = b.base64Encoded ? null : errorAnswer(b.body); }).catch(() => {}).finally(() => { q.reading = false; });
+    });
     cdp.on('Network.loadingFailed', (e) => end(e.requestId, { failed: true, canceled: e.canceled, cors: e.corsErrorStatus?.corsError || '', blocked: e.blockedReason || '', error: e.errorText }));
     cdp.on('Network.webSocketCreated', (e) => ask(e.requestId, e.url, 'WebSocket', [...frames.keys()][0]));
     cdp.on('Network.webSocketHandshakeResponseReceived', (e) => { const q = asked.get(e.requestId); if (q) q.status = e.response.status; end(e.requestId, { failed: e.response.status !== 101 }); });
@@ -89,7 +96,30 @@ export async function watchOutside(ctx, { ours, source = null }) {
     const walk = ({ frame: f, childFrames = [] }) => { add(f.id, { parent: f.parentId, host: '' }); childFrames.forEach(walk); }; walk((await cdp.send('Page.getFrameTree')).frameTree);
     return page;
   };
-  return () => { const l = seen; seen = []; return l.map(({ end: e, status = 0, allows = '', needs, differs, ...q }) => ({ ...q, allows, ...(differs && needs() && { differs }), ...outcome(e, status, allows) })); };
+  return () => { const l = seen; seen = []; return l.map(({ end: e, status = 0, allows = '', needs, differs, reading, said, ...q }) => ({ ...q, allows, ...(differs && needs() && { differs }), ...(said && { said }), ...outcome(e, status, allows) })); };
+}
+
+/**
+ * An answer of only an error (service-link.mjs errorAnswer) is a refusal of our address when the source's page is given the content: the same address, or
+ * one with the same id. Its page is loaded once for that. list: what our pages asked for, changed in place; sourceOf(path) = the source's page. → the function that does it
+ */
+export function errorsProved({ sourceOf, headed = false, turn = (fn) => fn() }) {
+  const looks = new Map();
+  const look = async (browser, path) => {
+    const url = sourceOf(path); if (!url) return []; const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
+    try {
+      const take = await watchOutside(ctx, { ours: [new URL(url).host] }); const page = await ctx.newPage(); await goto(page, url, { waitUntil: 'load', timeout: 60000 }); await scrollThrough(page); await page.waitForTimeout(4000); await page.close(); return take();
+    } catch { return []; } finally { await ctx.close().catch(() => {}); }
+  };
+  return async (list) => {
+    const said = list.filter((y) => y.said && y.state === 'ok'); const open = [...new Set(said.map((x) => x.page))].filter((p) => !looks.has(p));
+    if (open.length) await turn(async () => { const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); try { for (const p of open) looks.set(p, await look(browser, p)); } finally { await browser.close().catch(() => {}); } });
+    for (const x of said) {
+      const ids = idsIn(x.url);
+      const there = looks.get(x.page).filter((y) => y.host === x.host && (y.address === x.address || idsIn(y.url).some((i) => ids.includes(i)))); const good = there.some((y) => y.state === 'ok' && !y.said);
+      if (good) Object.assign(x, { state: 'refused', proved: true, why: `answers 200 with only an error, ${x.said}, and gives the source's page the content` }); else x.note = `answers only ${x.said}, ${there.length ? 'to the source\'s page too' : 'and nobody knows whether the source\'s page is given more'}`;
+    }
+  };
 }
 
 /** In the page: the addresses its elements name, loaded or not (a lazy picture, one for another width). Links to other pages are none. */
@@ -117,7 +147,7 @@ const short = (l, n = 4) => `${[...new Set(l)].slice(0, n).join(', ')}${new Set(
  * A refusal nobody but the owner can lift: the service names the source as the address it allows, or the source's page uses this same address. A 401 or 403
  * to a request of our own code can be a key we do not send: that is not certain, so it counts only for a feature that runs their code.
  */
-export const byOwner = (x, kind, { source, uses }) => x.state === 'refused' && (isOld((urlOf(x.allows) || {}).host, source) || (uses(x.address) && (kind === 'embedded' || !/^answers/.test(x.why))));
+export const byOwner = (x, kind, { source, uses }) => x.state === 'refused' && (x.proved || isOld((urlOf(x.allows) || {}).host, source) || (uses(x.address) && (kind === 'embedded' || !/^answers/.test(x.why))));
 
 /**
  * The verdict. seen: what the pages asked for, each with `where` (preview | live), `round` and `feature` (null: the look at every page). tried: the rounds made, ['preview 1', …].
@@ -145,7 +175,8 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
       else if (refused.length) row(false, `${what}, does not load from the new address: refused in ${new Set(refused.map((x) => `${x.where} ${x.round}`)).size} of ${tried.length} rounds. ${say(refused)}`, true, refused);
       else {
         const apart = [...new Map(real.filter((x) => x.differs).map((x) => [x.address, `${x.address}: ${x.differs}`])).values()]; const all = `${what}: every request answered (${real.length}, in ${tried.length} rounds: ${tried.join(', ')})`;
-        row(true, apart.length ? `${all}, but it depends on the place: some visitors may see it empty until the owner sends the permission with every answer. ${short(apart, 3)}` : all); if (apart.length) rows.at(-1).place = true;
+        const odd = short(real.filter((x) => x.note).map((x) => `${x.address} ${x.note}`), 3);
+        row(true, odd ? `${all}. LOOK: ${odd}` : apart.length ? `${all}, but it depends on the place: some visitors may see it empty until the owner sends the permission with every answer. ${short(apart, 3)}` : all); if (apart.length) rows.at(-1).place = true;
       }
     }
   }
@@ -188,7 +219,7 @@ export async function lookAtPages({ origin, paths, authHeader = null, ours, sour
         const path = queue.shift(); const page = await ctx.newPage(); let named = [];
         try {
           const r = await goto(page, origin + path, { waitUntil: 'load', timeout: 60000 }); if (!r || !r.ok()) closed.push(`${path} (${r ? r.status() : 'no answer'})`); else if (keep.includes(path)) documents.set(path, await r.text());
-          await page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await new Promise((k) => { setTimeout(k, 60); }); } });
+          await scrollThrough(page);
           await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}); named = await page.evaluate(namedInPage);
         } catch (e) { closed.push(`${path} (${String(e.message).split('\n')[0].slice(0, 80)})`); }
         await page.close(); seen.push(...take(), ...named.map(urlOf).filter((u) => u && isOld(u.host, source)).map((u) => ({ host: u.host, address: `${u.origin}${u.pathname}`, type: 'named', page: path, state: 'ok' })));
