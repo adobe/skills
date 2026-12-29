@@ -64,6 +64,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `h1` and keeps its look.
 - A link alone in bold is a primary button, in italics a secondary one. `/nav` and `/footer` are documents, read by the
   `header` and `footer` blocks. Paths have no extension, no trailing slash, lower case.
+- The platform makes a heading's `id` from its words. Where links lead to another `id` on the live page (`#faq`), let the
+  block's or the page's code set that one, before the page scrolls to it.
 - The platform wraps every image in `<p><picture>` and serves it as `/media_<hash>`. A cell that starts with text or an
   image followed by more is wrapped in one `<p>` before the block's code runs. An empty section keeps its padding:
   `main .section:empty { display: none }`.

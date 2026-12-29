@@ -132,6 +132,11 @@ export function installActions() {
     for (let n = walk.nextNode(); n && s.length < 160; n = walk.nextNode()) if (n.nodeValue.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !inShutAnswer(n.parentElement) && !n.parentElement.closest('script,style,noscript')) s += ` ${n.nodeValue}`;
     return clean(s).slice(0, 160);
   };
+  /** No such place: the headings that share a word with the link or the place's name, nearest first. One of them may be meant, under an id of its own. */
+  const headsLike = (k, said) => {
+    const bits = (t) => new Set(clean(t).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)); const want = bits(`${k} ${said}`);
+    return [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => { const has = bits(h.textContent); return { id: h.id, t: clean(h.textContent).slice(0, 120), n: [...has].filter((w) => want.has(w)).length / (has.size || 1) }; }).filter((h) => h.n).sort((a, b) => b.n - a.n).slice(0, 5).map(({ n, ...h }) => h);
+  };
   /** How far down the page is scrolled when it stands at a chapter, by the page's own rules; null when there is no such place. */
   const startOf = (k) => { const e = named(k); return e ? Math.round(e.getBoundingClientRect().top + scrollY - (parseFloat(getComputedStyle(e).scrollMarginTop) || 0) - (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0)) : null; };
   const chapters = (e) => { // the list a chapter link stands in, however deep
@@ -250,7 +255,7 @@ export function installActions() {
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
         foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
-        ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to) } : goes(a) ? { href: a.href } : {}),
+        ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
       }];
     });
   };

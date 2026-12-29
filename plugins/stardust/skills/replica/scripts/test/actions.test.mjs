@@ -160,7 +160,7 @@ await check('a box that closes when an entry is chosen is opened again for the n
 });
 await check('a contents list of 14: two are pressed, each is judged by what stands at its place; one that leads nowhere and one to the wrong chapter are named, and no other', () => {
   assert.equal(toc.used, 2); assert.ok(toc.controls.every((c) => c.to && /^About subject \d+ What/.test(c.there)), JSON.stringify(toc.controls[3])); assert.equal(say(toc, toc), ''); assert.equal(compareActions(toc, toc, { place }).compared, 14);
-  assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
+  assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page; its heading "About subject 4" is there: the platform makes the id from the words, so let your code set the live page\'s id on it\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
 });
 const areas = await all(['', 'links', 'wrong', 'gone', 'off'].map((f) => () => use('areas', 1440, f)));
 await check('a list that brings the visitor to a place: the place counts, not the way there, also for the links that were not pressed; a wrong place and none are named', () => {

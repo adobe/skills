@@ -33,6 +33,11 @@ const some = (list, n, sep = ' ') => list.slice(0, n).join(sep) + (list.length >
 const pageNo = (a) => { const m = /[?&](?:page|paged|pg|p)=(\d+)|\/page\/(\d+)/i.exec(a || ''); return m ? Number(m[1] ?? m[2]) : null; };
 /** Do both links lead to the same place in the page? The name of the place may stand on a heading here and on the box around it there. */
 const sameChapter = (a, b) => { const [x, y] = [a, b].map((t) => words(t).join(' ')); return !x || y.includes(x.slice(0, 40).trim()) || (!!y && x.includes(y.slice(0, 40).trim())); };
+/** A link to a place we do not have. Where the heading it leads to on the live page stands here, what to do: the platform makes a heading's id from its words. */
+const noPlace = (l, b) => {
+  const says = (t) => words(t).join(' '); const h = says(l.there) && (b.heads || []).find((x) => says(x.t) && `${says(l.there)} `.startsWith(`${says(x.t)} `));
+  return `there is no #${b.to} on the page${h ? `; its heading "${h.t.slice(0, 40)}" is there${h.id ? ` with the id "${h.id}"` : ''}: the platform makes the id from the words, so let your code set the live page's id on it` : ''}`;
+};
 /** Where a control is now: a panel that opened may have moved it. */
 const now = (c) => (c.after?.shows ? c.after.y : c.y);
 
@@ -165,7 +170,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
     if (toChapter) { // a chapter link: judged by what stands at its place, also where nobody pressed it
-      if (b.there === null) { say('leads nowhere', `there is no #${b.to} on the page`); return; }
+      if (b.there === null) { say('leads nowhere', noPlace(l, b)); return; }
       if (!sameChapter(l.there, b.there)) { say('leads to another place', `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`); return; }
       if (!d || !b.did) { compared += 1; return; }
       const tops = [d.top, b.did.top]; const known = tops.every(Number.isFinite); stands = known && Math.abs(tops[0] - tops[1]) <= far;
@@ -176,7 +181,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else unusable(b, say); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
-      if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
+      if (b.there === null) say('leads nowhere', noPlace(l, b)); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
     }
     // an arrow that takes a picture away and brings none leaves an empty place: a fault of the live page, not to be copied. A filter, and what closes, are no arrows
     if (slider && !isDot(l) && !CLOSE.test(nameOf(l)) && d.gone.length && !d.appeared.length && !d.dx && !d.dy && !d.goes && !d.media.length && Math.abs(d.scroll) < 3 && (!e || e.none)) { if (!d.settled) say(live.again ? 'not judged' : ONCE_MORE, `on the live page it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')}, and nobody saw whether something comes in its place${live.again ? ', in two looks' : ''}; ours does nothing`, { time: true, live: true }); else note(EMPTIES, `it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')} and nothing comes in its place; here it stays`); return; }
