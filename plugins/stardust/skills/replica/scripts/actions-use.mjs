@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, inFrames, installActions, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 8; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 9; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -25,7 +25,9 @@ const most = (list) => { const n = new Map(); list.forEach((v) => n.set(v, (n.ge
 export function changes(a, b, restless = new Set()) {
   const free = (id) => !restless.has(Number(id)); const scroll = b.state.scroll - a.state.scroll;
   const twin = (r, rows) => Object.values(rows).some((o) => o.t === r.t && o.k === r.k && near(o, r)); // rebuilt, and looks the same
-  const only = (x, y) => Object.values(x.rows).filter((r) => free(r.id) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
+  // a header that goes and comes with the scroll: that is the scroll, not the press. Not the box the pressed control stands in (`a.pin`): it was closed, and the page got shorter
+  const rolled = (r, y) => Math.abs(scroll) > 2 && (y.out || {})[r.id] !== undefined && y.out[r.id] !== a.pin;
+  const only = (x, y) => Object.values(x.rows).filter((r) => free(r.id) && !rolled(r, y) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
   const moved = Object.values(b.rows).filter((r) => free(r.id) && a.rows[r.id] && a.rows[r.id].t === r.t).map((r) => ({ id: r.id, dx: r.x - a.rows[r.id].x, dy: r.y - a.rows[r.id].y }))
     .filter((m) => Math.abs(m.dx) > 2 || (Math.abs(m.dy) > 2 && Math.abs(m.dy - scroll) > 2)); // what is fixed to the window goes with the scroll
   const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const now = new Set(b.state.media.map((m) => m.id)); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
@@ -72,7 +74,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   await page.evaluate(withAnswers(installActions));
 
   // ---- looking
-  const see = () => page.evaluate(() => ({ rows: window.__sdAct.rows(), state: window.__sdAct.state() }));
+  const see = () => page.evaluate(() => ({ rows: window.__sdAct.rows(), out: window.__sdAct.out(), state: window.__sdAct.state() }));
   const still = async (max = 1800) => { await act('calm', max); return see(); };
   const park = () => page.mouse.move(Math.round(width / 2), 896);
   const restless = new Set(); let moving = []; // what moves without anybody touching the page: the rows, and their names
@@ -108,7 +110,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
-    await sleep(40); const a = await still(900); await act('mark'); nav = null; popup = null; await page.mouse.move(...p, { steps: 3 });
+    await sleep(40); const a = await still(900); a.pin = await act('pin', c.id); await act('mark'); nav = null; popup = null; await page.mouse.move(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless);
       if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };

@@ -79,8 +79,8 @@ export function installActions() {
   const up = (e) => e.parentElement || e.getRootNode().host || null;
 
   // ---- visible to a visitor: painted, on the page, not cut to nothing by an ancestor. What an ancestor lets through is worked out once per look
-  let windows = new Map(); let styles = new Map();
-  const fresh = () => { windows = new Map(); styles = new Map(); };
+  let windows = new Map(); let styles = new Map(); let pins = new Map();
+  const fresh = () => { windows = new Map(); styles = new Map(); pins = new Map(); };
   const styleOf = (e) => {
     let c = styles.get(e);
     if (!c) { const s = getComputedStyle(e); const none = s.display === 'contents'; // no box of its own: it holds nothing and cuts nothing
@@ -95,10 +95,12 @@ export function installActions() {
     return p && p !== document.body && p !== document.documentElement ? p : null;
   };
   const tabRow = (e) => e.matches('[role=tablist]') || e.querySelectorAll(':scope > [role=tab], :scope > button, :scope > li > button, :scope > li[role=tab]').length > 1;
+  // what is fixed to the window (its container is no other box, a transformed one for example) is never reached by scrolling the page: gone when it stands above or wholly below the window
+  const pinned = (e) => styleOf(e).position === 'fixed' && e.offsetParent === null; const sunk = (e) => e.getBoundingClientRect().top >= innerHeight - 1.5;
+  const around = (e) => { const h = holder(e); return h ? through(h) : pinned(e) ? [0, 0, innerWidth, sunk(e) ? 0 : 1e7] : [0, -scrollY, innerWidth, 1e7]; };
   const through = (e) => { // the part of the page an element's children can be seen in: [left, top, right, bottom]
-    if (!e) return [0, -scrollY, innerWidth, 1e7];
     if (windows.has(e)) return windows.get(e);
-    let r = through(holder(e)); const s = styleOf(e);
+    let r = around(e); const s = styleOf(e);
     if (s.path !== 'none' && /inset\((100|50)%|inset\([^)]* 100%/.test(s.path)) r = NONE;
     else if (s.position === 'absolute' && /^rect\((0|1)px,? (0|1)px,? (0|1)px/.test(s.clip)) r = NONE;
     else if (s.x !== 'visible') {
@@ -113,8 +115,9 @@ export function installActions() {
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;
     if (through(e) === NONE && styleOf(e).path === 'none') return false;
-    const r = meet(through(holder(e)), [b.left, b.top, b.right, b.bottom]); return r[2] - r[0] > 1.5 && r[3] - r[1] > 1.5 && !inShutAnswer(e);
+    const r = meet(around(e), [b.left, b.top, b.right, b.bottom]); return r[2] - r[0] > 1.5 && r[3] - r[1] > 1.5 && !inShutAnswer(e);
   };
+  const pinOf = (e) => { if (!pins.has(e)) { const h = pinned(e) ? null : holder(e); pins.set(e, pinned(e) ? e : h && pinOf(h)); } return pins.get(e); }; // the fixed box it stands in
   const all = () => {
     const out = [];
     const walk = (root) => root.querySelectorAll('*').forEach((e) => { if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META|BR)$/i.test(e.tagName) || e.ownerSVGElement) return; out.push(e); if (e.shadowRoot) walk(e.shadowRoot); });
@@ -165,7 +168,7 @@ export function installActions() {
     return e.getBoundingClientRect().top + scrollY < 180 && !main ? 'header' : 'page';
   };
 
-  const S = { ids: new WeakMap(), els: [], ignore: new Set() };
+  const S = { ids: new WeakMap(), els: [], ignore: new Set(), held: new Set() };
   const id = (e) => { if (!S.ids.has(e)) { S.ids.set(e, S.els.length); S.els.push(e); } return S.ids.get(e); };
 
   /**
@@ -189,7 +192,10 @@ export function installActions() {
     const a = link(e); const of = k === 'text' ? drawn(e) : null; // a picture's alternative text can hold all the words of a drawing
     return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
   };
-  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) m[r.id] = r; } return m; };
+  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { m[r.id] = r; if (pinOf(e)) S.held.add(e); } } return m; };
+  /** Of what was seen before: what now stands outside the window with the box that is fixed to it, { its id: the id of that box }. */
+  S.out = () => { fresh(); const m = {}; S.held.forEach((e) => { if (!e.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return; const b = e.getBoundingClientRect(); if (b.width < 2 || (b.bottom > 1.5 && b.top < innerHeight - 1.5)) return; const p = pinOf(e); if (p && !shown(e)) m[id(e)] = id(p); }); return m; };
+  S.pin = (i) => { const e = S.els[i]; if (!e?.isConnected) return null; fresh(); const p = pinOf(e); return p ? id(p) : null; };
   S.state = () => ({
     scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, path: location.pathname + location.search + location.hash, step: window.navigation?.currentEntry?.index ?? 0,
     // `plays`: not one whose file is broken or missing; `waits`: it starts by itself as soon as enough of it is here
