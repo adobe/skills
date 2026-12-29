@@ -711,10 +711,10 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     page.on('request', (q) => { if (mine(q)) coming.add(q); }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => coming.delete(q));
     const drawn = async () => { // → the addresses that have not come within PICTURES_MS
       const end = Date.now() + Math.min(PICTURES_MS, limitMs - (Date.now() - begun) - 5000);
-      while (Date.now() < end) {
-        // the scroll above passed before some were on the page, or too fast for them: a visitor who scrolls gets them. Not those in a closed panel. What has come is in its place after two frames, and may have brought others
+      let still = 0; while (Date.now() < end) {
+        // the scroll above passed before some were on the page, or too fast for them: a visitor who scrolls gets them. Not those in a closed panel. What has come is in its place after two frames; its load event, which may bring others, can run after them: so nothing may be open twice
         const open = await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => { const l = [...document.images].filter((e) => !e.complete && e.checkVisibility()); for (const e of l) if (e.loading === 'lazy') e.loading = 'eager'; r(l.length); })); }));
-        if (!open && !coming.size) break; await new Promise((r) => { setTimeout(r, 50); });
+        still = open || coming.size ? 0 : still + 1; if (still > 1) break; await new Promise((r) => { setTimeout(r, 50); });
       }
       return [...coming].map((q) => q.url().replace(/[?#].*/, '').slice(-80)).sort();
     };
