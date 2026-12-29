@@ -99,6 +99,7 @@ export const HELP = `reference — freeze a page's origin reference after primin
 Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed | --expect-url <url>
                        passed to every stitch-shot capture unchanged (--settle always rides)
+  --hold-first <file>  stitch-shot --hold-first: the turns of an earlier capture (its baseline.json)
   --clock <t>@<zone>   the page opened with the clock of an earlier capture (stitch-shot --clock; baseline.json clock)
   --hold-timers | --hold-min <ms>
                        stitch-shot's timer hold (default OFF; --hold-min implies it, default and floor 2000 ms), on every capture
@@ -174,7 +175,7 @@ const round2 = (n) => Number(Number(n).toFixed(2));
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const HOLD_MIN_DEFAULT = 2000; // stitch-shot's
 const NUM = { '--hold-min': 'holdMin', '--width': 'width', '--vh': 'vh', '--captures': 'captures', '--floor-max': 'floorMax', '--height-max': 'heightMax', '--variable-max': 'variableMax', '--band': 'band', '--band-min': 'bandMin', '--pad': 'pad', '--timeout': 'timeout' };
-const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main', '--expect-url': 'expectUrl', '--menus': 'menus', '--page': 'page', '--clock': 'clock' };
+const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main', '--expect-url': 'expectUrl', '--menus': 'menus', '--page': 'page', '--clock': 'clock', '--hold-first': 'holdFirst' };
 const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot', '--actions': 'actions' };
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -219,7 +220,7 @@ export function parseArgs(argv) {
 
 // The flags every capture of one freeze gets (prime and kept alike).
 export function captureArgs(o) {
-  return ['--width', String(o.width), '--settle', ...(o.stuck ? ['--stuck', String(o.stuck)] : []), ...(o.clock ? ['--clock', o.clock] : []), ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
+  return ['--width', String(o.width), '--settle', ...(o.stuck ? ['--stuck', String(o.stuck)] : []), ...(o.clock ? ['--clock', o.clock] : []), ...(o.holdFirst ? ['--hold-first', o.holdFirst] : []), ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
     ...(o.dismiss ? ['--dismiss', o.dismiss] : []), ...(o.noDismiss ? ['--no-dismiss'] : []), ...(o.locale ? ['--locale', o.locale] : []), ...(o.headed ? ['--headed'] : []),
     ...(holdOf(o) ? ['--hold-timers', '--hold-min', String(holdOf(o))] : []), ...(o.expectUrl ? ['--expect-url', o.expectUrl] : [])];
 }
@@ -387,7 +388,9 @@ export function freeze(o, deps) {
   const snapWhy = b && plan ? deps.snapshot.staleness(deps.readJson(join(o.dir, SNAPSHOT_FILE)), { url: o.url, width: o.width, baseline: b, need: plan.want }) : null;
   if (snapWhy) deps.note(`reference: frozen again — the live snapshot is ${snapWhy === 'missing' ? 'missing' : `stale: ${snapWhy}`}`);
   // a freeze that asks for the timer hold never reuses a reference frozen without it (or with another threshold)
-  if (b && !o.force && !snapWhy && !(holdOf(o) && recordedHold(b) !== holdOf(o))) {
+  const turned = holdOf(o) && !!b && !!b.timers && b.timers.chains > 0 && !b.timers.turns; // capture-clock.mjs untried: this file runs without its neighbours too
+  if (turned) deps.note('reference: frozen again — a chain of timers ran once in it and nobody looked what it moved');
+  if (b && !o.force && !snapWhy && !turned && !(holdOf(o) && recordedHold(b) !== holdOf(o))) {
     const kept = typeof b.hint === 'string' && b.hint && !holdOf(o) && !recordedHold(b) ? b.hint : null;
     return { code: 0, line: verdictLine({ ...b, stable: b.stable !== false, forced: true }, 'reused'), result: b, reused: true, ...(kept ? { hint: kept } : {}) };
   }

@@ -30,3 +30,18 @@ function setClock(off, origin) {
 }
 /** The script for a page of `url`; '' without a clock. It goes before every other script that reads the time. */
 export const clockScript = (c, url) => (c ? `(${setClock})(${Date.parse(c.at) - Date.now()}, ${JSON.stringify(new URL(url).origin)});` : '');
+
+// ── What turns by itself on the live page (stitch-shot.mjs § Timer hold: timers.turns [{ every, at, y }]) ──
+/** A record in which a chain of timeouts was caught after its first link, and nobody looked whether it had moved something: a slider may stand on its second slide. Pure. */
+export const untried = (t) => !!(t && t.chains && !t.turns);
+/**
+ * Does our page set a clock for what turns on the live page? `turns` = the live record's, `ours` = the timers of our picture. A timer of that delay does.
+ * Another long timer, an animation, a loop of frames or of short timers may: nobody can tell from here, so it is named and fails nothing. → { still } | { unsure } | null. Pure.
+ */
+export function turning(turns, ours) {
+  if (!turns.length || !ours || !Number.isInteger(ours.first) || ours.first || turns.some((t) => ours.delays.includes(t.every))) return null;
+  const t = turns[0]; const live = `${t.at} at y ${t.y} turns by itself every ${t.every / 1000} s on the live page`;
+  return ours.held || ours.other ? { unsure: `${live}: look whether ours does, the check cannot tell` } : { still: `${live}, ours never does` };
+}
+/** The line of a page for what the check could not tell, once. Pure. */
+export const turnRepairs = (widths = {}) => Object.values(widths).map((x) => x.unsure).filter(Boolean).slice(0, 1);

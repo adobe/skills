@@ -739,6 +739,15 @@ await check('installTimerHold: a self-re-arming setTimeout carousel advances ONC
   arm(); a.advance(60000);
   assert.equal(slide, 1); assert.equal(state.chains, 1);
 });
+await check('installTimerHold: with the delays of known turns every timeout of that delay is held from the first one on, the others run once as before; what else moves is counted: a frame loop, short timers, not two single frames', () => {
+  let a = clockWindow(); let state = installTimerHold(a.win, 2000, [5000]); let slide = 0; let late = 0;
+  a.win.setTimeout(() => { slide += 1; }, 5000); a.win.setTimeout(() => { late += 1; }, 3000); a.advance(60000);
+  assert.deepEqual([slide, late, state.first, state.held, state.other], [0, 1, 1, 1, 0]);
+  a = clockWindow(); a.win.requestAnimationFrame = (cb) => a.win.setTimeout(cb, 16); state = installTimerHold(a.win, 2000, [5000]);
+  a.win.requestAnimationFrame(() => a.win.requestAnimationFrame(() => {})); a.advance(1000); assert.equal(state.other, 0);
+  const loop = () => a.win.requestAnimationFrame(loop); loop(); a.advance(2000); assert.equal(state.other > 0, true);
+  a = clockWindow(); state = installTimerHold(a.win, 2000, [5000]); a.win.setInterval(() => {}, 100); assert.equal(state.other, 1);
+});
 await check('installTimerHold: an unrelated one-shot timeout with the delay of one that already fired still runs — only the same callback code is a chain', () => {
   const a = clockWindow(); const state = installTimerHold(a.win, 2000); const ran = [];
   a.win.setTimeout(() => { ran.push('A'); }, 2000); a.advance(2500);
@@ -763,7 +772,7 @@ await check('installTimerHold: one-shot timeouts of any length fire once as the 
 });
 await check('timerHoldScript: the init script is installTimerHold serialized, and runs in a bare page context', () => {
   const src = timerHoldScript(2000);
-  assert.ok(src.startsWith(`(${String(installTimerHold)})(window, 2000)`));
+  assert.ok(src.startsWith(`(${String(installTimerHold)})(window, 2000, [])`));
   const { win, advance } = clockWindow(); let slide = 0;
   runInNewContext(src, { window: win });
   win.setInterval(() => { slide += 1; }, 5000); advance(20000);
@@ -838,10 +847,17 @@ if (pwProbe.status !== 0) {
   const hero = (script) => html('Carousel', `<div id="hero" style="height:300px;background:${SLIDES[0]}"></div><section></section><script>const S = ${JSON.stringify(SLIDES)}; let i = 0; const next = () => { i = (i + 1) % S.length; document.getElementById('hero').style.background = S[i]; }; ${script}</script>`);
   pages['/carousel-interval'] = hero('setInterval(next, 5000);');
   pages['/carousel-chain'] = hero('const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000);');
+  // a service that asks again every 3 s and moves nothing; a chain whose second link leaves the page, and one that asks a question: none is a slider
+  pages['/asks-again'] = hero("const ask = () => { fetch('/pinged', { method: 'POST' }); setTimeout(ask, 3000); }; setTimeout(ask, 3000);");
+  pages['/leaves'] = hero("let n = 0; const go = () => { n += 1; if (n > 1) { next(); document.location.href = '/ok'; } setTimeout(go, 3000); }; setTimeout(go, 3000);");
+  pages['/question'] = hero("let n = 0; const go = () => { n += 1; if (n > 1) { next(); alert('Still here?'); } setTimeout(go, 3000); }; setTimeout(go, 3000);");
+  // a slider on a page that moves as a whole a moment after it is back at the top
+  pages['/shifts'] = hero("const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000); let far = false; addEventListener('scroll', () => { if (scrollY > 300) far = true; else if (far && scrollY === 0) setTimeout(() => { document.body.style.paddingTop = '40px'; }, 700); });");
+  const asked = {};
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
-    const body = pages[path];
+    const body = pages[path]; asked[path] = (asked[path] || 0) + 1;
     if (!body) { res.writeHead(404); res.end('not here'); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(path === '/csp' ? { 'content-security-policy': CSP } : {}) });
     res.end(body);
@@ -918,12 +934,27 @@ if (pwProbe.status !== 0) {
       assert.notEqual(hex(ivFree.out, 400, 150), SLIDES[0], 'unheld: the carousel advanced before the capture');
       assert.equal('timers' in ivFree.cap, false); assert.doesNotMatch(ivFree.stdout, /timers held/);
     });
-    await check('e2e --hold-timers: a self-re-arming 3 s setTimeout carousel is captured after exactly ONE advance (held 1, chains 1, the line says so); without the flag it has advanced twice or more', () => {
+    await check('e2e --hold-timers: a self-re-arming 3 s setTimeout carousel is captured on its FIRST slide: the page is loaded once more with the first turn held too, and the record names the turn; without the flag it has advanced twice or more', () => {
       assert.equal(chHeld.status, 0, chHeld.stderr + chHeld.stdout); assert.equal(chFree.status, 0, chFree.stderr + chFree.stdout);
-      assert.equal(hex(chHeld.out, 400, 150), SLIDES[1]);
-      assert.deepEqual(chHeld.cap.timers, { hold: 2000, held: 1, intervals: 0, chains: 1, delays: [3000] });
-      assert.match(chHeld.stdout, /timers held: 1 .*a timeout chain is held after its first tick/);
+      assert.equal(hex(chHeld.out, 400, 150), SLIDES[0]); assert.equal(asked['/carousel-chain'], 3, 'two loads held, one free');
+      const { turns, ...t } = chHeld.cap.timers; assert.deepEqual(t, { hold: 2000, held: 1, intervals: 0, chains: 0, delays: [3000], first: 1, other: 0 });
+      assert.deepEqual(turns, [{ every: 3000, at: 'div#hero', y: 0 }]);
+      assert.match(chHeld.stdout, /it turns by itself: div#hero at y 0, every 3 s: loaded once more, with the first turn held/);
       assert.ok(SLIDES.indexOf(hex(chFree.out, 400, 150)) >= 2, `unheld: slide ${hex(chFree.out, 400, 150)}`);
+    });
+    writeFileSync(join(work, 'turns.json'), JSON.stringify({ timers: chHeld.cap.timers })); const before = asked['/carousel-chain']; const hold = ['--hold-timers', '--wait', '4000'];
+    const [known, ours, asks, leaves, question, shifts] = await Promise.all([stitch('/carousel-chain', 'ch-known', [...hold, '--hold-first', 'turns.json']), stitch('/late-content', 'late-ours', [...hold, '--build', '--hold-first', 'turns.json']), stitch('/asks-again', 'asks', hold), stitch('/leaves', 'leaves', hold), stitch('/question', 'question', hold), stitch('/shifts', 'shifts', [...hold, '--settle'])]);
+    await check('e2e --hold-first: a page whose turns are known is loaded once; a page of ours without a slider says that it held none', () => {
+      assert.equal(known.status, 0, known.stderr); assert.equal(hex(known.out, 400, 150), SLIDES[0]); assert.equal(asked['/carousel-chain'], before + 1); assert.equal(known.cap.timers.turns.length, 1);
+      assert.equal(ours.status, 0, ours.stderr); assert.equal(ours.cap.timers.other, 0);
+    });
+    await check('e2e: a chain that moves nothing is a service: one load, `turns: []`, and running it by hand sends nothing', () => {
+      assert.equal(asks.status, 0, asks.stderr); assert.equal(asked['/asks-again'], 1); assert.deepEqual(asks.cap.timers.turns, []); assert.equal(asks.cap.timers.chains, 1);
+      assert.equal(asked['/pinged'], 1, 'the page itself asked once, in its own time'); assert.equal(hex(asks.out, 400, 150), SLIDES[0]);
+    });
+    await check('e2e: a slider is found on a page that moves once as a whole when it is back at the top', () => { assert.equal(shifts.status, 0, shifts.stderr); assert.equal(asked['/shifts'], 2); assert.equal(shifts.cap.timers.turns[0].every, 3000); });
+    await check('e2e: a chain that leaves the page or asks a question is let alone', () => {
+      for (const [r, at] of [[leaves, '/leaves'], [question, '/question']]) { assert.equal(r.status, 0, r.stderr); assert.equal(asked[at], 1, at); assert.deepEqual(r.cap.timers.turns, [], at); assert.equal(hex(r.out, 400, 150), SLIDES[0], at); }
     });
     await check('e2e --hold-timers: content that arrives through one-shot timeouts of 2.5 s (two, armed together) and 3 s still renders — nothing held', () => {
       assert.equal(lateHeld.status, 0, lateHeld.stderr + lateHeld.stdout);
