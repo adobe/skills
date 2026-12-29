@@ -123,6 +123,15 @@ export function itemsOf(sides, { shared = () => false } = {}) {
   return { items, counts, unitOf, units };
 }
 
+/** Places that hold several designs, one of them seen: three or more children of one element in the same box, exactly one drawn. The live page changes them, also where nothing moved while it was looked at. → [{ on, off, from, to }] of one side. Pure. */
+export function stacksOf({ els }) {
+  const kids = new Map(); for (const e of els) if (e.box[2] >= 60 && e.box[3] >= 40) kids.set(e.parent, [...(kids.get(e.parent) || []), e]); const out = [];
+  for (const list of kids.values()) for (const on of list.length < 3 ? [] : list.filter((e) => e.flags & 1)) {
+    const same = list.filter((e) => e !== on && e.box.every((v, k) => Math.abs(v - on.box[k]) <= 3)); if (same.length > 1 && !same.some((e) => e.flags & 1)) out.push({ on, off: same });
+  }
+  return out;
+}
+
 /** The type of an item at every width, as one line: the same line = the same letter. */
 const typeOf = (at, only = null) => { const v = (f) => row(at.map((e) => (e && e.on && e.said ? f(e.said) : null))); const all = { size: v((s) => `${s.fs}/${s.lh || 'normal'}`), weight: v((s) => s.fw), family: v((s) => s.ff), colour: v((s) => hex(s.color)), align: v((s) => s.ta), case: v((s) => s.tt) }; return (only ? only.map((k) => all[k]) : [all.size, all.weight, all.family, all.colour, all.align, ...(all.case === 'none' ? [] : [all.case])]).join(' · '); };
 
@@ -156,6 +165,10 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}
     }).join('');
     return flat(say(top.node));
   };
+  const stacks = new Map(); sides.forEach((s, k) => { // said once, at the first line inside the design that is seen
+    for (const { on, off } of stacksOf(s)) { const p = on.parent < 0 ? on : s.els[on.parent]; const held = unitOf[k][p.i]; const inside = (it) => { const e = it.u.at[k]; return e && e.i >= p.i && e.i <= p.end; }; const at = items.find((it) => inside(it) && it.u.at[k].i >= on.i) || items.find(inside); if (at && !stacks.has(held)) stacks.set(held, { at, said: ` · ${off.length + 1} DESIGNS HERE, 1 seen: ${on.sel}; not seen: ${off.every((e) => e.sel === on.sel) ? `${off.length} of the same name` : [...new Set(off.map((e) => e.sel))].join(', ')}. Find out when` }); }
+  });
+  const stacked = (it) => [...stacks.values()].filter((x) => x.at === it).map((x) => x.said).join('');
   let first = true; const lines = [];
   for (const it of items) {
     const { u, e } = it; const { at } = u; const pad = '  '.repeat(it.depth); if (it.kind === 'aloud') { lines.push({ it, line: `${pad}${e.sel} "${flat(e.own)}" (only read aloud)` }); continue; }
@@ -172,7 +185,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}
       if (a.href !== undefined) line += ` → ${a.href}`; if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
       if (e.tag === 'select') { const o = kidsOf(e.node).filter((c) => c[0] === 'option').map((c) => flat(kidsOf(c).join(' '))); line += ` options ${o.slice(0, 20).join(', ')}${o.length > 20 ? ` and ${o.length - 20} more` : ''}`; }
     }
-    const bg = colours(at); const deco = at.some((x) => x && x.on && x.said && (x.flags & 16) && !x.said.bg); lines.push({ it, line: `${line}${bg}${deco ? ' DECO' : ''}${state} @ ${box}` });
+    const bg = colours(at); const deco = at.some((x) => x && x.on && x.said && (x.flags & 16) && !x.said.bg); lines.push({ it, line: `${line}${bg}${deco ? ' DECO' : ''}${state} @ ${box}${stacked(it)}` });
   }
   const html = `stardust/current/pages/${slug}.html`;
   const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
@@ -189,6 +202,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false } = {}
     `- what a click or a hover opens and changes: \`stardust/replica/gates/all-<width>/${slug}/actions/record.md\` (the header's: \`header.md\`)`,
     ...(counts.hidden ? [`- ${counts.hidden} elements with words that are drawn at no width: \`html-slice.mjs ${html} body --text\``] : []),
     ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
+    ...(stacks.size ? [`- ${stacks.size} place(s) with "DESIGNS HERE": the saved page holds them all, so the live page changes them, by itself or at a click, even if nothing moved while you looked. The others: \`html-slice.mjs ${html} "<.class>"\``] : []),
     ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
     '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`)];
   const parts = split(lines); if (cutOnly) return { parts, units: itemUnits, widths }; const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {

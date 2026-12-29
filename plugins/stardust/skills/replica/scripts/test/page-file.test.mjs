@@ -27,14 +27,15 @@ const page = ({ more = '', card = '', late = '<p id="late">The last words of the
   <header><a href="/start">Our shop</a> <span>${own}</span></header><main><section><h1>A page about bread</h1><p id="aloud">Only for a screen reader</p><p id="gone">Never drawn</p><p id="phone">Call us from your phone</p></section>
   <section id="card"><p id="text">Bread is <strong>baked daily</strong> in <a href="/oven">our oven</a>, by hand.</p>${card}<img id="photo" src="/large.svg" alt="A loaf"></section>
   <section style="height:300px"><div id="shape"><img src="/small.svg" alt="In a triangle" width="200" height="100"></div><div id="shut"><p>In a shut panel</p></div><div style="display:contents;overflow:hidden"><p>In a slider without a box</p></div><div style="position:absolute;left:3000px"><p>Next slide</p><img src="/small.svg" alt="The next one" width="60" height="40"></div>${late}</section></main>`;
-const PAGES = { '/bread': page(), '/cake': page({ own: 'Cake week' }), '/ours': page({ more: '#card{margin-top:42px}#card strong{color:#00a}', late: '<p>Words nobody wrote</p>' }), '/same': page().replace(/<section id="card">/, '<section id="card" class="other"><div>').replace('alt="A loaf"></section>', 'alt="A loaf"></div></section>') };
+const card = (name, seen) => `<div class="${name}" style="position:absolute;inset:0;opacity:${seen ? 1 : 0}"><p>Card of ${name}</p></div>`; const pile = (...cards) => `<div style="position:relative;width:300px;height:80px">${cards.join('')}</div>`;
+const PAGES = { '/cards': page({ late: pile(card('blue', 0), card('green', 1), card('red', 0)) + pile(card('front', 1), card('shade', 0)) + pile(card('one', 1), card('two', 1), card('three', 0)) }), '/bread': page(), '/cake': page({ own: 'Cake week' }), '/ours': page({ more: '#card{margin-top:42px}#card strong{color:#00a}', late: '<p>Words nobody wrote</p>' }), '/same': page().replace(/<section id="card">/, '<section id="card" class="other"><div>').replace('alt="A loaf"></section>', 'alt="A loaf"></div></section>') };
 const server = createServer((q, r) => { const s = q.url === '/large.svg' ? svg(1200, 800) : q.url.startsWith('/small.svg') ? svg(200, 100) : null; r.writeHead(s || PAGES[q.url] ? 200 : 404, { 'content-type': s ? 'image/svg+xml' : 'text/html; charset=utf-8' }); r.end(s || PAGES[q.url] || 'none'); });
 await new Promise((done) => { server.listen(0, '127.0.0.1', done); }); const host = `http://127.0.0.1:${server.address().port}`;
 const run = (...a) => new Promise((done) => { const p = spawn(process.execPath, [SCRIPT, ...a, '--widths', '360,1440'], { cwd: dir }); let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out })); });
 
 const browser = await openBrowser({ mode: 'chrome' });
 try {
-  for (const slug of ['bread', 'cake']) for (const width of [360, 1440]) {
+  for (const slug of ['bread', 'cake', 'cards']) for (const width of [360, 1440]) {
     const ctx = await newContext(browser, { viewport: { width, height: 900 } }); const p = await newPage(ctx); await p.goto(`${host}/${slug}`); const t = await p.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await p.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null))); await ctx.close();
     const to = join(dir, 'stardust/replica/gates', `all-${width}`, slug); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'live-snapshot.json'), JSON.stringify({ url: `${host}/${slug}`, width, landmarks: t.landmarks, elements: { rows: t.rows }, nodes: t.nodes, dom: t.tree, probes: { contentPresence: { textBoxes } } }));
   }
@@ -51,6 +52,9 @@ await check('what is drawn at one width only, in a shape, in a shut panel or onl
   const t = file('bread'); assert.match(line(t, 'from your phone'), /@ 0,[\d.]+,360,24 \| -$/); assert.match(line(t, 'small.svg'), /alt "In a triangle" \(in a shape\)/); assert.match(line(t, 'shut panel'), /@ closed$/); assert.match(line(t, 'Next slide'), /@ beside$/); assert.match(line(t, 'The next one'), /@ beside 60,40 \| beside 60,40$/);
   assert.match(line(t, 'without a box'), /@ 0,[\d.]+,360,24 \| 0,[\d.]+,1440,24$/);
   assert.match(t, /"Only for a screen reader" \(only read aloud\)/); assert.ok(!t.includes('Never drawn')); assert.match(t, /- 1 elements? with words that/);
+});
+await check('a place that holds three designs, one of them seen, says so once; a pair, and several seen at once, do not', () => {
+  const t = file('cards'); assert.equal(t.split('DESIGNS HERE,').length, 2, t); assert.match(line(t, 'Card of green'), / · 3 DESIGNS HERE, 1 seen: div\.green; not seen: div\.blue, div\.red\. Find out when$/); assert.match(t, /- 1 place\(s\) with "DESIGNS HERE"/); assert.ok(!file('bread').includes('DESIGNS HERE'));
 });
 await check('of the header only what this page alone has; --all has the rest', async () => {
   assert.ok(!file('cake').includes('Our shop')); assert.match(file('cake'), /"Cake week"/); assert.match(file('cake'), /1 lines of the header/); await run('cake', '--all'); assert.match(file('cake'), /"Our shop" → \/start/);
