@@ -3,7 +3,7 @@
 /** own-job.mjs: the long commands start as a job of run-bg.mjs or not at all, and the command they print works as it stands. No browser.   node test/own-job.test.mjs */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ writeFileSync(join(cwd, 'stardust/state.json'), JSON.stringify({ pages: ['a', 'b
 const S = 'node stardust/scripts'; const HOST = 'http://127.0.0.1:9';
 await check('freeze, a check of all pages or of several, recheck of all, the feature check, a large crawl: not started, exit 64, the whole command to use', () => {
   for (const [name, line] of [['freeze', `${S}/replica/check-once.mjs freeze --only a`], ['check', `${S}/replica/check-once.mjs --eds-host ${HOST}`], ['check', `${S}/replica/check-once.mjs --only a,b --eds-host ${HOST}`], ['recheck', `${S}/replica/check-once.mjs recheck`], ['features', `${S}/dynamics/dynamics-check.mjs --origin ${HOST} --require-operated`], ['crawl', `${S}/extract/crawl.mjs --url ${HOST}/ --max 60`]]) {
-    const r = sh(line); assert.equal(r.code, 64, `${line}: ${r.all}`); assert.match(r.out, /^NOT STARTED, nothing was done/); assert.ok(r.out.includes(`\n  node stardust/scripts/replica/run-bg.mjs start --name ${name} -- ${line}\n`), r.out); assert.ok(r.out.includes(`node stardust/scripts/replica/run-bg.mjs wait ${name}\n`)); assert.ok(!existsSync(join(cwd, 'stardust/replica')), 'it wrote something');
+    const r = sh(line); assert.equal(r.code, 64, `${line}: ${r.all}`); assert.match(r.out, /^NOT STARTED, nothing was done/); assert.ok(r.out.includes(`\n  node stardust/scripts/replica/run-bg.mjs start --name ${name} -- ${line}\n`), r.out); assert.ok(r.out.includes(`node stardust/scripts/replica/run-bg.mjs wait ${name}\n`)); assert.deepEqual(readdirSync(join(cwd, 'stardust/replica')), ['printed.jsonl'], 'it wrote something'); // the count of what it printed
   }
 });
 await check('one page, a small crawl, --help and STARDUST_DIRECT=1 start as ever', () => {
