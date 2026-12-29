@@ -4,7 +4,7 @@
  * A capture of the live site in the background, its second looks and two checks used to open three browsers each. On a
  * machine of four processors that was no faster than three in all, and a run that exhausts the machine is lost. Every
  * browser job of check-once.mjs now takes a place here first: `slots` places (STARDUST_MAX_BROWSERS, default 3) for all
- * processes that work in the same project, first come first served. A place is a file with its holder's number; one left
+ * processes that work in the same project, first come first served; the feature check (dynamics-check.mjs) holds one while it runs. A place is a file with its holder's number; one left
  * by a stopped process is taken over.
  *
  * Also the machine's own numbers, for whoever asks later what a run was waiting for: machineLog().

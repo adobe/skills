@@ -712,14 +712,17 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const watch = deliver ? { ours: [origin, live].filter(Boolean).map(hostOf), source: hostOf(arg('source') || state.site?.originUrl) || null } : null;
   const build = deliver ? buildDigest(parityFile) : null; const code = buildDigest(''); const out = arg('out', 'stardust/qa'); const source = arg('source') || state.site?.originUrl || null;
   const urlOf = (path) => (state.pages || []).find((p) => p.url && !p.duplicateOf && herePath(p.url) === herePath(`http://x${path}`))?.url || (source ? new URL(path, source).href : null); const films = filmsOf({ report: readJSON(join(out, 'dynamics-report.json'), null), code, origin, urlOf });
+  // one browser at a time, in the queue of the page checks (replica/run-queue.mjs) where that skill is here: both can run beside each other
+  const queue = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { withBrowser } = queue ? await import(queue.href) : { withBrowser: (fn) => fn() };
+  const inTurn = (fn) => withBrowser(fn, { slots: Number(process.env.STARDUST_MAX_BROWSERS) || 3, told: ({ waited }) => { if (waited >= 1) console.error(`[dynamics-check] waited ${waited} s for a browser: a page check had them all`); } });
   // before the pages are loaded: what changes meanwhile was not judged
-  const results = await replay({ origin, parity, contract, authHeader, headed, watch, films }).catch(stopOnSetupError);
+  const results = await inTurn(() => replay({ origin, parity, contract, authHeader, headed, watch, films })).catch(stopOnSetupError);
   if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
     for (const f of notGoneThrough(featuresOf(parity, null))) fail(f, 'form-flow', 'a form that is not connected yet, and no form-flow check goes through it: what does it tell the visitor at the end?');
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
-    await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films });
+    await inTurn(() => otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films }));
     for (const r of results) { delete r.asked; delete r.mine; }
   }
   const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const person = results.filter((r) => !r.pass && !r.owner && r.person).length; const failed = results.length - pass - owner - person;
