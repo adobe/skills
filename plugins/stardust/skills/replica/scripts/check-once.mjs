@@ -699,14 +699,11 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     page.on('request', (q) => { if (mine(q)) coming.add(q); }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => coming.delete(q));
     const drawn = async () => { // → the addresses that have not come within PICTURES_MS
       const end = Date.now() + Math.min(PICTURES_MS, limitMs - (Date.now() - begun) - 5000);
-      const arrive = async () => {
-        while (Date.now() < end) {
-          if (coming.size) await new Promise((r) => { setTimeout(r, 50); }); else { await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })); if (!coming.size) break; } // what has come is in its place, and may have brought others near
-        }
-      };
-      await arrive();
-      // the scroll above passed before these were on the page, or too fast for them: a visitor who scrolls gets them. Not those in a closed panel
-      if (await page.evaluate(() => { const l = [...document.images].filter((e) => e.loading === 'lazy' && !e.complete && e.checkVisibility()); for (const e of l) e.loading = 'eager'; return l.length; })) await arrive();
+      while (Date.now() < end) {
+        // the scroll above passed before some were on the page, or too fast for them: a visitor who scrolls gets them. Not those in a closed panel. What has come is in its place after two frames, and may have brought others
+        const open = await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => { const l = [...document.images].filter((e) => !e.complete && e.checkVisibility()); for (const e of l) if (e.loading === 'lazy') e.loading = 'eager'; r(l.length); })); }));
+        if (!open && !coming.size) break; await new Promise((r) => { setTimeout(r, 50); });
+      }
       return [...coming].map((q) => q.url().replace(/[?#].*/, '').slice(-80)).sort();
     };
     const res = await goto(page, url, { waitUntil: 'load', timeout: limitMs + 5000 });
