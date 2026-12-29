@@ -289,6 +289,13 @@ await check('a panel with other content at each look: ours with as much of its o
   const all = panel('alpha', 'beta', 'gamma', 'delta', 'lake', 'hill', 'wood', 'sea'); assert.deepEqual(judge(one, two, all), ['words too many'], 'what comes one after the other there may not stand together here');
   const go = (dx, more = {}) => [c('Turn', { did: did({ dx, ...more }) })]; assert.deepEqual(judge(go(300), go(-300), go(0, { gone: [row('x')] })), ['moves another way']); assert.deepEqual(judge(go(300), go(400), go(350)), []);
 });
+await check('a slider whose dots ours had no time for: that is said and fails, and what they bring is not called missing; a dot that does nothing still is', () => {
+  const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`), row(`Read ${n}`, { href: `http://a/${n}` })] }) }); const theirs = [1, 2, 3, 4, 5].map((n) => dot(n, shows(n)));
+  const none = { did: did({ none: true }) }; const open = { unused: UNUSED.time }; const judge = (...ours) => said(theirs, ours.map((m, i) => dot(i + 1, m)))[0];
+  assert.deepEqual(judge(shows(1), shows(2), open, open, open), ['action "slider at 800" cannot be used: no time left for 3 of its 5 dots']); assert.deepEqual(judge(...[1, 2, 3, 4, 5].map(shows)), []);
+  assert.deepEqual(judge(shows(1), none, open, shows(4), shows(5)), ['action "slider at 800" does nothing: 1 of its 5 dots', 'action "slider at 800" cannot be used: no time left for 1 of its 5 dots']);
+  assert.match(judge(shows(1), none, none, none, shows(5)).join('\n'), /does nothing: 3 of its 5 dots\n[^\n]*words missing[^\n]*\n[^\n]*links missing/);
+});
 await check('time: markers that lie under another or outside the map cost none; where the live page ran out of it, ours tries as many controls, in at most twice the time', async () => {
   const [whole, first, more, less] = await all([() => use('map', 360, 'many', { limitMs: 30000 }), () => use('map', 1440, 'many', { limitMs: 3500 }), () => use('map', 1440, 'many', { limitMs: 3500, tries: 1000, earlier: () => 'home' }), () => use('map', 1440, 'many', { limitMs: 3500, earlier: () => 'home' })]);
   assert.equal(whole.late, 0); assert.ok(whole.controls.filter((x) => x.unused === UNUSED.reach).length > 20 && whole.tries > 50, `${whole.tries} in ${whole.ms} ms`); assert.ok(first.late > 0 && first.tries > 0); assert.equal(less.tries, 0); assert.ok(more.tries > 0 && more.ms < 12000, `${more.tries} in ${more.ms} ms`);

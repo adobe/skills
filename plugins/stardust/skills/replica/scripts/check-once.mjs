@@ -1104,13 +1104,13 @@ async function checkNow(o) {
   const use = (slug, w) => {
     const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
     return async (p, read, files) => {
-      const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // where the live page's time was over, ours tries what it tried
+      const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // ours tries as many controls as the live page's record did, in at most twice the time: where that one used the menus as well, it had twice the time
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 2 * ACTION_LIMIT_MS + 60000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
         if (!o.pass.includes('--no-dismiss')) { const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null; await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false }); }
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live && live.first.late ? live.first.tries : 0, more: () => ({ made: made(build, doc, files()) }) });
+        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);

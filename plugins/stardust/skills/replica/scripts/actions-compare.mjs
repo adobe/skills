@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 7; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 8; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -113,7 +113,7 @@ export function compareActions(live, build, { place, eyes = null }) {
   const sliders = []; const isDot = (c) => /\d/.test(nameOf(c));
   for (const l of live.controls) {
     if (!STEP.test(nameOf(l)) || l.kind === 'page' || l.foreign) continue; const s = sliders.find((x) => Math.abs(x.y - l.y) < 60 && x.at === l.at);
-    if (s) s.of.push(l); else sliders.push({ y: l.y, at: l.at, of: [l], dead: 0 });
+    if (s) s.of.push(l); else sliders.push({ y: l.y, at: l.at, of: [l], dead: 0, open: 0 });
   }
   const sliderOf = (l) => sliders.find((s) => s.of.includes(l) && s.of.some((x) => x.did && !x.did.none));
 
@@ -141,7 +141,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d?.unclear) { note(UNCLEAR, `${b ? '' : 'not found here; '}on the live page only ${told(d.unclear)} changed`); return; }
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
       if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
-      if (sure) say('missing'); else note('not found here', `not used on the live page: ${l.unused}`); return;
+      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : ''); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
@@ -154,7 +154,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
-    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
+    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e && b.unused === UNUSED.time) { slider.open += 1; return; } const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
       if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
@@ -194,6 +194,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
     const there = rows(mine.map(([l]) => l)); const here = rows(mine.map(([, b]) => b));
     if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
+    if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`); continue; } // what those bring is neither missing nor there: they are used again by the next check
     const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
     const missing = said(there).filter((w) => !known.has(w)); if (missing.length > 1) { const other = new Set(said(there)); say('words missing', some(missing, 14), { of: missing, instead: said(here).filter((w) => !other.has(w)).length }); }
     const have = addresses(here, B); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...have].filter((x) => !asked.has(x)).length });

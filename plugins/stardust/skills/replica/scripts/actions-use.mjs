@@ -50,7 +50,7 @@ async function lockForms(page) {
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
- * tries = how many controls the live page's record tried before its time was over: ours tries as many, in at most twice the time.
+ * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time.
  */
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, alive = () => {} }) {
   const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
