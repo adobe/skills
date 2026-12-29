@@ -7,10 +7,13 @@
 import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http'; import { createRequire } from 'node:module'; import { tmpdir } from 'node:os'; import { dirname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
 
-import { A } from './lib/film.mjs';
+import { A, S } from './lib/film.mjs';
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..'); let PNG = null; try { createRequire(import.meta.url).resolve('playwright/package.json'); ({ PNG } = createRequire(import.meta.url)('pngjs')); } catch { PNG = null; }
 if (!PNG) { console.log('skip  stitch-shot still (playwright or pngjs not importable from the scripts dir)'); process.exit(0); }
 const late = "document.querySelector('main').insertAdjacentHTML('beforeend','<div style=\"height:400px;background:#c00\"></div>')"; const box = '<div style="height:1500px;background:#eee">text</div>';
+const NOTE = '<div role="dialog" class="modal" style="position:fixed;top:0;left:0;width:300px;height:80px;background:#fff">News of ours <button aria-label="Close" onclick="this.parentNode.remove()">×</button></div>';
+const SOUND = `${[1, 2, 3].map((n) => `<div style="height:2500px"></div><video id="s${n}" src="/sound.webm" loop playsinline ${n === 3 ? 'autoplay' : ''} style="display:block;width:320px;height:180px"></video>`).join('')}<div style="height:2500px"></div><script>
+  new IntersectionObserver(([x])=>{if(x.isIntersecting)s1.play().catch(()=>{s1.muted=true;return s1.play()}).catch(()=>{});else s1.pause()}).observe(s1);s2.onclick=()=>s2.play()</script>`;
 const pages = {
   plain: '', delayed: `<script>window.addEventListener('load',()=>setTimeout(()=>{${late}},3000))</script>`,
   answer: `<script>fetch('/slow.json').then(()=>{${late}})</script>`, picture: '<img src="/slow.png" loading="lazy" style="display:block;width:300px;height:auto">',
@@ -25,6 +28,8 @@ const pages = {
     const put=(e)=>{const v=document.createElement('video');v.muted=true;v.loop=true;v.src='/film.webm';v.style='width:320px;height:180px';e.append(v);return v};
     new IntersectionObserver((l,o)=>{if(l.some((x)=>x.isIntersecting)){o.disconnect();const v=put(f1);let seen;new IntersectionObserver(([x])=>{if(x.isIntersecting){seen=1;v.play().catch(()=>{})}else if(seen)v.pause()}).observe(v)}},{rootMargin:'1200px'}).observe(f1);
     const b=put(f2);let t;new IntersectionObserver(([x])=>{clearTimeout(t);if(x.isIntersecting)t=setTimeout(()=>b.play().catch(()=>{}),1000);else b.pause()}).observe(b);put(f3)</script>`,
+  // films with a sound track, as an outside player starts them when they come into view: with sound where the browser allows it, else muted. Below the first: one that only a click starts, one with autoplay and sound, which stands still for a visitor
+  sound: `${NOTE}${SOUND}`, quiet: SOUND,
   field: '<input style="display:block;height:30px" autofocus><div style="height:27000px"></div>', bare: '<div style="height:27030px"></div>',
   never: '<p id="n"></p><script>setInterval(()=>{document.getElementById("n").textContent=Math.random()},100)</script>',
   moves: `<style>@keyframes g{from{height:0}to{height:400px}}#g{background:#c00;height:400px;animation:g 1.5s linear}</style><div id="g"></div>`,
@@ -34,7 +39,7 @@ const pages = {
 };
 const png = new PNG({ width: 30, height: 40 }); png.data.fill(200); const image = PNG.sync.write(png);
 // the film answers late: the scroll is past it before it plays
-const srv = createServer((q, r) => { const p = q.url.slice(1); if (p === 'film.webm') { setTimeout(() => { r.setHeader('content-type', 'video/webm'); r.setHeader('content-length', A.length); r.end(A); }, 600); return; } if (p.startsWith('slow')) { setTimeout(() => { r.setHeader('content-type', p.endsWith('png') ? 'image/png' : 'application/json'); r.end(p.endsWith('png') ? image : '{}'); }, 1500); return; } r.setHeader('content-type', 'text/html'); if (!(p in pages)) { r.statusCode = 404; r.end(); return; } r.end(`<!doctype html><html><head><title>t</title></head><body style="margin:0"><main>${box}</main>${pages[p]}</body></html>`); });
+const srv = createServer((q, r) => { const p = q.url.slice(1); if (p.endsWith('.webm')) { const f = p === 'sound.webm' ? S : A; setTimeout(() => { r.setHeader('content-type', 'video/webm'); r.setHeader('content-length', f.length); r.end(f); }, 600); return; } if (p.startsWith('slow')) { setTimeout(() => { r.setHeader('content-type', p.endsWith('png') ? 'image/png' : 'application/json'); r.end(p.endsWith('png') ? image : '{}'); }, 1500); return; } r.setHeader('content-type', 'text/html'); if (!(p in pages)) { r.statusCode = 404; r.end(); return; } r.end(`<!doctype html><html><head><title>t</title></head><body style="margin:0"><main>${box}</main>${pages[p]}</body></html>`); });
 await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const dir = mkdtempSync(join(tmpdir(), 'still-')); let failed = 0;
 const shot = (p, ...args) => new Promise((ok) => { const from = Date.now(); const f = join(dir, `${p}${args.length}.png`); const c = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), `http://127.0.0.1:${srv.address().port}/${p}`, f, '--width', '360', '--settle', '--build', ...args]); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('close', (code) => { const s = (Date.now() - from) / 1000; if (code) ok({ code, err, s }); else { const i = PNG.sync.read(readFileSync(f)); ok({ code, err, s, height: i.height, data: i.data, record: JSON.parse(readFileSync(f.replace(/\.png$/, '.capture.json'), 'utf8')) }); } }); });
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 600)}`); } };
@@ -56,6 +61,10 @@ await Promise.all([
   check('one that finds something after 2 s: it is in the picture', async () => { const [a] = await same('finds'); assert.ok(a.height >= 1900, `${a.height}`); }),
   check('something that starts when the reader stays for a second: it is in the picture', async () => { const a = await shot('stays', '--still'); assert.ok(a.height >= 10900, `${a.height}`); }),
   check('a film the page plays only while it is in view is recorded, with one that waits a second there; one that is never played is not', async () => { const a = await shot('films', '--still'); assert.equal(a.code, 0, a.err); assert.deepEqual(a.record.films.map((f) => f.area[1]), [4000, 6680], JSON.stringify(a.record.films)); assert.equal(a.record.still, true); }),
+  check('the same without --still, as the live page is captured', async () => { const a = await shot('films'); assert.equal(a.code, 0, a.err); assert.deepEqual(a.record.films.map((f) => f.area[1]), [4000, 6680], JSON.stringify(a.record.films)); }),
+  check('a film the page starts with its sound is recorded, with a note before it and without; one that waits for a click, or has autoplay and sound, is not', async () => {
+    for (const p of ['quiet', 'sound']) for (const how of [[], ['--still']]) { const a = await shot(p, ...how); assert.equal(a.code, 0, a.err); assert.deepEqual(a.record.films.map((f) => f.area[1]), [4000], `${p} ${how}: ${JSON.stringify(a.record.films)}`); }
+  }),
   check('a field, a class written again at every scroll: no part of the picture waits for them', async () => { await same('field'); const one = async (p) => (await shot(p, '--still')).record.seconds.pictures; const s = async (p) => Math.min(await one(p), await one(p)); const [bare, field, again] = [await s('bare'), await s('field'), await s('again')]; assert.ok(field < bare + 1.2 && again < bare + 1.2, `${field} s and ${again} s, without them ${bare} s`); }),
 ]);
 await check('only for a page of ours', async () => { const c = await new Promise((ok) => { const x = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), 'http://127.0.0.1:1/', join(dir, 'x.png'), '--settle', '--still']); let e = ''; x.stderr.on('data', (d) => { e += d; }); x.on('close', () => ok(e)); }); assert.match(c, /--still needs --build/); });
