@@ -224,6 +224,17 @@ export function linkKey(href, base, own = []) {
   const host = own.includes(u.host) ? '' : u.host.replace(/^www\./, '');
   return `${host}${decodeURIComponent(u.pathname).toLowerCase().replace(/\.(html?|aspx?|php|jsp)$/, '').replace(/\/(index|default)?$/, '').replace(/[^\p{L}\p{N}/]+/gu, '-')}`;
 }
+/**
+ * The platform serves no address that ends in a sign ("/news/open-day-2026."): its page stands at the one without. A link of the live page to such an address is
+ * the same as one of ours to that page, where our redirects have the old address, or the page is one of the run and has its document. Pure. redirects = the rows of
+ * the sheet, pages = [{ url, path }], path = where ours stands. → Map linkKey on the live page → linkKey on ours
+ */
+export function signsDropped(redirects, pages, base) {
+  const own = [new URL(base).host]; const out = new Map(); const add = (from, to) => { const [k, v] = [from, to].map((x) => linkKey(x || '', base, own)); if (k !== v && k === `${v}-`) out.set(k, v); };
+  for (const r of redirects) add(r.Source || r.source, r.Destination || r.destination); for (const p of pages) add(p.url, p.path); return out;
+}
+/** Does it lead to a part of the page it stands on? Then it is the same link on both sides, whatever the page's address is on each. Pure. */
+export function ownPart(href, base) { try { const u = new URL(href, base); const b = new URL(base); return u.hash.length > 1 && u.host === b.host && u.pathname === b.pathname && u.search === b.search; } catch { return false; } }
 /** Are the words of `text` on the page, in order and close together (a link inside may add a few)? */
 function inOrder(all, at, text) {
   const w = words(text); const span = w.length * 2 + 12;
@@ -258,13 +269,13 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
   const path = (h) => { try { return new URL(h, live.url).pathname; } catch { return h; } }; const seenLinks = new Set(visible.filter((i) => i.kind === 'link').map((i) => `${squash(i.text)} ${path(i.href)}`));
   const stream = squash(page.text); const all = words(page.text); const at = new Map(); all.forEach((x, i) => { if (!at.has(x)) at.set(x, []); at.get(x).push(i); });
   const own = [live.url, page.url].map((u) => { try { return new URL(u).host; } catch { return null; } }).filter(Boolean);
-  const links = page.links.map((l) => ({ k: squash(l.text), to: linkKey(l.href, page.url, own) }));
+  const links = page.links.map((l) => ({ k: squash(l.text), to: linkKey(l.href, page.url, own), stays: ownPart(l.href, page.url) }));
   for (const i of live.full || []) {
     const k = squash(i.text); if (i.srOnly || k.length < 2 || !shown(k)) continue;
     if (k.length >= 8 && !stream.includes(k) && !(i.said || []).some((x) => stream.includes(x)) && !inOrder(all, at, i.text)) add({ kind: 'words', text: i.text });
     if (i.role === 'cta' && i.href && seenLinks.has(`${k} ${path(i.href)}`)) { // a closed menu's copy is judged when it is opened
-      const same = links.filter((l) => l.k === k); const want = linkKey(i.href, live.url, own);
-      if (same.length && !same.some((l) => l.to === want)) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
+      const same = links.filter((l) => l.k === k); const to = linkKey(i.href, live.url, own); const want = (live.moved && live.moved.get(to)) || to; const stays = ownPart(i.href, live.url);
+      if (same.length && !same.some((l) => l.to === want || (stays && l.stays))) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
     }
   }
   // an invisible character inside a word splits it for a script and shows nothing: content bent to pass (alone it is an empty line)
@@ -1012,7 +1023,7 @@ async function judgeActions(o, slug, w, old, why = null) {
   let header = [];
   if (shared) { const k = `${on} ${w}`; judged.set(k, await judgeActions(o, on, w, judged.get(k))); header = headerOnce(judged.get(k).problems || [], on); }
   const without = shared || (here.header.same && there); const ours = without ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (without ? withoutHeader(r) : withHeader(r, live.owner));
-  const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const place = (href, side) => linkKey(href, side === 'live' ? live.first.url : here.url, own);
+  const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const moved = movedOf(o, live.first.url); const place = (href, side) => { const k = linkKey(href, side === 'live' ? live.first.url : here.url, own); return (side === 'live' && moved.get(k)) || k; };
   const how = { place, eyes: await pictureEyes(), width: w, header: here.header.same ? menus || menusOf(o, here, w).record : null }; const a = compareActions(known(live.first), ours, how);
   if (live.second && a.problems.length) { const all = a.problems; a.problems = bothSay(all, compareActions(live.second, ours, how).problems, live.second); a.notes.push(...livesOwn(all, a.problems)); }
   return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
@@ -1022,13 +1033,19 @@ const judged = new Map(); // the answers of the pages whose menus were used, in 
 const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug); return [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean); };
 /** The live page's cut texts, or null when its list was full: what is not in it is then no difference. */
 const cutsOf = (clip) => { const l = (clip || {}).findings || []; return l.length >= (clip && clip.max ? clip.max : 400) ? null : l; };
+let movedNow = null;
+/** signsDropped of this project; the pages of the run count with a document under content/ only. */
+function movedOf(o, base) {
+  if (!movedNow) { const rows = (readJson('content/redirects.json') || {}).data; const pages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url).flatMap((p) => { try { const { pathname, origin } = new URL(p.url); const path = pathname.replace(/[^\p{L}\p{N}/]+$/u, ''); return path !== pathname && [p.url, `${origin}${path}`].some((u) => existsSync(docFile(u))) ? [{ url: p.url, path }] : []; } catch { return []; } }); movedNow = signsDropped(Array.isArray(rows) ? rows : [], pages, base); }
+  return movedNow;
+}
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
 export function liveSide(o, slug, w) {
   for (const d of referenceDirs(o, slug, w)) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, moves: base.moves, height: base.height, exact: () => (s.elements ? exactOf(inv.items.filter((i) => i.state === 'visible' && i.n >= 0), s.elements) : []) };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, moved: movedOf(o, s.url), smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, moves: base.moves, height: base.height, exact: () => (s.elements ? exactOf(inv.items.filter((i) => i.state === 'visible' && i.n >= 0), s.elements) : []) };
   }
   return null;
 }

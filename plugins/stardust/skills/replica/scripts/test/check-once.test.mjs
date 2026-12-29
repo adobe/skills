@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -206,6 +206,18 @@ check('contentProblems: a changed word, a link elsewhere, a lost alt text, cut-o
   assert.deepEqual(contentProblems(live, page({ alts: [] }), { allow: ['A red boat'] }), []); assert.deepEqual(contentProblems(live, page({ alts: [] }), { variable: [{ y: 0, h: 50 }] }), []);
   assert.equal(linkKey('/', 'https://x.test/a', ['x.test']), ''); assert.equal(linkKey('mailto:A@x.test', 'https://x.test/'), 'mailto:a@x.test'); assert.equal(linkKey('https://www.y.test/B/index.html', 'https://x.test/'), 'y.test/b');
   assert.match(widthResult(ok, { ...read, content: [{ kind: 'link', text: 'Go', live: '/a', build: '/b' }] }).reasons[0], /link "Go" goes to \/b, on the live page to \/a/);
+});
+check('a link to a part of its own page is the same one, whatever the address of the page is on each side; one that leaves the page is not', () => {
+  const live = { url: 'https://www.x.test/news/rehoming-now', full: [{ role: 'cta', text: 'Skip to main content', href: '#main', srOnly: false }], items: [{ kind: 'link', state: 'visible', text: 'Skip to main content', href: '#main', y: 0, h: 20 }] };
+  const page = (href) => contentProblems(live, { url: 'https://main--x--y.aem.page/stories/rehoming', text: 'Skip to main content', links: [{ text: 'Skip to main content', href }], alts: [], hidden: [], shown: [] }).map((p) => p.build);
+  assert.deepEqual(page('#content'), []); assert.deepEqual(page('https://main--x--y.aem.page/stories/rehoming#main'), []); assert.deepEqual(page('/stories/other#main'), ['/stories/other']); assert.deepEqual(page('/'), ['/']); assert.deepEqual(page('#'), ['/stories/rehoming']);
+  assert.ok(ownPart('?a=1#x', 'https://x.test/b?a=1')); assert.ok(!ownPart('?a=2#x', 'https://x.test/b?a=1')); assert.ok(!ownPart('mailto:a@x.test', 'https://x.test/b'));
+});
+check('an address that ends in a sign is the one without it only where we redirect it or have its page; any other is a link elsewhere', () => {
+  const at = 'https://www.x.test/news'; const moved = signsDropped([{ Source: '/news/open-day-2026.', Destination: '/news/open-day-2026' }, { Source: '/news/old.', Destination: '/news/new' }, { Source: '/News/Big', Destination: '/news/big' }], [{ url: 'https://www.x.test/news/our-dogs!', path: '/news/our-dogs' }], at);
+  assert.deepEqual([...moved], [['/news/open-day-2026-', '/news/open-day-2026'], ['/news/our-dogs-', '/news/our-dogs']]);
+  const says = (href, to, m = moved) => contentProblems({ url: at, moved: m, full: [{ role: 'cta', text: 'Read this story', href, srOnly: false }], items: [{ kind: 'link', state: 'visible', text: 'Read this story', href, y: 0, h: 20 }] }, { url: 'https://main--x--y.aem.page/news', text: 'Read this story', links: [{ text: 'Read this story', href: to }], alts: [], hidden: [], shown: [] }).length;
+  assert.equal(says('/news/open-day-2026.', '/news/open-day-2026'), 0); assert.equal(says('/news/our-dogs!', '/news/our-dogs'), 0); assert.equal(says('/news/nobody.', '/news/nobody'), 1); assert.equal(says('/news/open-day-2026.', '/news/open-day-2026', null), 1); assert.equal(says('/news/open-day-2026.', '/news'), 1);
 });
 check('pageRow: a page whose check began and did not end passes nowhere, whatever it had', () => {
   const had = { slug: 'a', url: 'u', build: 'b', path: '/a', widths: { 360: { pass: true, pct: 0, reasons: [] }, 768: { pass: true, pct: 0, reasons: [] } } }; assert.equal(pageRow(had).pass, true);
