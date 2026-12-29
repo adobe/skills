@@ -49,6 +49,11 @@ const PAGES = {
   part: (f) => `<header><a href="/">Home</a></header><main><h1>Part</h1><div style="height:5000px"></div></main><div id="box" style="position:fixed;right:20px;bottom:20px;width:300px;background:#fff;visibility:hidden"><ul class="hide"><li>First part</li><li>Second part</li></ul><button>On this page</button></div>${f === 'covered' ? '<div style="position:fixed;right:0;bottom:0;width:400px;height:300px;z-index:9"></div>' : ''}
     <script>const X=document.querySelector('#box');const at=()=>{X.style.visibility=scrollY>1000&&scrollY<3000?'visible':'hidden'};addEventListener('scroll',at);X.querySelector('button').addEventListener('click',()=>X.querySelector('ul').classList.toggle('hide'))</script>`,
   toc: (f) => `<header><a href="/">Home</a></header><main><ul>${Array.from({ length: 14 }, (_, n) => `<li><a href="#${f && n === 4 ? 'nowhere' : `c${f && n === 9 ? 2 : n}`}">Chapter ${n}</a></li>`).join('')}</ul>${Array.from({ length: 14 }, (_, n) => `<section id="c${n}" style="height:700px"><h2>About subject ${n}</h2><p>What there is to say about it.</p></section>`).join('')}</main>`,
+  // a chapter that is opened from the contents first and then once more by a link in the text; on the live page (no fault) the two use two names of the same place
+  twice: (f) => `<header><a href="/">Home</a></header><main><button id="b" aria-expanded="false">On this page</button><div id="d" class="hide"><p>Contents</p><a href="#prices">All prices</a></div><p><a id="t" href="#${f ? 'prices' : 'cost'}">What it costs</a></p>
+    <div style="height:3000px"></div><section id="cost"><h2 id="prices">What it costs a year</h2><p>Forty euros.</p></section><div style="height:3000px"></div></main>
+    <script>${toggle}flip(document.querySelector('#b'),0,(o)=>document.querySelector('#d').classList.toggle('hide',!o));if(${f === 'stuck'})document.querySelector('#t').addEventListener('click',(e)=>{e.preventDefault();history.pushState(null,'','#cost')});
+    if(${f === 'short'})document.querySelector('#t').addEventListener('click',(e)=>{e.preventDefault();scrollTo(0,900)})</script>`,
   // scrolls in steps with short stops, as a smooth scroll looks on a busy machine
   roll: () => `<header><a href="/">Home</a></header><main><button>Down to the prices</button><div style="height:6000px"></div></main><script>document.querySelector('button').addEventListener('click',()=>{let n=0;const t=setInterval(()=>{scrollBy({top:100,behavior:'instant'});n+=1;if(n===10)clearInterval(t)},95)})</script>`,
   // a map in an open shadow root: it zooms and moves for a quarter of a second, a marker opens a card, and those that lie under another cannot be reached
@@ -145,6 +150,12 @@ await check('a box that closes when an entry is chosen is opened again for the n
 await check('a contents list of 14: two are pressed, each is judged by what stands at its place; one that leads nowhere and one to the wrong chapter are named, and no other', () => {
   assert.equal(toc.used, 2); assert.ok(toc.controls.every((c) => c.to && /^About subject \d+ What/.test(c.there)), JSON.stringify(toc.controls[3])); assert.equal(say(toc, toc), ''); assert.equal(compareActions(toc, toc, { place }).compared, 14);
   assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
+});
+const again = await all(['', 'same', 'stuck', 'short'].map((f) => () => use('twice', 1440, f)));
+await check('a chapter opened a second time: right where the page stands at it, also when the address stays; a fault where it stands still or stops somewhere else', () => {
+  const [there, same, stuck, short] = again; const text = (r) => r.controls.find((c) => c.text === 'What it costs').did; assert.equal(text(there).goes, '/twice?f=#cost'); assert.equal(text(same).goes, null, 'the address already named it'); assert.equal(text(same).top, text(there).top); assert.ok(Math.abs(text(there).top) < 40);
+  assert.equal(say(there, same), ''); assert.match(say(there, stuck), /^action "What it costs" scrolls nowhere: on the live page \d+ px, to "What it costs a year Forty euros\."$/); assert.match(say(there, short), /^action "What it costs" goes nowhere: to \/twice/);
+  const old = structuredClone(there); delete text(old).top; assert.match(say(old, same), /goes nowhere/, 'a record from before says nothing of the place: judged as it was');
 });
 await check('how far a page scrolls is measured when it has stopped', () => assert.equal(roll.controls.find((c) => c.text === 'Down to the prices').did.scroll, 1000));
 await check('a map in a shadow root and a row that rolls by itself are measured when they rest', () => {

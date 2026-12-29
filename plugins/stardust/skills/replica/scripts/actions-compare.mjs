@@ -144,10 +144,13 @@ export function compareActions(live, build, { place, eyes = null }) {
       if (sure) say('missing'); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
-    if (typeof l.there === 'string' && b.to) { // a chapter link: judged by what stands at its place, also where nobody pressed it
+    const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
+    if (toChapter) { // a chapter link: judged by what stands at its place, also where nobody pressed it
       if (b.there === null) { say('leads nowhere', `there is no #${b.to} on the page`); return; }
       if (!sameChapter(l.there, b.there)) { say('leads to another place', `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`); return; }
       if (!d || !b.did) { compared += 1; return; }
+      const tops = [d.top, b.did.top]; const known = tops.every(Number.isFinite); stands = known && Math.abs(tops[0] - tops[1]) <= far;
+      if (known && !stands && Math.abs(d.scroll) > 40 && Math.abs(b.did.scroll) < 3) { compared += 1; say('scrolls nowhere', `on the live page ${d.scroll} px, to "${l.there.slice(0, 40)}"`); return; }
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
@@ -155,7 +158,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (!e) { say('cannot be used', b.unused); return; }
     if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}${e.unclear ? `; here only what also moves by itself changed: ${told(e.unclear)}` : ''}`); return; }
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
-    if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
+    if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes && stands) { /* the address already named the chapter: the same link was used before */ } else if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
     const hides = CLOSE.test(nameOf(l)); const pct = eyes && d.appeared.length ? openedArea(l, b, eyes) : null;
     if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say);
     else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
@@ -166,7 +169,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`, { by: { dx: e.dx - d.dx }, instead: Math.abs(e.dx / d.dx) });
     if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
-    if (!hides && !(typeof l.there === 'string' && b.to) && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
+    if (!hides && !toChapter && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > far) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
     if (l.closed && b.closed === false) say('does not close');
     if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);

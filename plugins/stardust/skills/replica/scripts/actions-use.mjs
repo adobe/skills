@@ -154,7 +154,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
         const q = ok && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
       }
       if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; continue; }
-      used += 1; c.did = result(r); learn(c); c.after = await act('after', c.id);
+      used += 1; c.did = result(r); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) continue;
       c.n = out.length; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
       if (depth < 3 && !closes.has(c) && r.d.appeared.length > 1) c.inside = await explore([...path, { ...c, d: r.d }], r.d.appeared.map((x) => x.id), depth + 1);
@@ -167,7 +167,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { c.unused ??= UNUSED.reach; return; }
-    const { d } = r; used += 1; c.did = result(r); learn(c); c.after = await act('after', c.id); if (!c.did.none) c.did.picture = await shot(String(c.n));
+    const { d } = r; used += 1; c.did = result(r); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none) c.did.picture = await shot(String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const opens = d.appeared.length > 0 && !swaps && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
     if (opens || (!jumped && (d.appeared.length || d.gone.length) && c.after?.open)) c.closed = await back(c.id, d);

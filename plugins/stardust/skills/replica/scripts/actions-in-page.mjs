@@ -98,9 +98,10 @@ export function installActions() {
   const chapter = (a) => {
     try { const u = new URL(a.href); if (!u.hash || (!/^#/.test(a.getAttribute('href')) && u.href.split('#')[0] !== location.href.split('#')[0])) return null; const k = decodeURIComponent(u.hash.slice(1)); return k && k !== 'top' ? k : null; } catch { return null; }
   };
+  const named = (k) => document.getElementById(k) || document.getElementsByName(k)[0];
   /** The first words a visitor reads at a place; null when the page has no such place. */
   const wordsAt = (k) => {
-    const from = document.getElementById(k) || document.getElementsByName(k)[0]; if (!from) return null; let s = '';
+    const from = named(k); if (!from) return null; let s = '';
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.currentNode = from;
     for (let n = walk.nextNode(); n && s.length < 160; n = walk.nextNode()) if (n.nodeValue.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('script,style,noscript')) s += ` ${n.nodeValue}`;
     return clean(s).slice(0, 160);
@@ -261,6 +262,8 @@ export function installActions() {
       return !!p && !!q && kin(p, q) && small(p) && small(q) && other.slice(k).some((n) => kindOf(n));
     });
   };
+  /** How far below the upper edge of the window a chapter starts. */
+  S.topOf = (k) => { const e = named(k); return e ? Math.round(e.getBoundingClientRect().top) : null; };
   /** The control after it was used: where it is now and what it says of itself. */
   S.after = (i) => { const e = S.els[i]; if (!e) return null; const b = e.getBoundingClientRect(); return { y: Math.round(b.top + scrollY + b.height / 2), shows: b.width > 0, open: e.getAttribute('aria-expanded') === 'true' }; };
 
