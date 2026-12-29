@@ -58,7 +58,8 @@ async function lockForms(page) {
  * suffice for is used in as much time again, a slider's dots first. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  */
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), alive = () => {} }) {
-  const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
+  // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
+  const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + Math.min(away, limitMs / 4) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
@@ -120,7 +121,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
-    let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › '));
+    let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
     return { by, d, unclear, settled, ...left };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
@@ -259,7 +260,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
+    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start, ...(away ? { away } : {}),
   };
 }
 const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
