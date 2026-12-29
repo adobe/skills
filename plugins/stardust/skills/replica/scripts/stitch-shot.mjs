@@ -194,6 +194,7 @@ import { fileURLToPath } from 'url';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
+import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the
@@ -252,6 +253,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     Pass it to BOTH sides (gate.sh / gate-all / reference.mjs carry it and record it on the reference).
   --follows <file>  a page of ours: which of the elements that follow the reader on the live page (follows in this baseline.json)
                     stand here: stands [{ name, why }] in the record (capture-follow.mjs). With --settle only
+  --broken <file>   a page of ours: the pictures that are broken on the live page itself (broken in this baseline.json). Where a
+                    loaded picture of ours stands in the place of one: leaves [{ src, x, yA, yB, w, h, share }] (capture-broken.mjs)
   --hold-first <file>  the delays in timers.turns of this baseline.json are held from their first timeout on
   --hold-min <ms>   a higher threshold for the hold; implies --hold-timers (default 2000, which is also the floor:
                     below it are the timers pages render with, and the capture's own in-page waits)
@@ -339,6 +342,7 @@ export function parseArgs(argv) {
     else if (a === '--build') { opts.build = true; }
     else if (a === '--notes') { const f = rest[i += 1]; if (!f) throw new UsageError('--notes needs <baseline.json>'); opts.notes = closedNotesIn(f); }
     else if (a === '--follows') { const f = rest[i += 1]; if (!f) throw new UsageError('--follows needs <baseline.json>'); opts.follows = followsIn(f); }
+    else if (a === '--broken') { const f = rest[i += 1]; if (!f) throw new UsageError('--broken needs <baseline.json>'); opts.places = brokenIn(f); }
     else if (a === '--hold-first') { const f = rest[i += 1]; if (!f) throw new UsageError('--hold-first needs <baseline.json>'); opts.turns = turnsIn(f); opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
@@ -696,7 +700,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -714,6 +718,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     entrances, // always, 0 too: without it, before entrances were shown at their end (endEntrances)
     ...(clock ? { clock } : {}), // when and where the page was opened (capture-clock.mjs)
     ...(follow ? { follows: follow.follows } : {}), // what keeps its place in the window (capture-follow.mjs)
+    ...(broken ? { broken } : {}), // the pictures that are broken on the live page itself, [] = none (capture-broken.mjs)
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
 }
@@ -1204,17 +1209,18 @@ async function main(turns = null) { // turns = what the first load of a live pag
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   try {
     // the standard headers on the context, the browser's own identity otherwise (live-session).
-    const ctx = await newLiveContext(browser, {
+    const asVisitor = {
       ua: opts.ua, locale: opts.locale,
       viewport: { width: opts.width, height: opts.vh },
       stateUrl: url, ...clockZone(opts.clock),
-    });
+    };
+    const ctx = await newLiveContext(browser, asVisitor);
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
     if (opts.holdTimers || opts.still || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
-    const page = await ctx.newPage(); const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
+    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
@@ -1437,6 +1443,16 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
+    // capture-broken.mjs: a picture that is broken on the live page, seen in one more load; on ours, the one that stands in its place
+    const again = async (list) => {
+      const other = await newLiveContext(browser, asVisitor); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl });
+      await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo(0, v); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
+      for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
+      return { page: p, answers: got, close: () => other.close() };
+    };
+    const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
+    if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
+
     const outPng = { width: opts.width, height: totalH };
     outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, get img() { return readPng(buf) || PNG.sync.read(buf); } })), opts.width, totalH); // one by one: a long page once in memory, not twice
     mkdirSync(dirname(out), { recursive: true });
@@ -1446,7 +1462,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
@@ -1458,7 +1474,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

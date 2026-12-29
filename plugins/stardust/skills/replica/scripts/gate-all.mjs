@@ -189,6 +189,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
+import { brokenIn, leaveArg } from './capture-broken.mjs';
 import { clockArg } from './capture-clock.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -1442,7 +1443,7 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const follows = refFor(p, 'follows'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : []), ...(follows ? ['--follows', follows] : [])], optsFor(p));
+    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const follows = refFor(p, 'follows'); const broken = refFor(p, 'broken'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : []), ...(follows ? ['--follows', follows] : []), ...(broken && brokenIn(broken).length ? ['--broken', broken] : [])], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
     const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
@@ -1540,6 +1541,8 @@ async function main() {
     const masks = [...((mk && mk.masks) || []), ...(ref && ref.maskArg ? ref.maskArg.split(',') : [])];
     const args = [PIXEL, join(d, 'origin.png'), join(d, 'eds.png'), '--out', join(d, 'diff.png'), '--threshold', String(opts.threshold), '--offset-max', String(opts.offsetMax ?? opts.stage), '--json', '--timeout', '300'];
     if (masks.length) args.push('--mask', masks.join(','));
+    // a picture broken on the live page and fine on ours (capture-broken.mjs), as this live record has it: a second state of the page may have others
+    const known = new Set(brokenIn(refFor(p, 'broken') || '').map((b) => b.src)); const leaves = ((readJsonSafe(captureRecordOf(join(d, 'eds.png'))) || {}).leaves || []).filter((l) => known.has(l.src)); if (leaves.length) args.push('--leave', leaveArg(leaves));
     if (opts.tint) args.push('--tint', String(opts.tint));
     if (opts.spots) args.push('--spots');
     if (opts.compareQueue && !opts.clip && !opts.content) args.push('--no-pass-picture', '--failing-rows'); // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)

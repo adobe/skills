@@ -27,6 +27,7 @@ import { ONCE_MORE, RULES, bothSay, compareActions, headerOnce, livesOwn, sayAct
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
+import { brokenNotes } from './capture-broken.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
@@ -1390,7 +1391,7 @@ async function checkNow(o) {
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
-          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: embedNotes(live.embeds, here.embeds, how), content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...text.content] };
+          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...text.content] };
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

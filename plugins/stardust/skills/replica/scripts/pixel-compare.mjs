@@ -154,6 +154,8 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
                       cut-off text. Far below 1 % of a page, so the percentage never shows them (JSON: spots)
   --tint <dE>         flat areas whose colours are more than dE apart (CIE76) count too; pixelmatch
                       leaves out a colour that is a little off, however large the area (default off)
+  --leave <x:yA:w:h@yB>  a part of the page that counts no difference (gate-all: a picture broken on the live page itself, fine on
+                      ours; capture-broken.mjs), at yA in A and yB in B; it stays in the total. Comma list
   --mask <yA:h[@yB]>  exclude a row band (authored-volatile region) on both sides;
                       repeatable / comma list; yB defaults to yA
   --json              machine-readable summary on stdout
@@ -189,7 +191,7 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true, failingRows: false };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], leaves: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true, failingRows: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -225,6 +227,12 @@ function parseArgs(argv) {
         const m = spec.match(/^(\d+):(\d+)(?:@(\d+))?$/);
         if (!m) { console.error(`bad --mask "${spec}" — expected yA:h or yA:h@yB\n\n${HELP}`); process.exit(1); }
         opts.masks.push({ yA: Number(m[1]), h: Number(m[2]), yB: m[3] === undefined ? Number(m[1]) : Number(m[3]) });
+      }
+    }
+    else if (a === '--leave') {
+      for (const spec of rest[i += 1].split(',').filter(Boolean)) {
+        const m = spec.match(/^(\d+):(\d+):(\d+):(\d+)@(\d+)$/); if (!m) { console.error(`bad --leave "${spec}" — expected x:yA:w:h@yB\n\n${HELP}`); process.exit(1); }
+        const [x, yA, w, h, yB] = m.slice(1).map(Number); opts.leaves.push({ x, yA, yB, w, h });
       }
     }
     else if (a.startsWith('--')) { console.error(`unknown flag ${a}\n\n${HELP}`); process.exit(1); }
@@ -771,6 +779,9 @@ async function main() {
   // Full-height, width-cropped sides; the overlap compare reads their first h rows.
   const fa = cropWidth(a, w); const fb = cropWidth(b, w);
   const countDiff = stretchDiff(pixelmatch, { threshold: opts.pmThreshold, tint: opts.tint, opaque: opaqueOf(fa.data) && opaqueOf(fb.data) });
+  // --leave: one flat colour at its own place on each side; the total stays the whole page's, so nothing else weighs more or less
+  const leave = (img, height, l, y0, saved) => { const x0 = Math.min(w, l.x); const x1 = Math.min(w, l.x + l.w); for (let y = y0; y < Math.min(height, y0 + l.h); y += 1) { const at = (y * w + x0) * 4; const to = (y * w + x1) * 4; if (saved) saved.push([img, at, Buffer.from(img.subarray(at, to))]); img.fill(128, at, to); } };
+  for (const l of opts.leaves) { leave(fa.data, a.height, l, l.yA); leave(fb.data, b.height, l, l.yB); }
   // --align runs first: it needs each side masked at its OWN rows, and the union painted below is a superset.
   let cand = null;
   if (opts.align) {
@@ -799,6 +810,7 @@ async function main() {
     maskedRows += 1;
     for (const img of [ca, cb]) { if (cand) under.push([img.data, y * w * 4, Buffer.from(img.data.subarray(y * w * 4, (y + 1) * w * 4))]); img.data.fill(128, y * w * 4, (y + 1) * w * 4); }
   }
+  for (const l of opts.leaves) if (l.yA !== l.yB) { leave(ca.data, h, l, l.yB, cand && under); leave(cb.data, h, l, l.yA, cand && under); }
   const reds = new Int32Array(h); const n = countDiff(ca.data, cb.data, null, w, h, reds);
   const draw = () => { const diff = { width: w, height: h, data: Buffer.alloc(w * h * 4) }; countDiff(ca.data, cb.data, diff.data, w, h); return diff; };
   const denom = w * (h - maskedRows);
@@ -835,12 +847,12 @@ async function main() {
   // Auxiliary number (never the verdict — header): --text-boxes text-only %.
   const text = opts.textBoxes ? textBoxPct(draw(), readTextBoxes(opts.textBoxes), w, h, masked) : null;
   const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
-  let failing = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  let failing = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, ...(opts.leaves.length ? { leaves: opts.leaves } : {}), textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
   // the pictures, for whoever looks for the cause. --no-pass-picture: gate-all deletes those of a page that passes, so they are not drawn
   if (opts.passPicture || !pass || (inked && inked.length) || Math.abs(heightDelta) > 0.01 * a.height) {
     const save = async (file, height, data, base) => writeFileSync(file, await writePng(PNG, { width: w, height, data: finishPicture(data, base, w, height) }));
     const plain = draw().data; await save(opts.out, h, plain, ca.data); let shown = plain;
-    if (aligned && aligned.used) { for (const [to, at, bytes] of under) bytes.copy(to, at); shown = cand.draw(); await save(aligned.diff, a.height, shown, fa.data); }
+    if (aligned && aligned.used) { for (const [to, at, bytes] of under.reverse()) bytes.copy(to, at); shown = cand.draw(); await save(aligned.diff, a.height, shown, fa.data); }
     if (opts.failingRows && !pass) failing = keepRows(join(dirname(opts.out), FAILING), { live: fa.data, ours: aligned && aligned.used ? cand.moved : fb.data, diff: shown, w, bands: aligned && aligned.used ? cand.bands : bands, limit: opts.threshold });
   } else for (const f of [opts.out, alignedPathOf(stem)]) rmSync(f, { force: true });
   if (opts.failingRows && pass) dropRows(join(dirname(opts.out), FAILING));

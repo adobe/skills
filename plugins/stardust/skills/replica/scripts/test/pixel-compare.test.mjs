@@ -443,6 +443,12 @@ if (PNG && pixelmatch) {
     assert.equal(run(a, noise, '--verdict', 'aligned', '--out', join(dir, 'n2', 'diff.png')).status, 2);
   });
 
+  check('CLI --leave: a part counts no difference, the total stays the whole page, and what is beside it counts as before', () => {
+    const ours = page(1500).map((r) => Buffer.from(r)); const paint = (y0, x0, c) => { for (let y = y0; y < y0 + 60; y += 1) for (let x = x0; x < x0 + 40; x += 1) ours[y].set([c, 0, 0, 255], x * 4); }; paint(300, 10, 250); paint(800, 50, 250);
+    const a2 = write('la.png', page(1500)); const b2 = write('lb.png', ours); const go = (...more) => JSON.parse(run(a2, b2, '--align', '--json', '--out', join(dir, 'l', 'diff.png'), ...more).stdout);
+    const all = go(); const one = go('--leave', '10:300:40:60@300'); const both = go('--leave', '10:300:40:60@300,50:796:40:64@800'); assert.equal(all.differingPixels, 2 * one.differingPixels); assert.equal(both.differingPixels, 0, JSON.stringify(both.aligned)); assert.equal(both.aligned.differingPixels, 0);
+    assert.deepEqual([one.maskedRows, one.compared.height, one.pct], [0, 1500, Number(((100 * one.differingPixels) / (W * 1500)).toFixed(2))]); assert.equal(run(a2, b2, '--leave', '1:2').status, 1);
+  });
   check('CLI --mask under --align: masked rows leave numerator and denominator, the unaligned mask fields are unchanged', () => {
     const b = write('masked.png', insertAt([...A.slice(0, 600), ...other(60), ...A.slice(660)], 100, blanks(10)));
     const j = JSON.parse(run(a, b, '--align', '--json', '--mask', '600:60@610', '--out', join(dir, 'm', 'diff.png')).stdout);

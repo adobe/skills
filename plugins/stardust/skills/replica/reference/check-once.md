@@ -155,6 +155,8 @@ names as `left`. An old file in the cache is a `note`: copy it to the report, ne
 must be the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
 A badge fixed to the edge of the window (a spam check) works only on the source's own address: it is a note in
 `summary.md`. Do not copy it; put it in the report, for the owner to supply.
+A picture that is broken on the live page itself (its file is missing) and shows on ours is no fault: its place is left
+out of the comparison and `summary.md` names the file. Put it in the report, for the owner. Never break or drop yours to match.
 
 **A film that plays by itself** (no controls, no sound) is a plain area too: which moment a picture catches decides
 nothing. Text on it and all around it are compared as always, and the film itself by its file (same address, length in
