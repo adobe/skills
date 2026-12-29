@@ -47,6 +47,7 @@ import { frameLine, readSide, STOOD_STILL } from './page-file.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
+import { hasLog, helpedTypes } from './open-work.mjs';
 import { asWhole, changingText, forget, keep as keepState, poorer, stateText, statesOf, swap } from './other-state.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -1542,11 +1543,19 @@ async function checkNow(o) {
     const passed = pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => !chosen.has(p.slug)).map((p) => readJson(pageFile(p.slug))).filter((x) => x && Object.values(x.widths || {}).some((r) => r.pass || r.owed));
     reachedLines(changesOf(passed, { gateAll, coverage: readJson(o.coverage) })).forEach((l) => console.log(l));
   }
-  // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
   const judged = (slug) => Object.values((readJson(pageFile(slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null);
   const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && judged(p.slug));
-  const meanwhile = again ? nextType((readJson(o.state) || {}).pages, documents()) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile)); log(o, 'meanwhile', meanwhile); }
+  // designs that helpers build beside this agent (helper-group.mjs): asked for once the home page was judged, and at every check while one of them has nobody
+  const helperTools = o.stage === 'prototype' ? null : await import('./helper-group.mjs').catch(() => null); const typeRows = () => (readJson(o.state) || {}).pages; const helperFile = join(out, 'helpers.json'); // spec/ is not copied: nothing to say
+  const whoBuilds = () => (helperTools && existsSync(helperFile) ? helperTools.whoBuilds(readJson(helperFile), typeRows(), documents(), hasLog('.')) : { ask: [] });
+  const askHelpers = (beside) => {
+    if (helperTools && !existsSync(helperFile)) { const groups = helperTools.helperGroups(typeRows(), documents(), helperTools.readPage); if (groups) { writeJson(helperFile, { groups }); log(o, 'helpers', { groups }); } }
+    const who = whoBuilds(); if (who.ask.length) { console.log(helperTools.helperLine(who, typeRows(), beside)); log(o, 'helpers asked', { mine: who.mine, ask: who.ask }); } return who.ask.length > 0;
+  };
+  const home = o.stage === 'prototype' ? null : pagesOf({ ...o, only: null }, gateAll).pages.find(isHome); const helpersTold = Boolean(home && judged(home.slug)) && askHelpers(again);
+  // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built. One line, not two
+  const meanwhile = again && !helpersTold ? nextType(typeRows(), documents(), helpedTypes('.')) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile, helpedTypes('.'))); log(o, 'meanwhile', meanwhile); }
   // a page of every type is judged now, or was: what no check sees is compared by hand while this one runs. Said once: found later, it makes every page due again
   const typed = (readJson(o.state) || {}).pages || []; const byHand = o.stage !== 'prototype' && typed.length > 0 && !wasSaid() && !nextType(typed, documents().filter((s) => chosen.has(s) || judged(s)));
   if (byHand) { console.log(byHandLine); log(o, 'by hand'); } if (o.stage !== 'prototype') checkStarts(byHand); // what is compared from now on is compared on this code
@@ -1721,6 +1730,7 @@ async function checkNow(o) {
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : row.final && !row.lost ? `✗ ${FAILED_FINAL}` : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, early: !!page.early || !!page.late, left: chosen.size - pages.length }); if (back) { console.log(back); onceRepaired(slug, page); }
+    if (fresh.has(slug) && home && slug === home.slug && !helpersTold && !row.lost) askHelpers(false);
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
@@ -1823,7 +1833,7 @@ async function checkNow(o) {
   // one order only: a home page that failed comes before the types that have no page yet. Another check may have passed it since
   const homeRow = o.stage === 'prototype' ? null : flagged.find((r) => isHome(chosen.get(r.slug))); const homeNow = homeRow && readJson(pageFile(homeRow.slug)); const next = homeNow && !pageRow(homeNow).pass ? homeNext({ slug: homeRow.slug, row: homeRow, fails: Math.max(...Object.values(homeNow.widths).map((r) => r.fails || 0)), again: !!homeNow.again, early: !!homeNow.early || !!homeNow.late }) : null;
   if (o.stage !== 'prototype' && !next && flagged.some((r) => !isHome(chosen.get(r.slug)))) {
-    const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, documents(), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
+    const f = join(out, 'unbuilt.json'); const u = unbuiltTypes(typeRows(), documents(), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
   }
   const atEnd = flagged.filter((r) => r.final); for (const r of atEnd) { flagged.splice(flagged.indexOf(r), 1); console.log(`✗ ${r.slug} — ${FAILED_FINAL}. What is off stands in ${join(out, 'summary.md')}, for the owner`); }
   if (o.stage !== 'prototype') for (const l of finalLines(pages.map((r) => ({ slug: r.slug, pass: r.pass, now: fresh.has(r.slug), page: readJson(pageFile(r.slug)) })))) console.log(l);
@@ -1853,9 +1863,9 @@ async function checkNow(o) {
   }
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: passing, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
-  if (next && failures.length) console.log(next);
+  const last = next && `${next}${helpersTold ? helperTools.helperMissing(whoBuilds()) : ''}`; if (last && failures.length) console.log(last);
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
-  if (next) console.log(next);
+  if (last) console.log(last);
   return flagged.length || atEnd.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
 }
 /** Why a page that uses these files is not judged. */
@@ -1972,13 +1982,13 @@ export function homeNext({ slug, row, fails, again, early = false }) {
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
-/** The page type to build next: of those without a page the one with the most pages. rows = state.json's pages; built = slugs with a document. → { type, pages, first } or null. Pure. */
-export function nextType(rows, built) {
-  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
+/** The page type to build next: of those without a page the one with the most pages. rows = state.json's pages; built = slugs with a document; taken = the types of a helper. → { type, pages, first } or null. Pure. */
+export function nextType(rows, built, taken = []) {
+  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf && !taken.includes(p.type)) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
   const open = [...by].filter(([, slugs]) => !slugs.some((s) => built.includes(s))).sort((a, b) => b[1].length - a[1].length); return open.length ? { type: open[0][0], pages: open[0][1].length, first: open[0][1][0] } : null;
 }
 /** Its line, the first of a check that judges the home page again: run-bg.mjs ends its wait at it. Pure. */
-export const meanwhileLine = ({ type, pages, first }) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first`;
+export const meanwhileLine = ({ type, pages, first }, taken = []) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first${taken.length ? `. Helpers build ${taken.join(', ')}` : ''}`;
 export const byHandLine = 'NOW: this check judges a page of every type. While it runs, compare by hand what no check sees, on one page of each type at 1440 and 360: what the pointer and the keyboard focus change, links that open a new tab, swipes, forms and dialogs (look at them, never send). One list, repaired together with what this check names. Enter what you compared before you repair it (by-hand.mjs --did, see its --help): every later check then names only what is left';
 /** The run's own scripts that start a browser past openBrowser (own-script.mjs): said at every check while there is one. */
 const ownBrowsers = async () => { const { doorLines, pastTheDoor } = await import(new URL('own-script.mjs', (['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href).href); return doorLines(pastTheDoor()); };

@@ -42,6 +42,7 @@ export const LIBRARIES = {
   'replica/scripts/reader-heads.mjs': 'library: headings for screen readers only that the live page has and ours lacks, imported by check-once; no CLI',
   'replica/scripts/day-designs.mjs': 'library: a place of ours that follows the clock, looked at once at every hour, imported by check-once; no CLI',
   'replica/scripts/live-sheets.mjs': 'library: the style sheets of a live page, kept from the answers of its freeze, imported by stitch-shot, reference and page-file; no CLI',
+  'replica/scripts/helper-group.mjs': 'library: which page types a helper builds beside the main agent, imported by check-once; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',

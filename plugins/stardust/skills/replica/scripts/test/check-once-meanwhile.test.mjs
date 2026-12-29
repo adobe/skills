@@ -17,7 +17,7 @@ const state = JSON.parse(t.get('stardust/state.json')); for (const p of state.pa
 const LINE = /^NOW: do not wait for this check/m; let r; const home = (h) => { more = h; t.put('content/index.html', `<main><div>index ${h}</div></main>`); };
 await t.check('which type: the one with the most pages of those without a page; none of an old address, none when each has one', () => {
   const rows = [['i', 'home'], ['c', 'contact'], ['a', 'article'], ['b', 'article'], ['g', 'guide']].map(([slug, type]) => ({ slug, type, url: `https://x.test/${slug}` }));
-  assert.deepEqual(nextType(rows, ['i']), { type: 'article', pages: 2, first: 'a' }); assert.deepEqual(nextType(rows, ['i', 'b']), { type: 'contact', pages: 1, first: 'c' }); assert.equal(nextType(rows, ['i', 'c', 'a', 'g']), null); assert.equal(nextType(undefined, []), null);
+  assert.deepEqual(nextType(rows, ['i']), { type: 'article', pages: 2, first: 'a' }); assert.deepEqual(nextType(rows, ['i', 'b']), { type: 'contact', pages: 1, first: 'c' }); assert.equal(nextType(rows, ['i', 'c', 'a', 'g']), null); assert.equal(nextType(undefined, []), null); assert.equal(nextType(rows, ['i'], ['article']).type, 'contact', 'not one of the helper');
   assert.equal(nextType([rows[0], { ...rows[1], duplicateOf: 'i' }, { slug: 'z', type: 'gone' }], ['i']), null); assert.match(meanwhileLine({ type: 'article', pages: 2, first: 'a' }), /: article \(2 pages, the first is a\)\. Its own blocks and documents only/); assert.match(meanwhileLine({ type: 'contact', pages: 1, first: 'c' }), /contact \(1 page, /);
 });
 await t.check('nothing at the first check of the home page; from the second on it is the first line', async () => {

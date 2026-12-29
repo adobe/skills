@@ -12,6 +12,12 @@ const GATES = 'stardust/replica/gates'; const TOLD = 'open.told';
 const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '').replace(/\.(html?|php|aspx?)$/i, '') || '/'; } catch { return null; } };
 
+/** What a helper writes first, in this folder: from then on its page types have somebody (helper-group.mjs). types = one group of `helpers.json`. */
+export const logOf = (types) => join('stardust/replica/helpers', `${types[0].replace(/[^\w-]+/g, '-')}.md`);
+export const hasLog = (cwd = '.') => (types) => existsSync(join(cwd, logOf(types)));
+/** The page types a helper is on, or was. */
+export const helpedTypes = (cwd = '.') => ((read(join(cwd, GATES, 'check/helpers.json')) || {}).groups || []).filter(hasLog(cwd)).flat();
+
 /** rows = state.json's pages; captured, published = (row) => bool; seen = (row) => a check has judged it; home = its path. → [{ type, pages, first }], the home page alone while it is open or was never judged. Pure. */
 export function openTypes(rows, { captured, published, seen, home = '/' }) {
   const pages = (rows || []).filter((p) => p && p.slug && p.url && !p.duplicateOf); const by = new Map(); for (const p of pages) by.set(p.type || p.slug, [...(by.get(p.type || p.slug) || []), p]);
@@ -25,7 +31,7 @@ export function openWork(cwd = '.') {
   let widths; try { widths = readdirSync(at(GATES)).filter((d) => /^all-\d+$/.test(d)); } catch { return []; }
   const captured = (p) => !(p.slug in held) && widths.some((w) => existsSync(at(GATES, w, p.slug, 'baseline.json'))); const seen = (p) => existsSync(at(GATES, 'check/pages', `${p.slug}.json`));
   const sent = read(at('content/.deploy-ledger.json')) || {}; const published = (p) => { const path = pathOf(p.url); return path === null || [path === '/' ? '/index' : path, `${path}/index`].some((k) => /^(live|previewed)$/.test((sent[k] || {}).status)); };
-  return openTypes(state.pages, { captured, published, seen, home: pathOf((state.site || {}).originUrl) || '/' });
+  const taken = helpedTypes(cwd); return openTypes((state.pages || []).filter((p) => !p || !taken.includes(p.type)), { captured, published, seen, home: pathOf((state.site || {}).originUrl) || '/' });
 }
 /** The last line of a wait while there is such work. Pure. */
 export function openLine(open) {
