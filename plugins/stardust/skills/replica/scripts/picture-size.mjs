@@ -4,7 +4,7 @@
  *
  * The one place for that rule: page-file.mjs says ASK FOR 2000 by it, check-once.mjs looks by it whether ours was loaded large enough, and lists what is
  * not as REPAIR (it fails no page), close-run.mjs names what is still open. And which pictures are drawn from another copy than on the live page, wider or
- * narrower: a hint beside the percentage of a page that fails (copyHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
+ * narrower: a hint beside the percentage of a page that fails (copyHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
  */
 export const LARGEST = 2000; // px: the widest copy the platform makes
 const widthOf = (nat) => Number(String(nat || '').split('x')[0]) || 0;
@@ -82,4 +82,15 @@ export function copyHint(live = [], ours = [], page = {}) {
   const l = samePhotos(live, ours).filter(([p, o]) => px(p) > 0 && o.px > 0 && !/\.svg(\?|$)/.test(p.src + o.src) && Math.abs(want(p) - o.px) > 0.02 * want(p)); if (!l.length || l.reduce((n, [p]) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null;
   const [p, o] = l[0]; const w = want(p); const place = Math.round(p.box[2]);
   return `hint: the copies can be one cause: ${l.length === 1 ? 'a picture is' : `${l.length} pictures are`} drawn from a file of another width than on the live page, and every edge in ${l.length === 1 ? 'it' : 'them'} differs. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${px(p)} px wide there, ${o.px} here, in a place of ${place} px. Let the browser choose as there: srcset with "…?width=${w} ${w}w"${w < LARGEST ? ` and "…?width=${LARGEST} ${LARGEST}w"` : ''} (one entry for each width the live page loads), sizes "${p.sizes && p.sizes.length < 60 ? p.sizes : `${place}px`}"`;
+}
+
+/**
+ * The hint for a page that fails and whose difference lies mostly in its pictures (`px.pictures`, pixel-compare.mjs --pictures) while at least half of them are not as high as on the live
+ * page, by less than 2 px. The browser draws a picture on whole pixels: half a pixel more and all its edges stand elsewhere, though nothing after it moves. → text or null. Pure.
+ */
+export function heightHint(px, live = [], ours = []) {
+  const p = px && !px.pass && px.pictures; const pct = p && (px.aligned?.used ? px.aligned.pct : px.pct); if (!p || p.share < 0.5 || p.share < 1.5 * p.area || pct > 3 * px.threshold) return null; // far above the limit something larger is wrong: rows that are missing move the pictures too
+  const all = samePhotos(live, ours); const off = all.filter(([l, o]) => { const d = Math.abs(l.box[3] - o.box[3]); return d >= 0.1 && d < 2; }); if (off.length < 4 || off.length < all.length / 2) return null;
+  const [l, o] = off.reduce((m, x) => (Math.abs(x[0].box[3] - x[1].box[3]) > Math.abs(m[0].box[3] - m[1].box[3]) ? x : m)); const h = (b) => Math.round(b.box[3] * 100) / 100;
+  return `hint: ${Math.round(100 * p.share)} % of what differs lies inside pictures, which cover ${Math.round(100 * p.area)} % of the page, and ${off.length} of ${all.length} pictures are up to ${Math.round(100 * Math.abs(h(l) - h(o))) / 100} px higher or lower than on the live page: probably the cause, for every edge in them is then drawn elsewhere. The most, "${(l.alt || short(l.src)).slice(0, 50)}" at y ${Math.round(l.box[1])}: ${h(l)} px high there, ${h(o)} here. Look for the one rule that gives the picture and its frame their height`;
 }

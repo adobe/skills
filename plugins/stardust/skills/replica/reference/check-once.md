@@ -182,7 +182,8 @@ Only what the drawing itself paints counts, not a card or text in front of it. A
 
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
 Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the first box that
-causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. A second one names pictures that ours draws from a file of
+causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. Where the rows
+fit and most of the difference lies inside pictures that are a part of a pixel higher or lower than on the live page, it says that: a probable cause. A second one names pictures that ours draws from a file of
 another width than the live page: every letter in them has other edges then. It says which widths the live page loads.
 
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its

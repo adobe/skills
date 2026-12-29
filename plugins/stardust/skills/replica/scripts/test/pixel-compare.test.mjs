@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, spots, stepsOf, stretchDiff, tinted,
+  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, insideOf, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, spots, stepsOf, stretchDiff, tinted,
 } from '../pixel-compare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -240,6 +240,11 @@ check('spots: a lost icon and an added one are named; text that moved a little, 
   assert.deepEqual(spots(img([40, 32, 24, 24, 230]), none, W2, H2), [], 'faint'); assert.deepEqual(spots(img([40, 32, 8, 16]), none, W2, H2), [], 'two squares are noise');
   assert.deepEqual(spots(icon, none, W2, H2, { skip: new Uint8Array(H2).fill(1, 24, 64) }), []);
 });
+check('insideOf: the red inside the live pictures and what they cover; a small one over a large one, one off the page and yellow pixels do not count', () => {
+  const w = 100; const h = 200; const d = Buffer.alloc(w * h * 4, 255); const dot = (x, y, c) => Buffer.from([...c, 255]).copy(d, (y * w + x) * 4); for (let i = 0; i < 30; i += 1) dot(10 + i, 20, [255, 0, 0]); for (let i = 0; i < 10; i += 1) dot(10 + i, 150, [255, 0, 0]); dot(12, 30, [255, 255, 0]);
+  assert.deepEqual(insideOf(d, w, h, 40, [[10, 10, 50, 50], [0, 0, 100, 100], [5, 300, 50, 50], [0, 140, 20, 20]]), { share: 0.75, area: 0.5 }); assert.equal(insideOf(d, w, h, 40, []), null); assert.equal(insideOf(d, w, h, 0, [[0, 0, 100, 100]]), null);
+});
+
 check('chroma: a signature byte is clamped — pure red (R−G = 255) is 255, never 256 wrapped to 0', () => {
   assert.deepEqual([chroma(255), chroma(-255), chroma(0), chroma(254)], [255, 1, 128, 255]);
   const red = Buffer.alloc(16 * 4); for (let i = 0; i < 16; i += 1) { red[i * 4] = 255; red[i * 4 + 3] = 255; }

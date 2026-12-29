@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline */
 /** Which photos of ours came smaller than the live page's, and look it. No browser.   node test/picture-size.test.mjs */
 import assert from 'node:assert/strict';
-import { copyHint, fileWidth, isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
+import { copyHint, fileWidth, heightHint, isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
 const live = (src, nat, box, alt = '') => ({ src, nat, box, alt }); const ours = (src, px, box, alt = '') => ({ src: `https://h.test/${src}?width=750`, px, box, alt });
@@ -44,5 +44,11 @@ check('a page that fails for its pixels: pictures drawn from another copy are na
   assert.equal(copyHint(l, o, page), 'hint: the copies can be one cause: 2 pictures are drawn from a file of another width than on the live page, and every edge in them differs. The first, "Step 1" at y 1600: 768 px wide there, 2000 here, in a place of 700 px. Let the browser choose as there: srcset with "…?width=768 768w" and "…?width=2000 2000w" (one entry for each width the live page loads), sizes "(max-width: 700px) 100vw, 700px"');
   assert.equal(copyHint(l, l.map((p) => ({ ...p, px: 768 })), page), null); assert.equal(copyHint(l.map((p) => ({ ...p, px: 0 })), o, page), null); assert.equal(copyHint(l, o, { width: 1440, height: 60000 }), null); assert.equal(copyHint([live('/map.svg', '1200x800', at(1))], [ours('map.svg', 300, at(1))], page), null);
   assert.equal(copyHint([live('/big.jpg', '4000x3000', at(1))], [ours('big.jpg', 2000, at(1))], page), null, 'the platform has no wider one'); assert.equal(copyHint(), null);
+});
+check('a page that fails mostly inside its pictures, half of them a part of a pixel higher or lower: said with its numbers. Not: another cause, the live heights, a page far above the limit, one that passes', () => {
+  const at = (n, h) => [34, 1000 + n * 600, 700, h]; const l = [0, 1, 2, 3, 4, 5].map((n) => live(`/p${n}.png`, '700x480', at(n, 531.44), `Step ${n}`)); const o = l.map((p, n) => ours(p.src, 768, at(n, n < 4 ? 531.44 + (n + 1) / 8 : 531.44), p.alt)); const px = { pass: false, pct: 9, threshold: 1, aligned: { used: true, pct: 1.3 }, pictures: { share: 0.93, area: 0.41 } };
+  assert.equal(heightHint(px, l, o), 'hint: 93 % of what differs lies inside pictures, which cover 41 % of the page, and 4 of 6 pictures are up to 0.5 px higher or lower than on the live page: probably the cause, for every edge in them is then drawn elsewhere. The most, "Step 3" at y 2800: 531.44 px high there, 531.94 here. Look for the one rule that gives the picture and its frame their height');
+  for (const other of [{ pictures: { share: 0.45, area: 0.2 } }, { pictures: { share: 0.6, area: 0.5 } }, { pictures: null }, { pass: true }, { aligned: { used: false } }]) assert.equal(heightHint({ ...px, ...other }, l, o), null, JSON.stringify(other));
+  assert.equal(heightHint(px, l, l), null); assert.equal(heightHint(px, l, o.map((p, n) => (n < 2 ? p : { ...p, box: l[n].box }))), null); assert.equal(heightHint(null), null);
 });
 console.log(failed ? `\npicture-size: ${failed} check(s) failed` : '\npicture-size: all checks passed'); process.exitCode = failed ? 1 : 0;

@@ -1549,7 +1549,7 @@ async function main() {
     const known = new Set(brokenIn(refFor(p, 'broken') || '').map((b) => b.src)); const leaves = ((readJsonSafe(captureRecordOf(join(d, 'eds.png'))) || {}).leaves || []).filter((l) => known.has(l.src)); if (leaves.length) args.push('--leave', leaveArg(leaves));
     if (opts.tint) args.push('--tint', String(opts.tint));
     if (opts.spots) args.push('--spots');
-    if (opts.compareQueue && !opts.clip && !opts.content) args.push('--no-pass-picture', '--failing-rows'); // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)
+    if (opts.compareQueue && !opts.clip && !opts.content) { args.push('--no-pass-picture', '--failing-rows'); const record = opts.liveOrigin ? null : [join('stardust/replica/gates', `${p.slug}-${opts.width}`), d].map((x) => join(x, SNAPSHOT_FILE)).find((x) => existsSync(x)); if (record) args.push('--pictures', record); } // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)
     if (existsSync(join(d, 'text-boxes.json'))) args.push('--text-boxes', join(d, 'text-boxes.json'));
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }
