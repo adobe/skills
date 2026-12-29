@@ -148,7 +148,7 @@ the part you need.
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
   reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do. The line `for the
   owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
-  feature list`, analytics and advertising included.
+  feature list`, analytics and advertising included, and each line `for the report`.
 
 **Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
 answers with one word.

@@ -1,59 +1,55 @@
 #!/usr/bin/env node
 /* eslint-disable no-console, max-len */
 /**
- * check-once.mjs freeze: a site that keeps the pages of several hosts in one cache answers now and then with another host's page, in that host's colours. It is
- * loaded again, twice at most; where it stays, it is kept and named, and the check judges as ever. A site that names another host everywhere means it so.
- * The pure part first, then real Chrome with local servers. Run: node check-once-other-host.test.mjs
+ * check-once.mjs freeze: a server that holds several sites answers now and then with a sister site's page. It is asked for again after all others and never used;
+ * a page that rightly names another host needs a reason; words that differ at one width, or in the saved page, are loaded once more.
+ * Real Chrome with local servers.   Run: node check-once-other-host.test.mjs
  */
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
-import { againText } from '../check-once.mjs';
-import { otherHost } from '../page-states.mjs';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
 
-let failed = 0; const check = (n, f) => { try { f(); console.log(`✓ ${n}`); } catch (e) { failed += 1; console.log(`✗ ${n}\n  ${e.message}`); } };
-check('the host a page names, unless it is its own; www makes no difference, and a page that names none says nothing', () => {
-  const dom = (url) => ['html', null, 0, ['head', null, 1, ...(url ? [['meta', { property: 'og:url', content: url }, 2]] : []), ['title', null, 3, 'A']], ['body', null, 4]]; const at = 'https://www.example.com/a';
-  assert.equal(otherHost(dom('https://sister.example.net/a'), at), 'sister.example.net'); assert.equal(otherHost(dom('https://www.example.com/a'), at), null); assert.equal(otherHost(dom('https://example.com/'), at), null);
-  assert.equal(otherHost(dom(null), at), undefined); assert.equal(otherHost(dom('/a'), at), undefined); assert.equal(otherHost(undefined, at), undefined);
-  assert.deepEqual(againText([{ slug: 'a', width: 360, host: 'x.net', taken: false, loads: 2 }]), [], 'a site that never names its own host is not told');
-});
-if (failed) process.exit(1);
-
-const CSS = 'body{margin:0;font:16px/24px sans-serif}main{height:900px;background:#eef}\n'; const G = 'stardust/replica/gates'; const SISTER = 'sister.example.net';
-/** `from[slug]` = which loads of the live page are made for the other host: its last line is dark there. */
-const site = (name, slugs, from, css = CSS) => { const n = {}; const made = {}; return siteFixture(name, { slugs, css, width: '360,768,1024',
-  head: (p, side, host) => { if (side === 'live') { n[p] = (n[p] || 0) + 1; made[p] = from[p](n[p]); } return `<meta property="og:url" content="http://${side === 'live' && made[p] ? SISTER : host}/${p}">`; },
-  body: (p, side) => `<main><h1>Page ${p}</h1><p style="color:${side === 'live' && made[p] ? '#eef' : '#333'}">All rights reserved</p></main>` }).then((t) => t && { ...t, n }); };
-const t = await site('check-once-other-host', ['stays', 'once', 'own'], { stays: () => true, once: (k) => k === 2, own: () => false });
+const CSS = 'body{margin:0;font:16px/24px sans-serif}main{height:900px;background:#eef}\n'; const G = 'stardust/replica/gates'; const SISTER = 'sister.example.net'; const W = [360, 768, 1024];
+/** `from[slug]` = the loads of the live page that come from the sister site; `mail[slug]` = the loads that show the other address. */
+const site = async (name, slugs, from, mail = {}) => {
+  const n = {}; const now = {}; const t = await siteFixture(name, { slugs, css: CSS, width: W.join(','), env: { STARDUST_OTHER_SITE_MS: '300' },
+    head: (p, side, host) => { if (side === 'live') { n[p] = (n[p] || 0) + 1; now[p] = n[p]; } return `<meta property="og:url" content="http://${side === 'live' && (from[p] || (() => false))(n[p]) ? SISTER : host}/${p}">`; },
+    body: (p, side) => `<main><h1>Page ${p}</h1><p>Write to ${side === 'live' && (mail[p] || []).includes(now[p]) ? 'shop' : 'help'}@example.com</p></main>` }); if (!t) return null;
+  const save = (p, mailbox = 'help') => { t.put(`stardust/current/pages/${p}.html`, `<title>Fixture</title><link rel="canonical" href="http://127.0.0.1/${p}"><p>Write to ${mailbox}@example.com</p>`); t.put(`stardust/current/pages/${p}.json`, JSON.stringify({ slug: p, title: 'Fixture', screenshot: null })); };
+  return { ...t, n, save, rows: () => (existsSync(join(t.cwd, 'stardust/current/other-site.json')) ? JSON.parse(t.get('stardust/current/other-site.json')) : []), has: (p, w) => existsSync(join(t.cwd, `${G}/all-${w}/${p}/baseline.json`)) };
+};
+const slugs = ['stays', 'once', 'mail', 'saved', 'own']; const t = await site('check-once-other-host', slugs, { stays: () => true, once: (k) => k === 2 }, { mail: [2] });
 if (!t) process.exit(0);
-const file = () => JSON.parse(t.get(`${G}/check/frozen-again.json`)); const named = (s, w) => otherHost(JSON.parse(t.get(`${G}/all-${w}/${s}/live-snapshot.json`)).dom, `${t.page}/`) === SISTER;
+for (const p of slugs) t.save(p, p === 'saved' ? 'shop' : 'help');
 let r = await t.freeze('--max-browsers', '1');
-await t.check('one width came from the other host: its own page is the reference after one more load', () => {
-  assert.equal(r.code, 0, r.out); assert.equal(t.n.once, 4); assert.deepEqual([360, 768, 1024].map((w) => named('once', w)), [false, false, false]);
-  assert.deepEqual(file().filter((x) => x.slug === 'once'), [{ slug: 'once', width: 768, host: SISTER, taken: true, loads: 1, own: true }]); assert.match(r.out, /taken again, its own is the reference: once 768 \(sister\.example\.net\)/);
+await t.check('one width came from the sister site: it is asked for again after the others, and its own page is the reference', () => {
+  assert.equal(t.n.once, 4, r.out); assert.ok(W.every((w) => t.has('once', w))); assert.ok(!t.get(`${G}/all-768/once/live-snapshot.json`).includes(SISTER)); assert.match(r.out, /NOW: freeze once 768: NOT captured yet: the live server answered with a page of sister\.example\.net/); assert.match(r.out, /freeze once 768: the site's own page after 1 more load/);
+  const l = t.steps('capture').map((x) => x.slug); assert.ok(l.lastIndexOf('once') > l.indexOf('own'), `after the other pages: ${l}`);
 });
-await t.check('a page that stays another host\'s is loaded twice more, not once more for every width; it is kept and named, also when the site named its own host only later', () => {
-  assert.equal(t.n.stays, 5, 'three widths and two more loads'); assert.deepEqual(file().filter((x) => x.slug === 'stays').map((x) => [x.width, x.taken, x.loads, x.own]), [[360, false, 2, true], [768, false, 0, true], [1024, false, 0, true]]);
-  assert.match(r.out, /after a new load too: that is the reference[^\n]*stays 360[^\n]*stays 1024/); assert.equal(t.n.own, 3); assert.equal(t.steps('other host').filter((x) => x.slug === 'once').length, 1);
+await t.check('a page that stays the sister site\'s is loaded three times more at each width, is no reference, and is named', () => {
+  assert.equal(r.code, 2); assert.equal(t.n.stays, 12); assert.ok(!W.some((w) => t.has('stays', w))); assert.deepEqual(t.rows().filter((x) => x.slug === 'stays').map((x) => [x.at, x.host, x.tries.length, x.open]), W.map((w) => [w, SISTER, 3, true])); assert.match(r.out, /freeze: 12 of 15 references ready/);
 });
-await t.check('the same command again loads nothing', async () => { r = await t.freeze(); assert.equal(r.code, 0, r.out); assert.deepEqual(t.n, { stays: 5, once: 4, own: 3 }); });
-await t.check('the summary names it, and a page that is wrong still fails', async () => {
-  t.put('styles/styles.css', `${CSS}.build.stays main{height:1200px}\n`); r = await t.run(); assert.equal(r.code, 2, r.out); assert.deepEqual(['stays', 'once', 'own'].map((s) => t.file(s).widths[768].pass), [false, true, true], r.out);
-  assert.match(t.get(`${G}/check/summary.md`), /The live site answered with the page it makes for another host, after a new load too[^\n]*stays 360/);
+await t.check('one width with another e-mail address is loaded once more, and taken when it says what the others say', () => {
+  assert.equal(t.n.mail, 4, r.out); assert.ok(!t.get(`${G}/all-768/mail/live-snapshot.json`).includes('shop@example.com')); assert.match(r.out, /freeze mail 768: the live page said "shop@example\.com", elsewhere "help@example\.com"; loaded once more, it says what the other widths say/);
 });
-await t.check('a site that names another host on every page: two loads for the whole site, and nothing is said', async () => {
-  const u = await site('check-once-other-host-all', ['one', 'two'], { one: () => true, two: () => true }); // t.end() ends its servers with the process
-  try { r = await u.freeze('--max-browsers', '1'); assert.equal(r.code, 0, r.out); assert.deepEqual(u.n, { one: 5, two: 3 }); assert.doesNotMatch(r.out, /another host/); } finally { rmSync(u.cwd, { recursive: true, force: true }); }
+await t.check('a saved page that differs from all widths is loaded once more and replaced: the content comes from it', () => {
+  assert.match(t.get('stardust/current/pages/saved.html'), /help@example\.com/, r.out); const j = JSON.parse(t.get('stardust/current/pages/saved.json')); assert.deepEqual([j.slug, j.renderedHtml], ['saved', 'pages/saved.html']); assert.match(r.out, /the saved page saved said "shop@example\.com".*saved\.html is new, take its content from there/); assert.ok(!t.rows().some((x) => x.slug === 'saved'));
+  assert.ok(!existsSync(join(t.cwd, `${G}/check/saved-again`))); assert.equal(t.n.own, 3, 'nothing else is loaded again');
 });
-await t.check('both reasons at one width share its two loads; a page that stays another host\'s is not asked for its elements', async () => {
-  const n = {}; const odd = { both: [2, 4, 5, 6], stays: [2, 4, 5, 6, 7] }; const sister = { both: [2], stays: [2, 4, 5, 6, 7] }; // the loads that lack the note, and those of the other host: load 2 is the one at 768
-  const u = await siteFixture('check-once-other-host-both', { slugs: ['own', 'both', 'stays'], css: CSS, width: '360,768,1024',
-    head: (p, side, host) => { if (side === 'live') n[p] = (n[p] || 0) + 1; return `<meta property="og:url" content="http://${side === 'live' && (sister[p] || []).includes(n[p]) ? SISTER : host}/${p}">`; },
-    body: (p, side) => `<main><h1>Page ${p}</h1><p>All rights reserved</p>${side === 'live' && (odd[p] || []).includes(n[p]) ? '' : '<p class="note">Open all day</p>'}</main>` });
+await t.check('the check leaves the page out and says why; the others pass', async () => {
+  r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /stays[^\n]*not captured at 360 px: the live server answered with a page of sister\.example\.net/); for (const p of slugs.slice(1)) assert.ok(W.every((w) => t.file(p).widths[w].pass), `${p}: ${r.out}`);
+});
+await t.check('freeze again asks for just those pages; with a reason in state.json the page is used and named', async () => {
+  const s = JSON.parse(t.get('stardust/state.json')); s.pages[0].otherHost = { host: SISTER, reason: 'the sister site owns this page' }; t.put('stardust/state.json', JSON.stringify(s)); const before = { ...t.n }; r = await t.freeze(); assert.equal(r.code, 0, r.out);
+  assert.deepEqual(t.n, { ...before, stays: before.stays + 3 }); assert.ok(W.every((w) => t.has('stays', w))); assert.deepEqual(t.rows().map((x) => [x.slug, x.kept, !!x.open]), W.map(() => ['stays', 'the sister site owns this page', false]));
+});
+await t.check('a site whose pages all name another host is frozen as ever; words that stay different are named once', async () => {
+  const u = await site('check-once-other-host-all', ['one', 'two'], { one: () => true, two: () => true }, { two: [2, 4, 6] }); // t.end() ends its servers with the process
   try {
-    r = await u.freeze('--max-browsers', '1'); const l = JSON.parse(u.get(`${G}/check/frozen-again.json`)); const of = (s) => l.filter((x) => x.slug === s).map((x) => [x.width, x.host ? 'host' : 'element', x.taken, x.loads]);
-    assert.deepEqual(of('both'), [[768, 'host', true, 1], [768, 'element', false, 1]], JSON.stringify(l)); assert.equal(n.both, 5); assert.deepEqual(of('stays'), [[768, 'host', false, 2]]); assert.equal(n.stays, 5); assert.equal(n.own, 3);
+    for (const p of ['one', 'two']) u.put(`stardust/current/pages/${p}.html`, `<title>Fixture</title><link rel="canonical" href="https://${SISTER}/${p}"><p>help@example.com</p>`);
+    r = await u.freeze('--max-browsers', '1'); assert.equal(r.code, 0, r.out); assert.deepEqual(u.n, { one: 3, two: 4 }); assert.deepEqual(u.rows().map((x) => [x.slug, x.at, x.words]), [['two', 768, { here: ['shop@example.com'], there: ['help@example.com'] }]]); assert.match(r.out, /stays unlike the other widths/);
+    r = await u.freeze(); assert.equal(r.code, 0, r.out); assert.deepEqual(u.n, { one: 3, two: 4 }); assert.equal(u.rows().length, 1);
   } finally { rmSync(u.cwd, { recursive: true, force: true }); }
 });
 t.end();

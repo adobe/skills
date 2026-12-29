@@ -10,6 +10,11 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   One error class each in `_crawl-log.json#crawl.failures[]`
   (`playwright-recipe.md` § Response validation). `SoftNotFound` never
   needs `--headed`.
+- **`OtherSite`.** A server that holds several sites answered with a
+  sister site's page, three times more too. The page is not captured:
+  crawl it again later (`--pages <url>`); never take its content from
+  that page. One that rightly names another host:
+  `../../replica/reference/check-once.md`.
 - **No live page in a `--pages` list** (`crawl.mjs` exit 3,
   `NoLivePages`). Write its `detail` line as the phase's `blocked`
   line unchanged, give the person the listed URLs with their class,

@@ -81,6 +81,10 @@ await check('what the live pages ask and the feature list does not name is named
   const before = buildDigest(); put('stardust/dynamics/parity.json', { features: [], leftOut: [] }); const without = buildDigest(); put('stardust/dynamics/parity.json', { features: [], leftOut: [{ service: '/api/shares', why: 'private' }] }); assert.equal(buildDigest(), without); assert.notEqual(before, without);
   rmSync('stardust/current/pages/s.json');
 });
+await check('a page the server answered with a sister site\'s is open; two versions of a page are only named', async () => {
+  const f = 'stardust/current/other-site.json'; put(f, [{ slug: 'c', at: 360, url: `${site}/c`, words: { here: ['a@x.test'], there: ['b@x.test'] } }]); assert.equal(await run([], good), 0, said.join('\n')); assert.match(said.join('\n'), /^for the report — c: .*"a@x\.test"; elsewhere: "b@x\.test"/m);
+  put(f, [{ slug: 'a', at: 'saved', url: `${site}/a`, host: 'sister.test', tries: ['sister.test'], open: true }]); assert.equal(await run([], good), 2); assert.match(said.join('\n'), /^open — a is not captured \(the saved page\): .*sister\.test/m); rmSync(f);
+});
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);
   assert.match(said.join('\n'), /"event":"blocked","detail":"owner_needed: \/a at 360/); assert.equal(asked.filter((u) => u === '/gone.png').length, 2, 'asked twice');

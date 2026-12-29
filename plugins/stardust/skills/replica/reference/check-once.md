@@ -121,9 +121,16 @@ meanwhile: check those next, do not wait for the capture of the others. A page t
 page and width is missing. Where only its menus and actions are
 missing, its pictures are judged, and it cannot pass: start `freeze` again, it takes only what is missing.
 `freeze` also compares the widths of a page: what the live page shows on some loads only (a share count) is loaded again, twice
-at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report. Some sites answer now
-and then with the page they make for another host (its `og:url` names it), in that host's colours: loaded again, twice at most. Where it
-stays, that is the reference, and it is named: do not bend the page to it, list it for the owner.
+at most, until the widths agree. It names each capture it replaced, `summary.md` too: list them in the report.
+
+**A server that holds several sites** answers now and then with a sister site's page: nearly the same words, other colours, another
+address in `canonical` or `og:url`. The crawl and `freeze` ask for such a page again after all others, three times, two minutes apart, and
+never use it. One that stays wrong is not captured and `close-run.mjs` names it as open: start the crawl for it and `freeze` once more before
+the report. A page that rightly names another host (all three loads named the same one) is used when its row in `state.json` says why:
+`"otherHost": { "host": "shop.example.com", "reason": "the shop's own page, the source links to it" }`, then the same command again.
+A width, or the saved page, that says another title, e-mail address or phone number than the rest is loaded once more. Where `freeze`
+says that a saved page was replaced, take its content from the new file; where two versions stay, both are named with their words: list
+them in the report. All of it stands in `stardust/current/other-site.json`.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it

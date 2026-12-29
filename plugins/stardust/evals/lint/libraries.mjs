@@ -41,5 +41,6 @@ export const LIBRARIES = {
   'spec/scripts/rules.mjs': 'library: the rule format spec-knowledge evaluates for reach, impact and findings; no CLI',
   'stardust/scripts/browser.mjs': 'library: the one entry to the browser for every script; no CLI',
   'stardust/scripts/contracts.mjs': 'library: the shared rules (lib/) every skill imports, found like browser.mjs; no CLI',
+  'stardust/scripts/own-page.mjs': 'library: did a sister site on the same server answer for this page? Imported by crawl, check-once freeze and close-run; no CLI',
   'stardust/scripts/live-session.mjs': 'library: the live-site rules behind browser.mjs; no CLI',
 };

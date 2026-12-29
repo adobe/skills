@@ -166,6 +166,8 @@
  *                                  above), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (above)
  *                                  (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
+ * A page that names another host (canonical, og:url) than the site's others came from a sister site on the same server: loaded again after all others, three times at most and two
+ * minutes apart; when it stays, its files go, it is a crawl.failures row (OtherSite) and a row of <out>/other-site.json. A page that rightly does: `otherHost` in its state.json row.
  * Every url is classified at capture time (redirect, AuthWall, SoftNotFound): playwright-recipe.md § Response validation.
  * Not captured here: page images and videos (recorded as URLs under `media`, never downloaded),
  * stylesheets, font files, the logo and the rest of the brand surface — those belong to the
@@ -182,7 +184,7 @@
  * availability probe alone does NOT make the ESM module importable).
  */
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -2104,58 +2106,96 @@ async function main() {
     } else if (fromRedirect && !row.external) queued = ', not queued (the source was a redirect target itself)';
     console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
   };
+  async function captureAt(ctx, idx) {
+    const url = urls[idx];
+    const slug = slugs[idx];
+    const rec = await capturePage(ctx, url, slug, args);
+    if (rec._redirect) { redirected(rec._redirect, slug, idx); return; }
+    const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
+    delete rec._contentHash;
+    // slash-retry rescue: record the URL that actually served the page and
+    // an audit-trail entry — downstream consumers of `url` must not re-hit
+    // the 404 variant the crawler already learned to avoid.
+    const recordUrl = rec._resolvedUrl || url;
+    if (rec._resolvedUrl) {
+      log.crawl.slashRetries = log.crawl.slashRetries || [];
+      log.crawl.slashRetries.push({ requested: url, resolved: rec._resolvedUrl, slug });
+      delete rec._resolvedUrl;
+    }
+    const file = path.join(outPages, `${slug}.json`);
+    const htmlFile = path.join(outPages, `${slug}.html`);
+    await writeFile(htmlFile, rec._renderedHtml);
+    delete rec._renderedHtml;
+    rec.renderedHtml = `pages/${slug}.html`;
+    const { _provenance, ...rest } = rec;
+    // top-level renderedBy/fetchedAt are legacy-reader aliases of the same
+    // _provenance fields — _provenance is the authoritative contract.
+    await writeFile(file, JSON.stringify({ _provenance, slug, url: recordUrl, renderedBy: _provenance.renderedBy, fetchedAt: _provenance.fetchedAt, ...rest }, null, 2));
+    results[idx] = { slug, file, hash, url: recordUrl, finalUrl: rec.finalUrl, links: rec.links, dynamic: rec.dynamic, at: Date.now() }; // url/finalUrl/links feed the capture-gap post-pass
+    const s = rec._signals;
+    const dy = rec.dynamic?.summary || {};
+    const warn = [s.spaShellSuspect && 'SPA-SHELL?', s.trackingOnlyMedia && 'TRACKING-PIXEL-ONLY', s.filteredInterstitials && `filtered:${s.filteredInterstitials}`, dy.sameSiteEndpoints && `data-endpoints:${dy.sameSiteEndpoints}`, dy.searchForms && 'SEARCH-FORM', dy.hydrated && 'HYDRATED'].filter(Boolean).join(' ');
+    // a page without a usable screenshot, or one whose own CSS overflowed, is a WARN with the reason (#602):
+    // `screenshotReason` says whether a recrawl can help — never for a layout overflow
+    if (s.screenshotMode === 'failed' || s.layoutOverflow) {
+      log.crawl.degraded.push({ url: recordUrl, slug, screenshotMode: s.screenshotMode, ...(s.layoutOverflow ? { layoutOverflow: true } : {}), reason: s.screenshotReason || null });
+      console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
+    } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
+  }
+  // A page a sister site answered with (own-page.mjs) is taken again after all others, one at a time; when it stays another site's it is no capture: its
+  // files go and it is a failure (OtherSite), so --skip-captured asks for it again.
+  async function takeOwnPages() {
+    const own = await import(new URL('own-page.mjs', BROWSER).href);
+    const record = own.record(args.out);
+    const fileOf = (slug) => path.join(outPages, `${slug}.html`);
+    const other = (slug) => own.otherHost(own.saidInHtml(readFileSync(fileOf(slug), 'utf8')), args.url);
+    const rows = (() => { try { return JSON.parse(readFileSync(path.join(args.out, '..', 'state.json'), 'utf8')).pages || []; } catch { return []; } })();
+    const waiting = [];
+    const sure = own.namesOwn([...own.savedPages(outPages).values()], args.url);
+    for (const [idx, r] of results.entries()) {
+      if (!r) continue;
+      const host = sure ? other(r.slug) : null;
+      const kept = host && record.accepted(rows.find((p) => p && p.slug === r.slug), r.slug, host);
+      if (!host || kept) record.put(r.slug, 'saved', kept || null);
+      else waiting.push({ idx, slug: r.slug, url: r.url, host, at: r.at, tries: [] });
+    }
+    if (!waiting.length) return;
+    console.error(`[crawl] ${waiting.length} page(s) came from another site (${waiting.map((x) => `${x.slug}: ${x.host}`).join(', ')}): asked for again, ${own.TRIES} times at most, ${Math.round(own.BETWEEN_MS / 1000)} s apart`);
+    const drop = (x) => { log.crawl.degraded = log.crawl.degraded.filter((d) => d.slug !== x.slug); if (log.crawl.slashRetries) log.crawl.slashRetries = log.crawl.slashRetries.filter((d) => d.slug !== x.slug); results[x.idx] = null; };
+    const ctx = await newContext(browser, stealth, args.url);
+    await own.loadAgain(waiting, async (x) => {
+      drop(x);
+      try { await captureAt(ctx, x.idx); } catch (err) { console.error(`[crawl] ${x.slug} not loaded: ${err.message}`); return undefined; }
+      return results[x.idx] ? other(x.slug) : null; // null: a redirect now, and handled as one
+    });
+    await ctx.close();
+    for (const x of waiting) {
+      if (x.own) { record.put(x.slug, 'saved', null); console.error(`[crawl] OWN  ${x.slug}  the site's own page after ${x.tries.length + 1} more load(s)`); if (results[x.idx]) continue; } else {
+        drop(x);
+        record.put(x.slug, 'saved', { url: x.url, host: x.host, tries: x.tries, open: true });
+        failedAt(x.idx, Object.assign(new Error(`the server answered with a page of ${x.host}, loaded again ${x.tries.length} times; not captured`), { errorClass: 'OtherSite' }));
+      }
+      for (const f of [`pages/${x.slug}.html`, `pages/${x.slug}.json`, `assets/screenshots/${x.slug}.png`]) rmSync(path.join(args.out, f), { force: true });
+    }
+  }
+  const failedAt = (idx, err) => {
+    log.crawl.failures.push(failureRow(urls[idx], slugs[idx], err));
+    console.error(`[crawl] FAIL ${slugs[idx]}  ${err.errorClass || 'Error'}: ${err.message}`);
+  };
   let nextIdx = 0;
   async function worker() {
     const ctx = await newContext(browser, stealth, args.url);
     while (nextIdx < urls.length) {
       const idx = nextIdx;
       nextIdx += 1;
-      const url = urls[idx];
-      const slug = slugs[idx];
-      try {
-        const rec = await capturePage(ctx, url, slug, args);
-        if (rec._redirect) { redirected(rec._redirect, slug, idx); continue; }
-        if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
-        const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
-        delete rec._contentHash;
-        // slash-retry rescue: record the URL that actually served the page and
-        // an audit-trail entry — downstream consumers of `url` must not re-hit
-        // the 404 variant the crawler already learned to avoid.
-        const recordUrl = rec._resolvedUrl || url;
-        if (rec._resolvedUrl) {
-          log.crawl.slashRetries = log.crawl.slashRetries || [];
-          log.crawl.slashRetries.push({ requested: url, resolved: rec._resolvedUrl, slug });
-          delete rec._resolvedUrl;
-        }
-        const file = path.join(outPages, `${slug}.json`);
-        const htmlFile = path.join(outPages, `${slug}.html`);
-        await writeFile(htmlFile, rec._renderedHtml);
-        delete rec._renderedHtml;
-        rec.renderedHtml = `pages/${slug}.html`;
-        const { _provenance, ...rest } = rec;
-        // top-level renderedBy/fetchedAt are legacy-reader aliases of the same
-        // _provenance fields — _provenance is the authoritative contract.
-        await writeFile(file, JSON.stringify({ _provenance, slug, url: recordUrl, renderedBy: _provenance.renderedBy, fetchedAt: _provenance.fetchedAt, ...rest }, null, 2));
-        results[idx] = { slug, file, hash, url: recordUrl, finalUrl: rec.finalUrl, links: rec.links }; // url/finalUrl/links feed the capture-gap post-pass
-        ok += 1;
-        const s = rec._signals;
-        const dy = rec.dynamic?.summary || {};
-        const warn = [s.spaShellSuspect && 'SPA-SHELL?', s.trackingOnlyMedia && 'TRACKING-PIXEL-ONLY', s.filteredInterstitials && `filtered:${s.filteredInterstitials}`, dy.sameSiteEndpoints && `data-endpoints:${dy.sameSiteEndpoints}`, dy.searchForms && 'SEARCH-FORM', dy.hydrated && 'HYDRATED'].filter(Boolean).join(' ');
-        // a page without a usable screenshot, or one whose own CSS overflowed, is a WARN with the reason (#602):
-        // `screenshotReason` says whether a recrawl can help — never for a layout overflow
-        if (s.screenshotMode === 'failed' || s.layoutOverflow) {
-          log.crawl.degraded.push({ url: recordUrl, slug, screenshotMode: s.screenshotMode, ...(s.layoutOverflow ? { layoutOverflow: true } : {}), reason: s.screenshotReason || null });
-          console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
-        } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
-      } catch (err) {
-        log.crawl.failures.push(failureRow(url, slug, err));
-        console.error(`[crawl] FAIL ${slug}  ${err.errorClass || 'Error'}: ${err.message}`);
-      }
+      try { await captureAt(ctx, idx); } catch (err) { failedAt(idx, err); }
     }
     await ctx.close();
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
+  await takeOwnPages();
   await browser.close();
+  for (const r of results) if (r) { ok += 1; if (r.dynamic) rollupDynamic(dynamicRollup, r.dynamic, r.slug); }
 
   // cross-page duplicate (detail == listing) detection — deterministic post-pass
   // in original queue order: canonical = earliest-QUEUED page per content hash
