@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { cameWhen } from '../stitch-shot.mjs';
 import { NOTE_MS, dismissOverlays } from '../../../stardust/scripts/live-session.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'note-'));
@@ -34,6 +35,11 @@ try {
   const live = await shot('live', 'live'); const same = record('same.json', live); const nothing = record('nothing.json', { closedNotes: [] }); const old = record('old.json', {});
   const [ours, other, before, none] = [await shot('ours', 'ours', same), await shot('other', 'other', nothing), await shot('before', 'other', old), await shot('none', 'none', nothing)];
   await check('on the live page: closed, and written down by its words, without those of the header around it', () => assert.deepEqual(live.closedNotes, ['Check your site for free See what holds it back No card needed']));
+  await check('and at which second it had come: not there when the page was loaded, found at the first look, 3 s later', () => { assert.equal(live.overlays.length, 1, JSON.stringify(live.overlays)); const [{ what, after, at }] = live.overlays; assert.equal(what, 'note'); assert.equal(after, 0); assert.ok(at >= 3 && at < 6, `${at}`); assert.deepEqual(none.overlays, []); });
+  await check('the look before is the last one that would have found it', () => {
+    assert.deepEqual(cameWhen({ looks: [13000, 14500, 16000, 17500], seen: [{ what: 'consent', at: 13000 }, { what: 'note', at: 17600 }] }, 10000, null), [{ what: 'consent', after: 0, at: 3 }, { what: 'note', after: 6, at: 7.6 }]);
+    assert.deepEqual(cameWhen({ looks: [22000, 23500], seen: [{ what: 'consent', at: 22000 }, { what: 'note', at: 23500 }] }, 10000, [13000, 14500, 19000]), [{ what: 'consent', after: 3, at: 12 }, { what: 'note', after: 9, at: 13.5 }]);
+  });
   await check('on ours: closed by its words under another class, written down too, and gone from the picture', () => { assert.deepEqual(ours.closedNotes, live.closedNotes); assert.ok(ours.png.equals(none.png)); });
   await check('a note the live page did not have stays, also with a class that says pop-up', () => { assert.deepEqual(other.closedNotes, []); assert.ok(!other.png.equals(none.png)); });
   await check('a record from before the words were written down: closed by the class, as it was', () => { assert.equal(before.closedNotes.length, 1); assert.ok(before.png.equals(none.png)); });

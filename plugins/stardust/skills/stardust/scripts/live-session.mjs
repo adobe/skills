@@ -1917,23 +1917,25 @@ export function noteCloser(said) {
  * layout) so no :hover-styled element under the cursor captures hovered.
  * `notes`: on a page of ours, the words of the notes that were closed on the live page. Then only those are closed, by
  * their words, whatever class ours gives them; a note the live page did not have stays. null = by class, as on a live page.
- * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed] }.
+ * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed],
+ * looks: [when it looked], seen: [{ what: 'extra' | 'consent' | 'note', at: when it was found }] } (times in ms).
  */
 export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
-  const dismissed = { extra: [], consent: null, marketing: [], notes: [] };
+  const dismissed = { extra: [], consent: null, marketing: [], notes: [], looks: [Date.now()], seen: [] };
 
   for (const sel of extra) {
     try {
       const btn = page.locator(sel).first();
       if (await btn.count() && await btn.isVisible()) {
-        await btn.click({ timeout: 3000 });
+        const at = Date.now(); await btn.click({ timeout: 3000 });
         await page.waitForTimeout(1000);
-        dismissed.extra.push(sel);
+        dismissed.extra.push(sel); dismissed.seen.push({ what: 'extra', at });
       }
     } catch { /* candidate absent — try next */ }
   }
 
-  dismissed.consent = await acceptConsent(page, CONSENT_CANDIDATES, { settleMs, saveState });
+  const asked = Date.now(); dismissed.consent = await acceptConsent(page, CONSENT_CANDIDATES, { settleMs, saveState });
+  if (dismissed.consent) dismissed.seen.push({ what: 'consent', at: asked });
 
   // marketing/newsletter interstitials — close every modal container that
   // shows a visible close control. Gate on the CONTROL's visibility, not the
@@ -1948,13 +1950,13 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
         try {
           const btn = root.locator(sel).first();
           if (!(await btn.count()) || !(await btn.isVisible())) continue;
-          await btn.evaluate(notesBefore).catch(() => {});
+          const at = Date.now(); await btn.evaluate(notesBefore).catch(() => {});
           await btn.click({ timeout: 3000 });
           await page.waitForTimeout(800);
           // verify the interstitial actually went away before crediting the click
           if (!(await btn.isVisible().catch(() => false))) {
             dismissed.marketing.push(sel); const said = await page.evaluate(noteAfter).catch(() => ''); if (said) dismissed.notes.push(said);
-            acted += 1;
+            dismissed.seen.push({ what: 'note', at }); acted += 1;
           }
           break;
         } catch { /* candidate absent — try next */ }
@@ -1967,13 +1969,13 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
     for (const said of notes.filter((n) => !dismissed.notes.includes(n))) {
       const btn = (await page.evaluateHandle(noteCloser, said).catch(() => null))?.asElement(); if (!btn) continue;
       try {
-        await btn.click({ timeout: 3000 }); await page.waitForTimeout(300);
-        if (!(await btn.isVisible().catch(() => false))) { dismissed.notes.push(said); dismissed.marketing.push(`its words: "${said.slice(0, 40)}"`); acted += 1; }
+        const at = Date.now(); await btn.click({ timeout: 3000 }); await page.waitForTimeout(300);
+        if (!(await btn.isVisible().catch(() => false))) { dismissed.notes.push(said); dismissed.marketing.push(`its words: "${said.slice(0, 40)}"`); dismissed.seen.push({ what: 'note', at }); acted += 1; }
       } catch { /* covered: it stays, and shows in the picture */ }
     }
     return acted;
   };
-  const sweep = notes ? closeKnownNotes : closeVisibleDialogs; const over = () => notes && dismissed.notes.length >= new Set(notes).size;
+  const sweep = () => { dismissed.looks.push(Date.now()); return (notes ? closeKnownNotes : closeVisibleDialogs)(); }; const over = () => notes && dismissed.notes.length >= new Set(notes).size;
   // timed modals fire late (recorded: ~5–9s post-load) — poll until one is
   // dismissed or the window closes; a page with no interstitial burns the
   // window once, which is the price of not baking a modal into the capture.

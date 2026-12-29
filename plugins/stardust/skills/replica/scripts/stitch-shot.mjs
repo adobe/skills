@@ -172,7 +172,8 @@
  * after the dismissal sweeps), freeze ('applied' | 'failed: <msg>'), fontsFailed ([] | the dead faces' families |
  * null + fontCheck "failed: <msg>"), fixedLayers ('once', the count, late = those
  * that appeared after scroll 0), heightChange ({ initial, final[, capped] } — only
- * when the document's height changed during the capture), timers (only with --hold-timers), at }. Removed when a capture starts, written
+ * when the document's height changed during the capture), timers (only with --hold-timers), closedNotes (their words)
+ * and overlays ([{ what, after, at }]: what was closed, not there yet at second `after` and found at second `at`), at }. Removed when a capture starts, written
  * with the PNG — a failed or refused capture leaves none. A --freeze-baseline
  * capture writes baseline.json instead (HELP § Origin baseline), fixedLayers included.
  *
@@ -712,7 +713,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, moves = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, overlays = null, moves = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -725,6 +726,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     chunks: chunks == null ? null : Number(chunks),
     fontsFailed: Array.isArray(fontsFailed) ? fontsFailed : [],
     fixedLayers,
+    ...(overlays ? { overlays } : {}), // what was closed before the picture, and at which second it had come
     ...(embeds && embeds.length ? { embeds } : {}),
     films, // always: a picture without this list was taken before films were covered
     entrances, // always, 0 too: without it, before entrances were shown at their end (endEntrances)
@@ -996,6 +998,12 @@ const SWEEP_MS = 6000;
 const frames = (page) => page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })).catch(() => {});
 /** The words of the notes that were closed on the live page (baseline.json closedNotes); null for a record from before they were written down: then ours are closed by their class, as there. */
 export const closedNotesIn = (file) => { try { const n = JSON.parse(readFileSync(file, 'utf8')).closedNotes; return Array.isArray(n) ? n : null; } catch { return null; } };
+/** When what dismissOverlays closed had come: → [{ what, after, at }], seconds since the page was loaded. It was not there yet at `after`, the look before, and was found at `at`. Pure. */
+export function cameWhen({ looks = [], seen = [] }, loaded, looked = null) {
+  const s = (ms) => Math.max(0, Math.round((ms - loaded) / 100) / 10);
+  // a note is looked for in every look but the first, which is the start of the call; the rest only there. looked = the looks of the call before
+  return seen.map(({ what, at }) => { const note = what === 'note'; const own = note ? looks.slice(1).filter((t) => t <= at) : []; const before = own.length > 1 ? own[own.length - 2] : looked && looked[note ? looked.length - 1 : 0]; return { what, after: before ? s(before) : 0, at: s(at) }; });
+}
 async function dismissAndLog(page, url, opts, settled = false) {
   const extra = overlayExtras(opts);
   // late-modal poll window only on live targets — the served prototype's
@@ -1004,6 +1012,7 @@ async function dismissAndLog(page, url, opts, settled = false) {
   const left = opts.notes && opts.notes.filter((n) => !(opts.closed || []).includes(n));
   const d = await dismissOverlays(page, { extra, notes: left, lateWindowMs: left ? (settled && left.length ? liveSession.NOTE_MS : 0) : isLiveHttpUrl(url) && !opts.still ? SWEEP_MS : 0 });
   opts.closed = [...new Set([...(opts.closed || []), ...d.notes])];
+  opts.came = [...(opts.came || []), ...cameWhen(d, opts.loadedAt, opts.looked)]; opts.looked = d.looks;
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
   for (const sel of d.extra) console.log(`overlay dismissed via extra selector ${sel}`);
   for (const sel of d.marketing) console.log(`marketing modal dismissed via ${sel}`);
@@ -1276,7 +1285,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const hideStyle = opts.hide.length
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
-    const loaded = Date.now(); await pause(opts.wait, { timers: SHORT_TIMER_MS });
+    const loaded = Date.now(); opts.loadedAt = loaded; await pause(opts.wait, { timers: SHORT_TIMER_MS });
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
@@ -1514,7 +1523,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken, moves }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], moves }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
@@ -1532,7 +1541,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
