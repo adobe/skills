@@ -16,7 +16,7 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'verify.mjs')
 const row = (slug, status = 'deployed') => ({ slug, path: `/${slug}`, delivery: { status } });
 
 async function verify(answer, pages, asked = []) {
-  const server = createServer((req, res) => { asked.push(req.url); const [status, body = '', more = {}] = answer(req.url); res.writeHead(status, { 'retry-after': '0', ...more }); res.end(body); });
+  const server = createServer((req, res) => { asked.push(req.url); const [status, body = '', more = {}] = answer(req.url, asked.filter((x) => x === req.url).length); if (!status) { req.socket.destroy(); return; } res.writeHead(status, { 'retry-after': '0', ...more }); res.end(body); });
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const proj = mkdtempSync(join(tmpdir(), 'rollout-verify-'));
   const out = join(proj, 'stardust', 'rollout');
@@ -82,4 +82,9 @@ test('a redirect to a page of the roster asks for that page once, for its own ch
 test('a link the host would not answer for (429) decides nothing: the page keeps its status, exit 3', async () => {
   const r = await verify((url) => (url === '/a' ? page('/fragments/offer') : [429]), [row('a', 'verified')]);
   assert.equal(r.code, 3, r.stdout); assert.equal(r.after[0].delivery.status, 'verified'); assert.match(r.stdout, /1 rate-limited/);
+});
+
+test('a link whose address gave no answer at all is asked for once more: one hiccup breaks no page, two do', async () => {
+  const run = (bad) => verify((url, n) => (url === '/a' ? page('/fragments/offer') : n <= bad ? [0] : page()), [row('a')]);
+  const one = await run(1); assert.equal(one.code, 0, one.stdout + one.stderr); const two = await run(2); assert.equal(two.code, 1); assert.equal(two.after[0].delivery.error, 'broken internal links: /fragments/offer');
 });

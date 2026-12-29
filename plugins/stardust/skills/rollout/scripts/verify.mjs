@@ -101,7 +101,7 @@ function answers(path, hops = 0) {
   if (!asked.has(path)) asked.set(path, ask(path));
   return asked.get(path).then((r) => (r.to ? answers(r.to, hops + 1) : r.is));
 }
-async function ask(path) {
+async function ask(path, again = false) {
   try {
     const url = new URL(path, BASE); const res = await request(url.href, { redirect: 'manual' });
     if (res === RATE_LIMITED) return { is: RATE_LIMITED };
@@ -111,7 +111,9 @@ async function ask(path) {
     }
     const body = await res.text(); const type = res.headers.get('content-type') || 'text/html';
     return { is: res.status === 200 && /html/i.test(type) && body.trim() !== '' };
-  } catch { return { is: false }; }
+  } catch { // no answer at all: once more before it counts, for the answer is kept for every page with this link
+    if (again) return { is: false }; await new Promise((r) => { setTimeout(r, Number(process.env.ROLLOUT_EDS_BACKOFF_MS) || 2000); }); return ask(path, true);
+  }
 }
 
 /** → { broken: [paths], limited: the host did not say whether one of them is there } */
