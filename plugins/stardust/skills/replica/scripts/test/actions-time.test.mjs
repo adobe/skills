@@ -5,11 +5,13 @@
  *   node test/actions-time.test.mjs
  */
 import assert from 'node:assert/strict';
-import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { createServer } from 'node:http';
+import * as front from '../../../stardust/scripts/browser.mjs';
 import { UNUSED, compareActions, sayAction, tellNotes } from '../actions-compare.mjs';
 import { lateOf, unusedOf, useActions } from '../actions-use.mjs';
-import { TIME_UP, nothingLeft, roundsUsed, timesUp, widthResult, withActions } from '../check-once.mjs';
+import { TIME_UP, lostAgain, lostUse, nothingLeft, readInTime, roundsUsed, timesUp, widthResult, withActions } from '../check-once.mjs';
 
+const { newContext, openBrowser } = front;
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1500)}`); } };
 const time = { control: ['slider at 800'], what: 'cannot be used', detail: 'no time left for 2 of its 9 dots', time: true }; const fault = { control: ['Menu'], what: 'does nothing', detail: '' };
 const width = (...problems) => widthResult({ pass: true, pct: 0.1 }, { overflow: 0, missing: [], actions: { key: 'k', problems, notes: [] } });
@@ -74,4 +76,25 @@ await check('texts that only lead where their entry leads come after every butto
   assert.deepEqual(to(menu), PARTS); assert.deepEqual(to(wrong), PARTS.map((n, i) => (i === 4 ? 'other' : n))); assert.ok(judge(menu, wrong).problems.length); assert.deepEqual(judge(menu, menu).problems, []);
   assert.ok(find(hurried)?.appeared.length, JSON.stringify(hurried.controls.map((c) => c.unused))); assert.ok(to(hurried).includes(UNUSED.time) && !to(hurried).includes('later'), to(hurried).join()); assert.ok(hurried.late > 0);
 });
+// a film whose service never answers: its frame has no document and says nothing to whoever asks. The document of `late` comes after four seconds and sends a form
+const sent = []; const server = createServer((q, r) => {
+  if (q.url.startsWith('/never')) return; r.setHeader('content-type', 'text/html'); if (q.method !== 'GET') { sent.push(q.url); r.end(); return; } if (q.url === '/late') { setTimeout(() => r.end('<form method="post" action="/order"><input name="a"></form><script>document.forms[0].submit()</script>'), 4000); return; }
+  r.end(html('<button class="arrow">Open</button><p id="t" hidden>What the film shows</p><button class="arrow">Wait</button><p id="w" hidden>A moment later</p>', `const q=(s)=>document.querySelector(s);const [a,b]=document.querySelectorAll('button');a.onclick=()=>{q('#t').hidden=false};b.onclick=()=>setTimeout(()=>{q('#w').hidden=false},1500);addEventListener('load',()=>{for(const s of ['/never','/late']){const f=document.createElement('iframe');f.src=s;document.body.append(f)}})`));
+}); await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const film = `http://127.0.0.1:${server.address().port}/film`;
+await check('a frame whose document never comes holds nothing up: the actions are used; one that comes late sends no form', async () => {
+  const c = await newContext(browser, { viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); await p.goto(film, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(300); assert.equal(p.frames().length, 3); const from = Date.now(); const r = await useActions(p, { width: 1440 });
+  assert.ok(Date.now() - from < 25000, String(Date.now() - from)); assert.deepEqual(r.controls.map((x) => x.did.appeared.map((a) => a.t).join()), ['What the film shows', 'A moment later']); await p.waitForTimeout(3000); assert.deepEqual(sent, []); await c.close();
+});
+const LOST = { error: 'its actions could not be used: page.route: Target page, context or browser has been closed', lost: lostUse('page.route: Target page, context or browser has been closed') };
+await check('a page that is closed while its actions are used: once more in a browser of its own; the second time is said', async () => {
+  const read = (use) => { let n = 0; const told = []; return readInTime(front, browser, film.replace('film', 'plain'), 1440, { inventory: '({ items: [], cuts: [] })', smoothing: () => 0 }, [], { told: (k, why) => told.push(why), use: (p) => { n += 1; return use(p, n); } }).then((r) => ({ used: r.used, n, told })); };
+  const shut = async (p) => { await p.context().close(); return p.route('**/*', () => {}).then(() => ({ ok: true }), (e) => ({ error: e.message.split('\n')[0] })); };
+  assert.deepEqual(await read((p, n) => (n === 1 ? shut(p) : { ok: true })), { used: { ok: true }, n: 2, told: ['its browser had stopped'] }); const twice = await read(shut); assert.equal(twice.n, 2); assert.ok(lostUse(twice.used.error), twice.used.error);
+});
+await check('actions that were lost twice: not judged, no failed round; with nothing changed the next check counts it; beside a fault the fault counts', () => {
+  const row = (extra = {}) => widthResult({ pass: true, pct: 0.1 }, { overflow: 0, missing: [], actions: LOST, ...extra }); const r = lostAgain(null, row(), false); assert.equal(r.pass, false); assert.match(r.error, /^not judged: its actions were not done, its browser died, twice/); assert.ok(r.lost); assert.equal(roundsUsed({ fails: 1 }, r), 1);
+  const again = lostAgain(r, row(), true); assert.equal(again.lost, undefined); assert.equal(roundsUsed(r, again), 1); assert.ok(lostAgain(r, row(), false).lost); const both = row({ missing: [{ text: 'a line that is not there' }] }); assert.equal(both.lost, undefined); assert.equal(both.pass, false);
+  assert.ok(withActions({ ...row(), reasons: [] }, LOST).lost); assert.ok(lostUse('the page stopped answering')); assert.equal(lostUse('locator.click: something else'), null);
+});
+server.closeAllConnections(); server.close();
 await browser.close(); console.log(failed ? `\nactions-time: ${failed} check(s) failed` : '\nactions-time: all checks passed'); process.exit(failed ? 1 : 0);

@@ -597,7 +597,7 @@ async function turnsByHand(page, alive, loops = false) {
   let other = false; const shut = (r) => { if (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame()) other = true; return r.abort().catch(() => {}); };
   const dialog = (d) => { other = true; d.dismiss().catch(() => {}); }; const popup = (p) => { other = true; p.close().catch(() => {}); };
   const leaves = (q) => { try { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) other = true; } catch { /* of no frame of ours */ } }; page.on('request', leaves); // also where another route, the actions', answers it first
-  const beat = setInterval(alive, 5000); page.on('dialog', dialog); page.on('popup', popup); await page.context().route('**/*', shut); const mute = (off) => Promise.all(page.frames().map((f) => f.evaluate(muteInPage, off).catch(() => {}))); await mute(true);
+  const beat = setInterval(alive, 5000); page.on('dialog', dialog); page.on('popup', popup); await page.context().route('**/*', shut); const { inFrames } = await import(new URL('./actions-in-page.mjs', import.meta.url).href); const mute = (off) => inFrames(page, muteInPage, undefined, off); await mute(true);
   try { const found = await page.evaluate(turnsInPage, { loops }); return other ? [] : found; } catch { return []; } finally { clearInterval(beat); await mute(false); await page.context().unroute('**/*', shut).catch(() => {}); page.off('dialog', dialog); page.off('popup', popup); page.off('request', leaves); }
 }
 // What the capture read back from the captured document (win.__sdTimerHold) → the record's `timers`. A document

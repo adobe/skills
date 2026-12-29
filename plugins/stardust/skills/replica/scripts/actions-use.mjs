@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { armScript, installActions, withAnswers } from './actions-in-page.mjs';
+import { armScript, inFrames, installActions, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 7; // a record of another version is not compared: raise it when what is recorded changes
@@ -45,7 +45,7 @@ const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y
 
 /** The second lock, on the network: a request that carries a form is stopped, from any frame and any window. → the addresses asked for. */
 async function lockForms(page) {
-  const asked = []; await page.context().addInitScript({ content: armScript }); await Promise.all(page.frames().map((f) => f.evaluate(armScript).catch(() => {})));
+  const asked = []; await page.context().addInitScript({ content: armScript }); await inFrames(page, armScript);
   await page.context().route('**/*', (route) => { const q = route.request(); if (q.isNavigationRequest() && q.method() !== 'GET') { asked.push(q.url().slice(0, 200)); return route.abort('aborted'); } return route.fallback(); });
   return asked;
 }
@@ -257,7 +257,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (at !== path) { if (at) await back(at[0].id, at[0].d); await wayTo(path); at = path; } await use();
   }
   if (at) await back(at[0].id, at[0].d);
-  const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
+  const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
     late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start, ...(away ? { away } : {}),

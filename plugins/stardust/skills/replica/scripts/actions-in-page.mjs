@@ -59,6 +59,12 @@ export function inShutAnswer(e) {
 /** A function that runs in the page together with these two, as text for page.evaluate. */
 export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n return (${fn})(); })()`;
 
+/**
+ * Asks every frame of the page. One whose document has not come (a film that never answers) says nothing, not even an error, and holds up whoever waits for it: it gets `ms`,
+ * then it counts as `none`. What has to be in it for certain is an init script of the context: that is there when its document comes.
+ */
+export const inFrames = (page, script, none, arg, ms = 2000) => Promise.all(page.frames().map((f) => { let t; return Promise.race([f.evaluate(script, arg).catch(() => none), new Promise((ok) => { t = setTimeout(ok, ms, none); })]).finally(() => clearTimeout(t)); }));
+
 /** Once, on the loaded page: window.__sdAct, what actions-use.mjs asks. Places are page coordinates in px. */
 export function installActions() {
   if (window.__sdAct) return;

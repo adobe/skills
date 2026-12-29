@@ -388,8 +388,11 @@ export function lostPicture(said) {
   const text = said || ''; if (/TIMEOUT$|Timeout \d+ ?ms exceeded/i.test(text)) return 'its picture was not done in time'; // asked first: a capture ended for its time says `exit null: … TIMEOUT`
   return /has been closed|Target closed|Target crashed|Page crashed|Failed to launch|ENOMEM|EAGAIN|ENOSPC|exit (?:null|SIG\w+|137|139)\b/i.test(text) ? 'its browser died' : null;
 }
+/** The actions of our page were not used, and that says nothing about them: it stopped answering, or its browser died, twice. → why, or null. Pure. */
+export const lostUse = (error) => (/^the page stopped answering/.test(error || '') ? 'its actions were not done, the page stopped answering' : lostPicture(error) === 'its browser died' ? 'its actions were not done, its browser died' : null);
+const actionsLost = (r) => { const why = r.actions && r.actions.lost; if (!why || r.reasons.length > 1) return {}; return { lost: why, error: `not judged: ${why}, twice. No round is used this time; if nothing of the page changes and the next check says it again, it counts` }; };
 /**
- * A lost picture uses no round, once. Lost in the next check too, with nothing of the page changed (`same`), it is the page's own: a failure that uses a
+ * A lost picture uses no round, once. So do actions that could not be used (lostUse). Lost in the next check too, with nothing of the page changed (`same`), it is the page's own: a failure that uses a
  * round, or a script that never ends would be checked for ever. After a change the count starts again. Pure.
  */
 export function lostAgain(old, now, same) {
@@ -413,7 +416,7 @@ export function widthResult(row, read) {
   if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []));
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
-  if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error }; }
+  if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error, ...actionsLost(r) }; }
   r.reasons.push(...r.content.slice(0, 6).map((p) => say[p.kind](p))); if (r.content.length > 6) r.reasons.push(`and ${r.content.length - 6} more content differences`);
   r.pass = r.reasons.length === 0;
   return withTime(r);
@@ -447,7 +450,7 @@ export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons:
 /** Where the live page's own were never recorded: there is nothing to compare with, the pictures are judged all the same. */
 export const UNRECORDED = `${OWED}: the live page's are not recorded`;
 /** The same width once they were used. Pure. */
-export function withActions({ owed, timeUp, ...r }, actions) { const reasons = actionReasons(actions); return withTime({ ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }); }
+export function withActions({ owed, timeUp, ...r }, actions) { const reasons = actionReasons(actions); const now = { ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }; return withTime({ ...now, ...actionsLost(now) }); }
 export const UNJUDGED = 'not judged yet: its check is running or was stopped, run check again';
 /** A page's row in the shape update-coverage.mjs --gate reads: the worst width decides, an error never passes. */
 export function pageRow(page) {
@@ -970,7 +973,7 @@ export async function readInTime(front, browser, url, width, asks, newer = [], {
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
     const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
-    const gone = n === 1 && (r.error || (r.used || {}).error) && browser.isConnected && !browser.isConnected(); // its browser was stopped, or fell over: that says nothing about the page
+    const why = r.error || (r.used || {}).error; const gone = n === 1 && why && ((browser.isConnected && !browser.isConnected()) || lostPicture(why) === 'its browser died'); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
     told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : gone ? 'its browser had stopped' : 'its actions were not done in time');
   }
@@ -1335,7 +1338,7 @@ async function checkNow(o) {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
-      } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
+      } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); const error = last(e.message.split('\n')[0]); if (!(lostUse(error) && (used.get(key) || {}).error)) used.set(key, { error }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);
     };
   };
@@ -1344,7 +1347,7 @@ async function checkNow(o) {
   // (unless it is judged after them: then the first of them uses the menus)
   const turn = new Map(); const menusFirst = async (slug, w) => { const live = liveActions(o, slug, w); const at = live && live.first.header.same; const x = at && !(turn.get(at) > turn.get(slug)) && waits.get(`${at} ${w}`); if (x) await x.ready; };
   /** The answer about the actions of a page × width that were used with the code of now. A use that failed has none: an older record is no answer. */
-  const actionsOf = async (slug, w, old) => { const u = used.get(`${slug} ${w}`); if (u && u.error) return { error: `its actions could not be used: ${u.error}` }; await Promise.all([...menus.values()].map((m) => m.ready)); return judgeActions(o, slug, w, old); };
+  const actionsOf = async (slug, w, old) => { const u = used.get(`${slug} ${w}`); if (u && u.error) { const lost = lostUse(u.error); return { error: `its actions could not be used: ${u.error}`, ...(lost ? { lost } : {}) }; } await Promise.all([...menus.values()].map((m) => m.ready)); return judgeActions(o, slug, w, old); };
   const lane = lanes(o.browsers);
   /** Uses the actions of a page at these widths in a load of their own: its picture and text are judged already. */
   const actNow = (slug, ws) => lane(() => browse(o, null, async () => {
@@ -1623,7 +1626,7 @@ async function checkNow(o) {
     console.log(repairs.length ? 'the owed actions of the home page are used now' : `nothing else is open: the owed actions of ${todo.length} page(s) are used now`); await askHosts(todo.map((t) => t.slug));
     await Promise.all(todo.map(async ({ slug, x, owed }) => {
       try { await Promise.all(owed.map((w) => menusFirst(slug, w))); await actNow(slug, owed); } finally { for (const w of owed) ended(slug, w); }
-      const page = { ...x, widths: { ...x.widths }, at: new Date().toISOString() }; for (const w of owed) { const now = withActions(x.widths[w], await actionsOf(slug, w, null)); const { fails: was, ...r } = now; const fails = roundsUsed(x.widths[w], now); page.widths[w] = fails ? { ...r, fails } : r; }
+      const page = { ...x, widths: { ...x.widths }, at: new Date().toISOString() }; for (const w of owed) { const now = lostAgain(x.widths[w], withActions(x.widths[w], await actionsOf(slug, w, null)), true); const { fails: was, ...r } = now; const fails = roundsUsed(x.widths[w], now); page.widths[w] = fails ? { ...r, fails } : r; }
       writeJson(pageFile(slug), page); const row = pageRow(page); const i = pages.findIndex((r) => r.slug === slug); if (i < 0) pages.push(row); else pages[i] = row; settled += 1; console.log(`[${settled}/${todo.length}] ${slug}: ${row.pass ? 'pass' : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
     }));
     log(o, 'owed actions', { pages: todo.length });
