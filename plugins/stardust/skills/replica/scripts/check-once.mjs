@@ -1439,11 +1439,15 @@ async function checkNow(o) {
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
-  // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
+  // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const judged = (slug) => Object.values((readJson(pageFile(slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null);
   const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && judged(p.slug));
-  const meanwhile = again ? nextType((readJson(o.state) || {}).pages, documents()) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile)); log(o, 'meanwhile', meanwhile); }
+  // the home page is judged now, the agent has its hands free: are there designs that somebody else builds better? Said once
+  const helperFile = join(out, 'helpers.json'); const helperTools = o.stage === 'prototype' ? null : await import('./helper-group.mjs').catch(() => null); // spec/ is not copied: nothing to say
+  let said = false; if (helperTools && !existsSync(helperFile) && [...chosen.values()].some(isHome)) { const g = helperTools.helperGroups((readJson(o.state) || {}).pages, documents(), helperTools.readPage); if (g) { said = true; console.log(helperTools.helperLine(g, again)); writeJson(helperFile, g); log(o, 'helpers', g); } }
+  // else the type to build meanwhile, never one of the helper: one line, not two
+  const taken = ((readJson(helperFile) || {}).helpers || []).flat(); const meanwhile = again && !said ? nextType((readJson(o.state) || {}).pages, documents(), taken) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile, taken)); log(o, 'meanwhile', meanwhile); }
   // a page of every type is judged now, or was: what no check sees is compared by hand while this one runs. Said once: found later, it makes every page due again
   const typed = (readJson(o.state) || {}).pages || []; const byHand = o.stage !== 'prototype' && typed.length > 0 && !wasSaid() && !nextType(typed, documents().filter((s) => chosen.has(s) || judged(s)));
   if (byHand) { console.log(byHandLine); log(o, 'by hand'); } if (o.stage !== 'prototype') checkStarts(byHand); // what is compared from now on is compared on this code
@@ -1736,9 +1740,10 @@ async function checkNow(o) {
   }
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: passing, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
-  if (next && failures.length) console.log(next);
+  const last1 = next && `${next}${helperTools ? helperTools.helperMissing(readJson(helperFile), (readJson(o.state) || {}).pages, documents()) : ''}`;
+  if (next && failures.length) console.log(last1);
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
-  if (next) console.log(next);
+  if (next) console.log(last1);
   return flagged.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
 }
 /** Why a page that uses these files is not judged. */
@@ -1821,13 +1826,13 @@ export function homeNext({ slug, row, fails, again, early = false }) {
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
-/** The page type to build next: of those without a page the one with the most pages. rows = state.json's pages; built = slugs with a document. → { type, pages, first } or null. Pure. */
-export function nextType(rows, built) {
-  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
+/** The page type to build next: of those without a page the one with the most pages. rows = state.json's pages; built = slugs with a document; taken = the types of a helper. → { type, pages, first } or null. Pure. */
+export function nextType(rows, built, taken = []) {
+  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf && !taken.includes(p.type)) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
   const open = [...by].filter(([, slugs]) => !slugs.some((s) => built.includes(s))).sort((a, b) => b[1].length - a[1].length); return open.length ? { type: open[0][0], pages: open[0][1].length, first: open[0][1][0] } : null;
 }
 /** Its line, the first of a check that judges the home page again: run-bg.mjs ends its wait at it. Pure. */
-export const meanwhileLine = ({ type, pages, first }) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first`;
+export const meanwhileLine = ({ type, pages, first }, taken = []) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first${taken.length ? `. The helper builds ${taken.join(', ')}` : ''}`;
 export const byHandLine = 'NOW: this check judges a page of every type. While it runs, compare by hand what no check sees, on one page of each type at 1440 and 360: what the pointer and the keyboard focus change, links that open a new tab, swipes, forms and dialogs (look at them, never send). One list, repaired together with what this check names. Enter what you compared before you repair it (by-hand.mjs --did, see its --help): every later check then names only what is left';
 /** blocks-check.mjs beside the first check of every type: a block that is not planned or not used is repaired with the other faults, not after the last check. → REPAIR lines */
 const blockRepairs = () => { try { return JSON.parse(spawnSync(process.execPath, [join(HERE, 'blocks-check.mjs'), '--json'], { encoding: 'utf8', timeout: 60000 }).stdout).problems.map((p) => `REPAIR blocks, ${p.kind}: ${p.what}`); } catch { return []; } }; // spec/ is not copied: close-run says it

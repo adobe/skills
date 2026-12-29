@@ -37,7 +37,8 @@ goes on. Repair it first, publish it, shared code too, and check it alone beside
 the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, it gets one more at once, this
 once only; then go on with the others.
 A check whose home page failed ends with `NEXT: the home page`: do that before you check anything else.
-A check that judges the home page again begins with `NOW: do not wait for this check` and the page type to build meanwhile, while one has no page.
+A check that judges the home page again begins with `NOW: do not wait for this check` and the page type to build meanwhile, while one has no page. The types of a helper are not named.
+`NOW: … large designs … Start one helper`, said once as the home page is judged, names the page types a helper builds and those you build: start it before you go on.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in
