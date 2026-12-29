@@ -168,6 +168,15 @@ service's player: that may refuse our address, and then the page fails. Take onl
 every visitor, as the freeze saw it, with one request; where the service refuses the file itself, try once, work round nothing and write
 `refusedFiles: [{ on: "/path", address, status }]` into the feature's `outside`: only then is the film the owner's, else it is ours to repair. A film with controls stays with its service.
 
+**A drawing that moves by itself** (a canvas, WebGL, a CSS animation without an end) is photographed twice, a second apart, on both
+sides at 1440 and 360. Where it moves on the live page and stands still on ours, the page fails and the line names the place.
+So does a canvas that moves through other colours. Rebuild the movement with code of your own and do not copy the site's
+script; a picture in its place fails. Where the live page stands still for a visitor who asks for less motion
+(`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
+the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
+A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
+A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
+
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
 Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the first box that
 causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict.

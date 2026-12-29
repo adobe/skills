@@ -191,9 +191,11 @@
 import { writeFileSync, mkdirSync, existsSync, readFileSync, realpathSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { spawn } from 'child_process';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
+import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inRows, lessArgs, lower, measureDrawings, measureOurs, movesIn, paste, placesNow, rowsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
@@ -253,6 +255,10 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     Pass it to BOTH sides (gate.sh / gate-all / reference.mjs carry it and record it on the reference).
   --follows <file>  a page of ours: which of the elements that follow the reader on the live page (follows in this baseline.json)
                     stand here: stands [{ name, why }] in the record (capture-follow.mjs). With --settle only
+  --moving <file>   a page of ours: the drawings that move by themselves on the live page (moves in this baseline.json, capture-moves.mjs). Ours are
+                    asked at 1440 and 360 whether they move as well, and a canvas is shown as it stands when less motion is asked for
+  --less-motion <rows>  the page as a visitor sees it who asks for less motion (prefers-reduced-motion: reduce), only the screens with these rows (0-900,4000-4600);
+                    this file calls itself with it, for a canvas that moves
   --broken <file>   a page of ours: the pictures that are broken on the live page itself (broken in this baseline.json). Where a
                     loaded picture of ours stands in the place of one: leaves [{ src, x, yA, yB, w, h, share }] (capture-broken.mjs)
   --read <file>     a page of ours: what it says (words, links, names, what is cut), read right after the picture in this very load, as
@@ -345,6 +351,8 @@ export function parseArgs(argv) {
     else if (a === '--notes') { const f = rest[i += 1]; if (!f) throw new UsageError('--notes needs <baseline.json>'); opts.notes = closedNotesIn(f); }
     else if (a === '--read') { opts.read = rest[i += 1]; if (!opts.read) throw new UsageError('--read needs <file>'); }
     else if (a === '--follows') { const f = rest[i += 1]; if (!f) throw new UsageError('--follows needs <baseline.json>'); opts.follows = followsIn(f); }
+    else if (a === '--moving') { const f = rest[i += 1]; if (!f) throw new UsageError('--moving needs <baseline.json>'); opts.moving = movesIn(f); }
+    else if (a === '--less-motion') { opts.lessMotion = rest[i += 1]; if (!/^\d+-\d+(,\d+-\d+)*$/.test(opts.lessMotion || '')) throw new UsageError('--less-motion needs <rows>, as in 0-900,4000-4600'); }
     else if (a === '--broken') { const f = rest[i += 1]; if (!f) throw new UsageError('--broken needs <baseline.json>'); opts.places = brokenIn(f); }
     else if (a === '--hold-first') { const f = rest[i += 1]; if (!f) throw new UsageError('--hold-first needs <baseline.json>'); opts.turns = turnsIn(f); opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
@@ -704,7 +712,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, moves = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -723,6 +731,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     ...(clock ? { clock } : {}), // when and where the page was opened (capture-clock.mjs)
     ...(follow ? { follows: follow.follows } : {}), // what keeps its place in the window (capture-follow.mjs)
     ...(broken ? { broken } : {}), // the pictures that are broken on the live page itself, [] = none (capture-broken.mjs)
+    ...(moves ? { moves } : {}), // the drawings that move by themselves, [] = none (capture-moves.mjs)
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
 }
@@ -1152,6 +1161,7 @@ export async function thaw(page) {
     if (document.__sdFreeze) for (const r of [document, ...(document.__sdRoots || [])]) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== document.__sdFreeze);
     for (const s of document.querySelectorAll('style')) if (s.textContent === css) s.remove();
     for (const v of document.querySelectorAll('video')) { delete v.play; if ((window.__sdFilms || []).includes(v)) { v.autoplay = true; v.play().catch(() => {}); } }
+    for (const a of window.__sdHeld || []) a.play(); window.__sdHeld = [];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, FREEZE_CSS);
 }
@@ -1173,6 +1183,27 @@ async function takeActions(page, opts, alive) {
     if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
+}
+
+/** A canvas that moves shows another moment in every load: this page once more, with less motion, and its place in the picture is taken from there. On ours `from` = the live record.
+ * A live page that does not come a second time keeps the moment, and its record says so; ours has no picture then. */
+async function stillDrawings({ url, given, out, record, opts, PNG }) {
+  const rec = JSON.parse(readFileSync(record, 'utf8')); const wanted = opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (rec.moves || []).filter((a) => a.moves && a.kind === 'canvas' && !a.pinned); if (!wanted.length && opts.build) return;
+  const file = `${out.replace(/\.png$/i, '')}.less.png`; const side = sidecarOf(file); let why = null; let less = null;
+  if (wanted.length) {
+    const r = await new Promise((ok) => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), ...lessArgs(process.argv.slice(2), url, given, file, rowsOf(wanted.map((a) => (opts.build ? a.still.at : a.shown))))], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('error', (e) => ok({ code: 1, err: e.message })); c.on('close', (code) => ok({ code, err })); });
+    try { less = r.code === 0 ? JSON.parse(readFileSync(side, 'utf8')) : null; } catch { less = null; }
+    if (!less) why = `the page did not open once more with less motion (${firstLine({ message: r.err.trim().split('\n').pop() || `exit ${r.code}` })})`;
+  }
+  try {
+    if (why && opts.build) throw new Error(why);
+    const read = (f) => { const b = readFileSync(f); return readPng(b) || PNG.sync.read(b); }; const pairs = [];
+    if (opts.build) for (const a of wanted) { const [x, y, w, h] = a.still.at; pairs.push([[x, y + lower(a.still.at, rec.drawings), w, h], [a.still.from[0], y + lower(a.still.at, less.drawings)]]); }
+    else { rec.moves = withStill(rec.moves, less && less.moves, why); for (const a of rec.moves) if (a.still && a.still.replaced) pairs.push([a.still.at, a.still.from]); }
+    if (pairs.length) { const to = read(out); const from = read(file); for (const p of pairs) paste(to, from, ...p); const buf = await writePng(PNG, { width: to.width, height: to.height, data: to.data }); const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, buf); renameSync(tmp, out); }
+    if (opts.build) rec.less = less.drawings; writeJsonAtomic(record, rec);
+    for (const a of opts.build ? [] : rec.moves) if (a.moves) console.log(`it moves by itself: ${a.name} at y ${a.at[1]}${a.kind === 'canvas' ? `: ${a.still.replaced ? 'shown as it stands with less motion' : `the moment of the picture counts, ${a.still.why}`}` : ''}`);
+  } catch (e) { if (opts.build) { rmSync(out, { force: true }); rmSync(record, { force: true }); } throw e; } finally { rmSync(file, { force: true }); rmSync(side, { force: true }); }
 }
 
 async function main(turns = null) { // turns = what the first load of a live page found to turn: this is the second one
@@ -1203,11 +1234,13 @@ async function main(turns = null) { // turns = what the first load of a live pag
   const started = Date.now();
   // --stuck: a page that advances (a new screen, a part of it read into the snapshot, a new use of a control) may take its time; one that has not for so long is given up. Asked twice: a long
   // stretch of our own work, such as putting the screens together, delays the clock too
+  let still = null; let ended = null; let gaveUp = false; const over = () => { ended = ended || (still ? still() : Promise.resolve()); return ended; }; // after everything else, and also where the actions or the turns were given up
+  const giveUp = () => { gaveUp = true; seen = 0; Promise.race([browser.close().catch(() => {}), new Promise((r) => { setTimeout(r, 10000); })]).then(over).then(() => process.exit(0), (e) => { console.error(`stitch-shot error: ${e.message}`); process.exit(1); }); };
   let seen = 0; let doubt = false; let written = false; const alive = () => { seen = Date.now(); doubt = false; };
   const watch = opts.stuck ? setInterval(() => {
     if (!seen || Date.now() - seen < opts.stuck * 1000) return; if (!doubt) { doubt = true; return; }
-    if (written === 'loops') { console.error(`stitch-shot: what turns by an interval or an animation was not tried to its end: STUCK for ${opts.stuck} s; all else stands`); process.exit(0); }
-    if (written) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: STUCK: no new action for ${opts.stuck} s; the pictures stand`); process.exit(0); }
+    if (written === 'loops') { console.error(`stitch-shot: what turns by an interval or an animation was not tried to its end: STUCK for ${opts.stuck} s; all else stands`); giveUp(); return; }
+    if (written) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: STUCK: no new action for ${opts.stuck} s; the pictures stand`); giveUp(); return; }
     console.error(`stitch-shot: STUCK: no new screen for ${opts.stuck} s`); process.exit(124);
   }, 1000).unref() : null;
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
@@ -1216,7 +1249,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const asVisitor = {
       ua: opts.ua, locale: opts.locale,
       viewport: { width: opts.width, height: opts.vh },
-      stateUrl: url, ...clockZone(opts.clock),
+      stateUrl: url, ...clockZone(opts.clock), ...(opts.lessMotion ? { reducedMotion: 'reduce' } : {}),
       ours: opts.build ? url : null, // every context of this capture, the second look too: nothing of it is counted in the customer's figures
     };
     const ctx = await newLiveContext(browser, asVisitor);
@@ -1253,7 +1286,14 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // before the settle pass and the chunk loop, which would scroll and stitch it for days.
     await refuseLayoutOverflow(page, opts);
 
-    let follow = null; // what keeps its place in the window (capture-follow.mjs)
+    // capture-broken.mjs: a picture that is broken on the live page, seen in one more load; and what stands still on ours, before it is said to
+    const again = async (list) => {
+      const other = await newLiveContext(browser, asVisitor); if (opts.build) await other.addInitScript({ content: `${liveSession.uncountedScript(url)}${set}` }); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl, source: !opts.build });
+      await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo(0, v); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
+      for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
+      return { page: p, answers: got, close: () => other.close() };
+    };
+    let moves = null; let endless = []; let drawings = null; let follow = null; // what keeps its place in the window (capture-follow.mjs)
     if (opts.settle) {
       // Slow-scroll settle: fires scroll-triggered lazy loaders the way a real
       // visit does. Do NOT force data-src→src swaps: on CDN-defended sites the
@@ -1273,6 +1313,15 @@ async function main(turns = null) { // turns = what the first load of a live pag
       if (!opts.noDismiss) await dismissAndLog(page, url, opts, true);
       follow = await page.evaluate(followEnd, { live: opts.follows || null, far: opts.build ? OURS_FAR : FAR }).catch(() => null);
       alive(); if (await meetFilms(page)) await pause(800, { quiet: 100 });
+      // capture-moves.mjs: what moves by itself, while it still may
+      const asked = MOVE_WIDTHS.includes(opts.width); const seeing = (p) => async () => { const b = await p.screenshot(); return readPng(b) || PNG.sync.read(b); }; const how = { shot: seeing(page), vh: opts.vh, alive };
+      if (!opts.build) moves = await measureDrawings(page, { ...how, animations: asked }).catch((e) => { console.error(`stitch-shot: what moves by itself was not measured, once more: ${firstLine(e)}`); return measureDrawings(page, { ...how, animations: asked }); }); // twice: no picture, for nobody would ask our page then
+      else if (opts.lessMotion) endless = (await page.evaluate(drawingsNow, { keep: false })).filter((a) => a.kind === 'animation');
+      else if (opts.moving) {
+        await visit(page, opts.moving.filter((a) => !asked || !a.moves), opts.vh); // also where none moves: the live page was taken there
+        if (asked) moves = await measureOurs(page, opts.moving, { ...how, again: async () => { const o = await again([]); if (!opts.noDismiss) await dismissAndLog(o.page, url, opts, true); return { ...o, shot: seeing(o.page) }; } });
+      }
+      if (moves || opts.moving) await page.evaluate(() => window.scrollTo(0, 0)); if ((opts.moving || moves || []).length) await pause(300, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
@@ -1289,6 +1338,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // A constructed stylesheet (applyFreeze): a strict style-src CSP rejects an injected <style>. Never throws.
     const freeze = await applyFreeze(page);
     for (const line of freezeLines(freeze)) console.error(line); if (freeze === 'applied') await page.evaluate(freezeRoots).catch(() => {});
+    if (freeze === 'applied' && (opts.build ? opts.moving || opts.lessMotion : moves)) await page.evaluate(endlessAtStart).catch(() => {}); // ours only where the live picture was taken so
     // The mouse is parked in the window's corner, and another part of the page lies under it in every piece: it answers no mouse now (moved outside, it
     // would open the pop-ups that wait for a visitor who leaves). One step, so that the page takes back what it shows under it.
     if (!opts.noDismiss) await page.mouse.move(0, opts.vh - 2).catch(() => {});
@@ -1393,6 +1443,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     let y = 0;
     let prevActualY = null;
     while (y < totalH) {
+      if (opts.lessMotion && !inRows(opts.lessMotion, chunkTarget(y, totalH, opts.vh), opts.vh)) { y += opts.vh; continue; }
       await page.evaluate((ty) => window.scrollTo(0, ty), chunkTarget(y, totalH, opts.vh));
       if (net) await frames(page); if (net) await pause(450, { quiet: 80 }); else await loadedStep(page, requests, { min: 150, max: 450 });
       // wait for in-viewport images to complete (max 3s per chunk)
@@ -1449,13 +1500,8 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
-    // capture-broken.mjs: a picture that is broken on the live page, seen in one more load; on ours, the one that stands in its place
-    const again = async (list) => {
-      const other = await newLiveContext(browser, asVisitor); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl, source: !opts.build });
-      await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo(0, v); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
-      for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
-      return { page: p, answers: got, close: () => other.close() };
-    };
+    if (moves && !opts.build && moves.length) { const at = await page.evaluate(placesNow, moves.map((a) => a.n)); moves = moves.map(({ n, ...a }, i) => ({ ...a, shown: at[i], ...(a.moves && a.kind === 'canvas' ? { still: { replaced: false, why: 'it was not loaded with less motion' } } : {}) })); }
+    if (opts.build && (opts.moving || opts.lessMotion)) drawings = [...(await page.evaluate(drawingsNow, { animations: false, keep: false })), ...endless];
     const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
     if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
 
@@ -1468,7 +1514,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken, moves }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
@@ -1486,7 +1532,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
@@ -1496,6 +1542,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
         console.log(`check-baseline ${baselineDir}: Δheight ${dh} (baseline ${d.baselineHeight ?? '?'} → fresh ${d.freshHeight}; frozen ${base.capturedAt ?? 'unknown'})`);
       }
     }
+    if (opts.settle && !opts.lessMotion && (opts.build ? opts.moving : moves && moves.some((x) => x.moves))) still = () => stillDrawings({ url, given, out, record: opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar, opts, PNG });
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
     const byHand = timers && !opts.build && (!opts.turns || turns); const record = opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar; let thawed = false; // a second look at a live page knows its turns
     if (byHand && timers.chains && !opts.turns) { // what turned once before the hold knew it: everything again, on its first slide
@@ -1505,9 +1552,10 @@ async function main(turns = null) { // turns = what the first load of a live pag
     }
     if (opts.actions) { written = true; alive(); await takeActions(page, opts, alive); thawed = true; }
     if (byHand && timers.intervals + (timers.animations || 0)) { written = 'loops'; alive(); if (!thawed) await thaw(page); await loopsByHand(page, alive, (t, l) => noteTurns(record, t, l), opts.turns || []); }
-  } finally {
+  } catch (e) { if (!gaveUp) throw e; } finally {
     await browser.close();
   }
+  clearInterval(watch); await over(); // the page once more, when its own browser is closed
 }
 
 // Main-module guard by real path (a symlinked checkout or temp dir must not turn the CLI into a silent no-op): the
