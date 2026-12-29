@@ -216,6 +216,16 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const other = c.did.none && r.find((x) => !x.did.none); if (!other || left() < 4000) continue; const again = await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) continue;
     const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; c.did.picture = await shot(String(c.n)); } rest = await still(900);
   }
+  // the same for a group of buttons that take each other's place (stories behind logos, tabs): the one that did nothing may be the one that stood there. `second` = it was
+  // pressed after another one of its group. Two of a group at most
+  const swapsIt = (c) => c.did && !c.did.none && c.did.appeared.length > 0 && c.did.gone.length > 0 && !c.inside && c.closed === undefined;
+  for (const among of new Set(tried.map((c) => c.among))) {
+    const group = tried.filter((c) => c.among === among && !isDot(c) && !isArrow(c) && c.kind !== 'page' && !c.href && !c.to); const other = group.find(swapsIt); if (!other) continue;
+    for (const c of group.filter((x) => x.did?.none).slice(0, 2)) {
+      const again = left() < 4000 ? null : await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) { c.did.untold = true; continue; } // whether it does nothing, or stood there already, nobody saw
+      const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; c.did.picture = await shot(String(c.n)); } rest = await still(900);
+    }
+  }
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,

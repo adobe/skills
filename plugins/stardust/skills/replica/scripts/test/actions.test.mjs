@@ -124,7 +124,7 @@ const FAULTS = [ // page, width, fault → the only control that is named, and w
   ['menu', 1440, 'elsewhere', /^action "Tours" another place: left \+30 px/],
   ['menu', 1440, 'other', /^action "Tours" words missing/],
   ['menu', 1440, 'late-stays', /^action "Language" does not close$/],
-  ['page', 1440, 'tab', /^action "Winter" does nothing: on the live page it shows Snow and a sauna/],
+  ['page', 1440, 'tab', /^action "Summer" does nothing: on the live page it shows Warm days at the lake\.\naction "Winter" does nothing: on the live page it shows Snow and a sauna\.$/],
   ['page', 1440, 'accordion', /^action "What does it cost\?" does nothing/],
   ['page', 1440, 'answer', /^action "When is it open\?" words missing: every day from nine to five/],
   ['page', 1440, 'arrow', /^action "Next" does nothing/],
@@ -148,7 +148,7 @@ await check('what is used: menus by pointing, a third level on the phone, what l
   assert.deepEqual(at('part 1440', 'On this page').did.appeared.map((r) => r.t), ['First part', 'Second part'], 'where it was seen');
   assert.equal(at('page 1440', 'Show prices').did.by, 'press, late'); assert.deepEqual(at('page 1440', 'Only sea').did.gone.map((g) => g.t), ['Mountain hut', 'Forest lodge']);
 });
-for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= ({ 'filter-dead': 2, 'filter-wrong': 2, zoom: 3 }[f] || 1), s); });
+for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= ({ tab: 2, 'filter-dead': 2, 'filter-wrong': 2, zoom: 3 }[f] || 1), s); });
 const [form, menus, short, box, toc, wrong, roll, ...trays] = runs.slice(-9);
 await check('no form leaves, in four ways; each attempt is counted with its address', () => { assert.deepEqual(arrived, []); assert.ok(form.forms.length >= 4, JSON.stringify(form.forms)); assert.deepEqual([...new Set(form.forms.map((x) => x.to))].sort(), [`${base}/send?form`, `${base}/send?frame`]); assert.equal(form.controls.find((c) => c.text === 'Send').unused, UNUSED.form); });
 await check('the lock on the network alone stops them too', async () => {
