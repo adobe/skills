@@ -32,7 +32,7 @@ const next = (wait) => `S.innerHTML='';const i=new Image(300,200);i.alt='The isl
 /** Dots, the first is the current one; `dead` = its last dot does nothing. Every title stands in a list below as well. */
 const dots = (dead) => html(`<h2></h2><div>${ALL.map((_, i) => `<button aria-label="Slide ${i + 1} of ${N}"></button>`).join('')}</div><ul>${ALL.map((t) => `<li>${t}</li>`).join('')}</ul>`, `const H=document.querySelector('h2');const T=${JSON.stringify(ALL)};H.textContent=T[0];document.querySelectorAll('button').forEach((b,n)=>{b.onclick=()=>{if(${dead ? `n!==${N - 1}` : 'true'})H.textContent=T[n];};});`);
 const use = async (page, options = {}) => {
-  const c = await newContext(browser, { viewport: { width: 360, height: 700 } }); const p = await c.newPage();
+  const c = await newContext(browser, { viewport: { width: options.width || 360, height: 700 } }); const p = await c.newPage();
   await p.route('**/*', async (r) => { const u = new URL(r.request().url()); if (!u.pathname.endsWith('.svg')) { await r.fulfill({ contentType: 'text/html', body: page }); return; } await new Promise((ok) => { setTimeout(ok, Number(u.search.slice(1)) || 0); }); await r.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => {}); });
   await p.goto('http://a.test/'); const r = await useActions(p, { width: 360, ...options }); await c.close(); return r;
 };
@@ -63,5 +63,15 @@ await check('a logo that is dead is found, the first one too', () => {
 await check('a logo that could not be pressed again after another one, for want of time: not judged, neither a fault nor a pass, and the next check uses the page once more', () => {
   const short = structuredClone(calm); short.controls[0].did = { ...deadOne.controls[0].did, sure: undefined, untold: true }; const { problems: p, time } = judge(calm, short);
   assert.equal(p.length, 1, p.join('\n')); assert.match(p[0], /not judged/); assert.deepEqual(time, [true]); assert.deepEqual([lateOf(short.controls), lateOf(calm.controls)], [1, 0]); assert.equal(calm.late, 0);
+});
+/** A menu whose entries are a link and a text below it, the text leads there by its own code; that of the entry `wrong` leads elsewhere. A search button after it. */
+const PARTS = ['North', 'East', 'South', 'West', 'Coast', 'Hills', 'Lakes', 'Woods', 'Towns', 'Parks', 'Farms', 'Caves', 'Ports', 'Roads'];
+const entries = (wrong) => html(`<button class="arrow" id="m">Guides</button><button class="arrow" id="s">Find</button><ul id="p" hidden>${PARTS.map((n, i) => `<li style="width:300px"><a href="/${n}">${n}</a><p style="margin:0;cursor:pointer" data-to="/${i === wrong ? 'other' : n}">What to see in the ${n}</p></li>`).join('')}</ul><div id="q" hidden><input aria-label="Words"><p>Type what you look for</p></div>`,
+  "const q=(s)=>document.querySelector(s);q('#m').onclick=()=>{q('#p').hidden=!q('#p').hidden};q('#s').onclick=()=>{q('#q').hidden=!q('#q').hidden};document.querySelectorAll('li p').forEach((l)=>{l.onclick=()=>{location.href=l.dataset.to}});");
+const [menu, wrong] = [await use(entries(-1), { width: 1440 }), await use(entries(4), { width: 1440 })]; const [hurried] = [await use(entries(-1), { width: 1440, limitMs: 5500 })];
+await check('texts that only lead where their entry leads come after every button: short of time a button is used, and with time each of them is, one that leads elsewhere is seen', () => {
+  const inside = (r) => r.controls.find((c) => c.text === 'Guides').inside; const to = (r) => inside(r).map((c) => (c.did ? c.did.goes?.replace('http://a.test/', '') : c.unused)); const find = (r) => r.controls.find((c) => c.text === 'Find').did;
+  assert.deepEqual(to(menu), PARTS); assert.deepEqual(to(wrong), PARTS.map((n, i) => (i === 4 ? 'other' : n))); assert.ok(judge(menu, wrong).problems.length); assert.deepEqual(judge(menu, menu).problems, []);
+  assert.ok(find(hurried)?.appeared.length, JSON.stringify(hurried.controls.map((c) => c.unused))); assert.ok(to(hurried).includes(UNUSED.time) && !to(hurried).includes('later'), to(hurried).join()); assert.ok(hurried.late > 0);
 });
 await browser.close(); console.log(failed ? `\nactions-time: ${failed} check(s) failed` : '\nactions-time: all checks passed'); process.exit(failed ? 1 : 0);

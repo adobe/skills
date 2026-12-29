@@ -140,33 +140,38 @@ export async function useActions(page, { width, shot = async () => null, earlier
     dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
-  const links = new Map(); const learn = (c) => { if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
+  const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
   // a long list whose entries nobody can reach: after three of them the others are not tried
   const missed = new Map(); const reached = (c, yes) => missed.set(c.among, yes ? -99 : (missed.get(c.among) || 0) + 1);
   const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) && !c.free ? (c.loose && !c.inForm ? UNUSED.choice : UNUSED.form) : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
 
+  // a text that only has the hand of the entry it stands in: where one of a list was used and only led away, its neighbours come after everything else, each used
+  // as ever. When the time runs out it is then never a button that was not used. Not in a narrow window: there one level of a menu takes the place of the other
+  const leads = new Set(); const aside = []; const LATER = 'later'; const wayTo = async (path) => { await back(path[0].id, path[0].d); for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) return false; } return true; };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
     const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id)); const out = [];
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
     const inForm = path.some((p) => p.action); let free = 0; // the list of a form's own field often stands outside the form: then its button tells
-    for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
-      if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
-      out.push(c); c.unused = skip(c) || (free > CHOICES && c.free ? UNUSED.like : null); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.did && !o.did.none).length >= few) c.unused = UNUSED.like;
-      if (c.unused) continue; delete c.unused; attempts += 1; alive();
+    const useIn = async (c) => {
+      delete c.unused; attempts += 1; alive();
       const shut = c.free && !await act('shows', c.id); // the choice before it has closed the list: it is opened again at once
       let r = shut ? null : await press(c, false).catch(() => null);
       for (let i = 0; !r && !shut && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
       if (!r && !c.lies) { // behind another panel: the way there once more
-        await back(path[0].id, path[0].d); let ok = true;
-        for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) { ok = false; break; } }
-        const q = ok && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
+        const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
       }
-      if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; continue; }
+      if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; return; }
       used += 1; c.did = result(r); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
-      if (!r.d.appeared.length || jumps(r.d)) continue;
-      c.n = out.length; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
+      if (!r.d.appeared.length || jumps(r.d)) return;
+      c.n = out.indexOf(c) + 1; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
       if (depth < 3 && !closes.has(c) && r.d.appeared.length > 1) c.inside = await explore([...path, { ...c, d: r.d }], r.d.appeared.map((x) => x.id), depth + 1);
+    };
+    for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
+      if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
+      out.push(c); c.unused = skip(c) || (free > CHOICES && c.free ? UNUSED.like : null); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
+      if (!c.unused && mouse && c.kind === 'plain' && leads.has(c.among)) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; }
+      if (!c.unused) await useIn(c);
     }
     return out;
   };
@@ -226,6 +231,13 @@ export async function useActions(page, { width, shot = async () => null, earlier
       const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; c.did.picture = await shot(String(c.n)); } rest = await still(900);
     }
   }
+  // what was put aside, panel by panel: the way there once, then one after the other. Only what still stands in the record: a control that was used once more has a new list
+  const stands = (c, l = tried) => l.some((x) => x === c || stands(c, x.inside || [])); if (extraMs && !due.length && aside.length) limit += extraMs;
+  let at = null; for (let i = 0; i < aside.length; i += 1) { // using one may put more of them aside
+    const { c, path, use } = aside[i]; if (!stands(c)) continue; c.unused = skip(c); if (c.unused) continue;
+    if (at !== path) { if (at) await back(at[0].id, at[0].d); await wayTo(path); at = path; } await use();
+  }
+  if (at) await back(at[0].id, at[0].d);
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
