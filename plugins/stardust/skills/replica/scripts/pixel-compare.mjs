@@ -618,6 +618,19 @@ export function spots(A, B, w, h, { skip = null, size = 8, ink = 60, flat = 12, 
   return out.sort((a, b) => b.squares - a.squares);
 }
 
+/**
+ * How much of the difference is only a pixel or two of height: each strip of 150 rows of ours may move by up to 2 px, and the best counts. → { pct, strips: how many are better
+ * elsewhere }. A hint for a page that fails (drift.mjs), never the verdict. `reds` = what each row counts now. Pure.
+ */
+export function nudged(A, B, w, h, { countDiff, reds, skip = null, strip = 150, by = 2 }) {
+  const row = w * 4; let n = 0; let strips = 0;
+  for (let y = 0; y < h; y += strip) {
+    const end = Math.min(h, y + strip); let now = 0; for (let k = y; k < end; k += 1) now += reds[k]; let best = now;
+    if (now > 0.001 * w * (end - y)) for (let d = -by; d <= by; d += 1) { if (!d || y + d < 0 || end + d > h || (skip && skip.subarray(Math.max(0, y - by), end + by).some(Boolean))) continue; best = Math.min(best, countDiff(A.subarray(y * row, end * row), B.subarray((y + d) * row, (end + d) * row), null, w, end - y)); }
+    n += best; if (best < now) strips += 1;
+  }
+  return { pct: Number(((100 * n) / (w * h)).toFixed(2)), strips };
+}
 export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, maskA = null, maskB = null, countDiff }) {
   const stride = w * 4;
   const evalRows = (y0, y1, d) => {
@@ -848,7 +861,8 @@ async function main() {
   // Auxiliary number (never the verdict — header): --text-boxes text-only %.
   const text = opts.textBoxes ? textBoxPct(draw(), readTextBoxes(opts.textBoxes), w, h, masked) : null;
   const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
-  let failing = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, ...(opts.leaves.length ? { leaves: opts.leaves } : {}), textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  const moved = opts.spots && !pass && !(aligned && aligned.used) ? (() => { try { return nudged(ca.data, cb.data, w, h, { countDiff, reds, skip: masked }); } catch { return null; } })() : null; // a hint ends no comparison
+  let failing = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, ...(opts.leaves.length ? { leaves: opts.leaves } : {}), textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(moved ? { nudged: moved } : {}), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
   // the pictures, for whoever looks for the cause. --no-pass-picture: gate-all deletes those of a page that passes, so they are not drawn
   if (opts.passPicture || !pass || (inked && inked.length) || Math.abs(heightDelta) > 0.01 * a.height) {
     const save = async (file, height, data, base) => writeFileSync(file, await writePng(PNG, { width: w, height, data: finishPicture(data, base, w, height) }));

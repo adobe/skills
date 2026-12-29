@@ -28,6 +28,7 @@ import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from '
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
+import { driftHint, exactInPage, exactOf, exactOurs } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featuresBeside } from './features-beside.mjs';
@@ -404,6 +405,7 @@ export function widthResult(row, read) {
   if (read && read.reference) r.reasons.push(read.reference);
   if (read && read.handMask) r.reasons.push('masks.json hides part of the page: remove its entry (recheck masks what the live page varies)');
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
+  if (!pixelOk && read && read.drift) r.reasons = r.reasons.map((l) => (/^pixel /.test(l) ? `${l} (${read.drift})` : l)); // on the line it explains: a line of its own would count as a cause
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
   if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []));
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
@@ -859,9 +861,10 @@ async function sayPage(page, asks, { code }, { res, late = [] }) {
     const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
     return { overflow, wide };
   });
-  const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
+  const { inventory, smoothing } = asks || {}; if (inventory) await page.evaluate(() => { window.__sdIndex = new Map([...document.querySelectorAll('*')].map((e, i) => [e, i])); }); const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; // each item with its number, for its exact box
+  const seenItems = items.filter((i) => i.state === 'visible' && i.n >= 0); const boxes = seenItems.length ? await page.evaluate(exactInPage, seenItems.map((i) => i.n)).catch(() => null) : null; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
   const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null; const blocks = smoothing ? await page.evaluate(searchDataInPage).catch(() => null) : null; const marks = smoothing ? await page.evaluate(marksInPage).catch(() => null) : null;
-  return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), ...(blocks ? { data: kindsIn(blocks) } : {}), ...(marks != null ? { marks } : {}), code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
+  return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), ...(blocks ? { data: kindsIn(blocks) } : {}), ...(marks != null ? { marks } : {}), code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts, ...(boxes ? { exact: exactOurs(seenItems, boxes) } : {}) };
 }
 /**
  * Reads a page of ours in the load that takes its picture (stitch-shot.mjs --read), as the live page's words were read in the load of its picture: right
@@ -986,7 +989,7 @@ export function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, height: base.height };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, height: base.height, exact: () => (s.elements ? exactOf(inv.items.filter((i) => i.state === 'visible' && i.n >= 0), s.elements) : []) };
   }
   return null;
 }
@@ -1446,6 +1449,7 @@ async function checkNow(o) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
           read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...text.content] };
+          const drift = driftHint(readJson(join(td, 'pixel.json')), live, got[w]); if (drift) read.drift = drift; // a hint beside the percentage
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

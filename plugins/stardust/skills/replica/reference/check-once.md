@@ -167,6 +167,10 @@ service's player: that may refuse our address, and then the page fails. Take onl
 every visitor, as the freeze saw it, with one request; where the service refuses the file itself, try once, work round nothing and write
 `refusedFiles: [{ on: "/path", address, status }]` into the feature's `outside`: only then is the film the owner's, else it is ours to repair. A film with controls stays with its service.
 
+**A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
+Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the first box that
+causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict.
+
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
 live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it
 runs on. So let the code follow the visitor's clock as the live page does; never fix the state the picture shows. Not seen
