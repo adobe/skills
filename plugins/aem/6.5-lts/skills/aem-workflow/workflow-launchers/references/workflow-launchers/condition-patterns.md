@@ -97,7 +97,7 @@ jcrSession.getWorkspace().getObservationManager()
 
 ## Run Mode Patterns
 
-> **`runModes` on `cq:WorkflowLauncher` is unreliable on AEM 6.5 LTS.** The property is honored inconsistently — launchers can fire on the wrong run mode despite the restriction. **Default to packaging the launcher's `.content.xml` under `config.author/` (or `config.publish/`)** in your content package and let Sling's run-mode-aware OSGi config handling do the gating. The `runModes` examples below are documented for completeness only — do not generate them as the primary mechanism for run-mode restriction.
+Set `runModes` as a single String on the launcher. A `config.author/` or `config.publish/` folder under the launcher configuration path does not restrict its launchers to that run mode. Do not use the FileVault array syntax `[author]`.
 
 ### Author Only (Most Common for Launchers)
 
@@ -114,8 +114,10 @@ runModes="publish"
 ### All Run Modes
 
 ```xml
-<!-- omit runModes entirely -->
+runModes="*"
 ```
+
+Do not omit `runModes`: an absent property did not activate launchers in the tested 6.5 LTS author instance.
 
 ---
 
