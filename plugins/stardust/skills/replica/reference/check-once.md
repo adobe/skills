@@ -50,7 +50,8 @@ own. The `-webkit-font-smoothing` of the text is compared by its value: only a M
 shows that it is missing. A page that passed is not measured again until its content, its code, its host or the live reference change: the
 script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
 text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
-judged again; any difference is photographed.
+judged again; any difference is photographed. The read waits up to five seconds for pictures that are
+on their way; one that has not come is in the record of its width, under `late`.
 A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 

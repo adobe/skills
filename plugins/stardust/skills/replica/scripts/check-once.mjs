@@ -357,7 +357,7 @@ export function lostAgain(old, now, same) {
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures;
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.late) r.late = read.late; // pictures that had not come when the page was read
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -661,8 +661,10 @@ export function lookInPage(refused = []) {
 }
 /** What repeats every two seconds or more stands still while our page is read and used, as in its picture and on the live side (stitch-shot installTimerHold). */
 const READ_HOLD_MS = 2000;
+/** How long a read waits for the pictures and fonts of our page that are on their way: one that has not come moves what is below it, and the look with it. */
+export const PICTURES_MS = 5000;
 /** How our page is read: a record that was made another way is no record of a pass. */
-const READ_WAY = `held-${READ_HOLD_MS}-seen`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
+const READ_WAY = `held-${READ_HOLD_MS}-seen-drawn`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** How long a block of ours that comes late (another company's widget) is waited for before its texts count as missing: as long as for its picture. */
 const ARRIVE_MS = 12000;
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is read once more, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
@@ -678,6 +680,21 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     page.on('request', (q) => { const f = file(q.url()); if (f) code.add(f); const x = new URL(q.url()); if (x.host === own && x.pathname.endsWith('.plain.html')) parts.add(`content${decodeURIComponent(x.pathname).replace(/\.plain\.html$/, '.html')}`); });
     if (newer.length) await page.route((u) => newer.includes(file(u.href)), (route) => { const f = file(route.request().url()); return route.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' }); });
     page.on('response', (r) => { if (r.status() >= 400) bad(r.url(), r.status()); }); page.on('requestfailed', (r) => bad(r.url(), 'failed'));
+    // asked for by the page itself and not here yet. A lazy picture nobody has scrolled to is not asked for; those of a film's or map's frame are its own
+    const coming = new Set(); const mine = (q) => { try { return /^(image|font)$/.test(q.resourceType()) && q.frame() === page.mainFrame(); } catch { return false; } };
+    page.on('request', (q) => { if (mine(q)) coming.add(q); }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => coming.delete(q));
+    const drawn = async () => { // → the addresses that have not come within PICTURES_MS
+      const end = Date.now() + Math.min(PICTURES_MS, limitMs - (Date.now() - begun) - 5000);
+      const arrive = async () => {
+        while (Date.now() < end) {
+          if (coming.size) await new Promise((r) => { setTimeout(r, 50); }); else { await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })); if (!coming.size) break; } // what has come is in its place, and may have brought others near
+        }
+      };
+      await arrive();
+      // the scroll above passed before these were on the page, or too fast for them: a visitor who scrolls gets them. Not those in a closed panel
+      if (await page.evaluate(() => { const l = [...document.images].filter((e) => e.loading === 'lazy' && !e.complete && e.checkVisibility()); for (const e of l) e.loading = 'eager'; return l.length; })) await arrive();
+      return [...coming].map((q) => q.url().replace(/[?#].*/, '').slice(-80)).sort();
+    };
     const res = await goto(page, url, { waitUntil: 'load', timeout: limitMs + 5000 });
     if (res && res.status() >= 400) return { error: `build answered ${res.status()}` };
     // scroll through once so lazy sections load, then wait until the page stops changing (6 s at most)
@@ -690,7 +707,7 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
     const take = async () => {
-      const said = await page.evaluate(shownInPage);
+      const late = await drawn(); const said = await page.evaluate(shownInPage);
       const seen = await page.evaluate(() => {
         const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
         // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
@@ -701,8 +718,8 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       });
       const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
       const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-      const drawn = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null;
-      return { ...said, ...seen, ...(drawn ? { smoothing: drawn } : {}), ...(pictures ? { pictures } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
+      const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null;
+      return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
     };
     let read = await take(); const lacked = lacks ? lacks(read) : [];
     if (lacked.length) {
@@ -788,7 +805,7 @@ export function liveSide(o, slug, w) {
 export function textRead(live, read, allowed = []) {
   const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const held = haystack(read.held || ''); const missing = missingText(live.items, read.text, but).map((m) => (held.spaced.includes(` ${words(m.text).join(' ')} `) ? { ...m, held: true } : m));
   const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-  return { overflow: read.overflow, wide: read.wide, look: read.look, ...(read.pictures && live.pictures ? { pictures: tooFewPixels(live.pictures, read.pictures, live.width) } : {}), missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
+  return { overflow: read.overflow, wide: read.wide, look: read.look, ...(read.late ? { late: read.late } : {}), ...(read.pictures && live.pictures ? { pictures: tooFewPixels(live.pictures, read.pictures, live.width) } : {}), missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
 }
 /**
  * Was a page fixed after its last round? Only then it gets one more check: at every width that failed it draws something else now,
