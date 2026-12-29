@@ -17,7 +17,7 @@ const t = await siteFixture('check-once-pictures', { slugs: ['news'], files, css
 if (!t) process.exit(0);
 await t.check('the card is named with both widths and fails nothing; not the first large picture, the small face, or one as good as the live page\'s', async () => {
   let r = await t.freeze(); assert.equal(r.code, 0, r.out); r = await t.run(); assert.equal(r.code, 0, r.out); assert.equal(t.record('news').pass, true, r.out);
-  const lines = r.out.split('\n').filter((l) => l.startsWith('REPAIR')); assert.equal(lines.length, 1, r.out); assert.match(lines[0], /^REPAIR news — photo \/p-2400\.png: ours has 750 px, the live page's 2400 \(at 360\)\. Ask for 2000 \(SKILL\.md\): \/p-750\.png$/); assert.match(r.out, /1 photo\(s\) to REPAIR: they fail no page/);
+  const lines = r.out.split('\n').filter((l) => l.startsWith('REPAIR')); assert.equal(lines.length, 1, r.out); assert.match(lines[0], /^REPAIR news — photo \/p-2400\.png: ours has 750 px, the live page's 2400 \(at 360\)\. Ask for 2000 \(SKILL\.md\): \/p-750\.png$/); assert.match(r.out, /1 line\(s\) to REPAIR: they fail no page/);
   assert.match(t.get('stardust/replica/gates/check/summary.md'), /^REPAIR news — photo/m);
 });
 await t.check('asked again without a change it still says so', async () => { const r = await t.run(); assert.equal(r.code, 0, r.out); assert.equal((r.out.match(/^REPAIR/gm) || []).length, 1, r.out); });
