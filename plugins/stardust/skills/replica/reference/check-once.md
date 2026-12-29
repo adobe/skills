@@ -161,6 +161,10 @@ runs on. So let the code follow the visitor's clock as the live page does; never
 by the check: a copy that is wrong only at another hour. Read the hours from the live page's script. Where the server
 chooses the state and not the browser, say so in your report.
 
+**What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
+where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the
+likely cause: mostly an `overflow` on `body` or another box around it, which switches sticky off (`overflow: clip` does not).
+
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
 links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages

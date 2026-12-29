@@ -1442,7 +1442,7 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : [])], optsFor(p));
+    const at = clockFor(p); const notes = refFor(p, 'closedNotes'); const follows = refFor(p, 'follows'); const live = refFor(p, 'timers'); const turning = live && ((readJsonSafe(live) || {}).timers.turns || []).length ? live : null; const s = await stitch('eds', edsUrl(p), out, ['--build', ...(opts.still ? ['--still'] : []), ...(at ? ['--clock', at] : []), ...(notes ? ['--notes', notes] : []), ...(turning ? ['--hold-first', turning] : []), ...(follows ? ['--follows', follows] : [])], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
     const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
@@ -1578,7 +1578,7 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, PNG_FAST, STITCH, REFERENCE, fileURLToPath(new URL('./capture-clock.mjs', import.meta.url)), ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, PNG_FAST, STITCH, REFERENCE, fileURLToPath(new URL('./capture-clock.mjs', import.meta.url)), fileURLToPath(new URL('./capture-follow.mjs', import.meta.url)), ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
