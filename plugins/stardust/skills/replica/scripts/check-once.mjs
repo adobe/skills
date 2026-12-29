@@ -334,7 +334,7 @@ const filmName = (f) => { try { return new URL(f.src).pathname.split('/').pop() 
 export function sameFilm(a, b) {
   if (embedKey(a.src) === embedKey(b.src)) return true;
   if (a.bytes && b.bytes && a.bytes === b.bytes) return true;
-  if (a.seconds && b.seconds && a.size && b.size) return Math.abs(a.seconds - b.seconds) <= 0.1 && Math.abs(a.size[0] / a.size[1] - b.size[0] / b.size[1]) <= 0.01;
+  if (a.seconds && b.seconds && a.size && b.size) return Math.round(Math.abs(a.seconds - b.seconds) * 100) <= 10 && Math.abs(a.size[0] / a.size[1] - b.size[0] / b.size[1]) <= 0.01;
   return a.bytes && b.bytes ? false : null;
 }
 /**

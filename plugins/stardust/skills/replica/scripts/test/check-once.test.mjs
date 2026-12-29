@@ -171,6 +171,7 @@ check('firstOfTypes: one page of every type without a result, where its document
 check('sameFilm: its address, its file or its running time and shape; unknown is not the same', () => {
   const f = (src, more = {}) => ({ src: `https://${src}`, seconds: null, size: null, bytes: null, ...more }); const t = { seconds: 15, size: [1920, 1080] };
   assert.equal(sameFilm(f('a.example/x/film.mp4'), f('www.a.example/x/film.mp4?v=2')), true); assert.equal(sameFilm(f('a.example/x.mp4', { bytes: 900 }), f('b.example/y.mp4', { bytes: 900 })), true); assert.equal(sameFilm(f('a.example/x.mp4', { ...t, bytes: 900 }), f('b.example/y.mp4', { seconds: 15.04, size: [1280, 720], bytes: 500 })), true, 'made smaller');
+  for (const [x, y, same] of [[17.28, 17.18, true], [17.28, 17.38, true], [17.28, 17.17, false], [17.28, 17.39, false]]) assert.equal(sameFilm(f('a.example/x.mp4', { ...t, seconds: x, bytes: 900 }), f('b.example/y.mp4', { ...t, seconds: y, bytes: 500 })), same, `${x} and ${y} s: 0.1 s apart is the limit`);
   assert.equal(sameFilm(f('a.example/x.mp4', { ...t, bytes: 900 }), f('b.example/x.mp4', { ...t, seconds: 14, bytes: 500 })), false); assert.equal(sameFilm(f('a.example/x.mp4', t), f('b.example/y.mp4', { ...t, size: [1080, 1920] })), false); assert.equal(sameFilm(f('a.example/x.mp4', { bytes: 900 }), f('b.example/y.mp4', { bytes: 500 })), false); assert.equal(sameFilm(f('a.example/x.mp4'), f('b.example/x.mp4')), null);
 });
 check('filmProblems: the film, its place, its size and its fit; a few px and the page being a little higher are nothing', () => {
