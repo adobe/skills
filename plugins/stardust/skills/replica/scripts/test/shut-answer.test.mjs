@@ -65,7 +65,7 @@ if (t) {
   await t.check('open on the live page and cut on ours: its text is missing', () => { assert.equal(t.record('lost').pass, false); assert.match(why('lost'), /missing text 1: "every day from nine to five/i); });
   const at = 'stardust/replica/gates/all-360/shut'; const asked = t.loads.live;
   t.put(`${at}/live-snapshot.json`, t.get(`${at}/live-snapshot.json`).replace(/"schema": ?\d+/, '"schema":1')); t.put(`${at}/actions/record.json`, t.get(`${at}/actions/record.json`).replace(/"version": ?\d+/, '"version":5'));
-  await t.check('a record of an older version is not judged against, and that is said', async () => { r = await t.run('--only', 'shut'); assert.match(r.out, /left out, neither passed nor failed: shut \(its live pictures were recorded by another version of these scripts: start check-once\.mjs freeze/); assert.equal(t.loads.live, asked); });
+  await t.check('a record of an older version is not judged against, and that is said', async () => { r = await t.run('--only', 'shut'); assert.match(r.out, /left out, neither passed nor failed: shut \(its live pictures were recorded by another version of these scripts: start the job "run-bg\.mjs start --name freeze -- node … check-once\.mjs freeze"/); assert.equal(t.loads.live, asked); });
   await t.check('freeze records that page again and leaves the others alone; then it passes', async () => {
     r = await t.freeze(); assert.equal(r.code, 0, r.out); assert.equal(t.loads.live, asked + 1, r.out); assert.match(t.get(`${at}/live-snapshot.json`).slice(0, 300), /"schema": ?2/); r = await t.run('--only', 'shut'); assert.equal(t.record('shut').pass, true, r.out);
   });

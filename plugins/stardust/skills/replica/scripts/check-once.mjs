@@ -304,7 +304,7 @@ export function sameFilm(a, b) {
  */
 export function filmProblems(live, build = [], height = Infinity) {
   const bad = (text) => ({ kind: 'film', text }); const px = (l) => `${l[2]}×${l[3]} at ${l[0]}, ${l[1]}`;
-  if (!live) return build.length ? [bad('the live picture is from before films were compared: delete its baseline.json and run check-once.mjs freeze')] : [];
+  if (!live) return build.length ? [bad(`the live picture is from before films were compared: delete its baseline.json and start ${FREEZE_JOB}`)] : [];
   const have = [...build]; const pairs = []; const rest = [];
   for (const f of live) { const i = have.findIndex((x) => sameFilm(f, x)); if (i >= 0) pairs.push([f, have.splice(i, 1)[0]]); else rest.push(f); }
   const out = []; const about = (f) => `${filmName(f)}${f.seconds ? ` (${f.seconds} s)` : ''}`;
@@ -318,7 +318,7 @@ export function filmProblems(live, build = [], height = Infinity) {
   return out;
 }
 /** Ours has entrances, and the live picture was taken by a capture that left them at their first frame: it can show a gap, and cannot be compared. Pure. */
-export const entranceProblems = (live, build) => (build.entrances > 0 && live.entrances === undefined ? [{ kind: 'capture', text: 'the live picture is from before entrances were shown at their end, it can have gaps: delete its baseline.json and run check-once.mjs freeze' }] : []);
+export const entranceProblems = (live, build) => (build.entrances > 0 && live.entrances === undefined ? [{ kind: 'capture', text: `the live picture is from before entrances were shown at their end, it can have gaps: delete its baseline.json and start ${FREEZE_JOB}` }] : []);
 /**
  * Text drawn with other edges than on the live page (-webkit-font-smoothing): what macOS shows and no picture made on Linux. live, build = { value:
  * characters }, from smoothingInPage; one side without it (a reference from before) is not compared. → [problem]. Pure.
@@ -512,6 +512,8 @@ export function freezeOrder(pages, home = null) {
 
 const freezeFile = () => join(GATES, 'check', 'freeze.json');
 /** What a freeze tells the checks: { running, failed: { '<slug> <width>': why } }. A stopped one is not running. */
+/** The freeze as these scripts want it started (own-job.mjs): the hint names the job, not a command that would refuse. */
+const FREEZE_JOB = 'the job "run-bg.mjs start --name freeze -- node … check-once.mjs freeze"';
 function freezeSays() { const f = readJson(freezeFile()) || {}; return { running: Object.entries(f.running || {}).some(([pid, at]) => alive(Number(pid)) && Date.now() - at < FREEZE_BEAT_MS), failed: f.failed || {}, held: f.held || {} }; }
 /** A page is held until its widths were compared: a check must not judge it against a picture that is about to be taken again. */
 function hold(slug, on) { const f = readJson(freezeFile()) || {}; const held = { ...f.held }; if (on) held[slug] = process.pid; else delete held[slug]; writeJson(freezeFile(), { ...f, held }); }
@@ -535,8 +537,8 @@ function olderRecord(dir) {
 function notFrozen(o, slug) {
   const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const refs = new Map(o.widths.map((w) => [w, referenceOf(o, slug, w)])); const older = o.widths.some((w) => refs.get(w) && olderRecord(refs.get(w).dir)); const away = awayOf(slug); const some1 = o.widths.some((w) => refs.get(w)); const ws = o.widths.filter((w) => !refs.get(w) ? !(some1 && away.has(w)) : olderRecord(refs.get(w).dir)); if (!ws.length) return null;
   const { running, failed } = says; const bad = ws.find((w) => failed[`${slug} ${w}`]);
-  if (bad) return `its live page was not captured at ${bad} px: ${failed[`${slug} ${bad}`]}${running ? '' : '. Start check-once.mjs freeze again'}`;
-  return running ? 'its live pictures are still being captured' : older ? 'its live pictures were recorded by another version of these scripts: start check-once.mjs freeze, it records them again' : 'no live pictures yet: start check-once.mjs freeze';
+  if (bad) return `its live page was not captured at ${bad} px: ${failed[`${slug} ${bad}`]}${running ? '' : `. Start ${FREEZE_JOB} again`}`;
+  return running ? 'its live pictures are still being captured' : older ? `its live pictures were recorded by another version of these scripts: start ${FREEZE_JOB}, it records them again` : `no live pictures yet: start ${FREEZE_JOB}`;
 }
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
@@ -898,7 +900,7 @@ async function pictureEyes() {
 }
 /** The page whose menus stand for this header of ours, and its record: a page can have handed them on since. */
 function menusOf(o, r, w) { let slug = null; let at = r; for (let i = 0; at && at.header.same && i < 5; i += 1) { slug = at.header.same; at = actionRecord(ourActions(o, slug, w)); } return { slug, record: at && !at.header.same ? at : null }; }
-const NO_ACTIONS = "the live page's actions are not recorded: run check-once.mjs freeze, then check";
+const NO_ACTIONS = `the live page's actions are not recorded: start ${FREEZE_JOB}, then check`;
 /**
  * The actions of one page × width against the live page's → { key, of, used, compared, problems, notes } or { error }. `old` = the last answer: it
  * stands while both sides' records do. A header that both sides have from the same earlier page was judged there.
@@ -967,7 +969,7 @@ export function seedReference(slug, w, gates = GATES) {
 /** gate-all falls back to the crawl's screenshot (one width, another instrument) when the live capture fails: never a verdict here. */
 export function notLive(origin, width, blocked = false) {
   if (!origin || !/^crawl/.test(origin.instrument || '') || (blocked && width === 1440)) return null;
-  return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): run check-once.mjs freeze again, then check`;
+  return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): start ${FREEZE_JOB} again, then check`;
 }
 
 /** The parts of an aem.live address, or null. */
@@ -1515,11 +1517,11 @@ async function checkNow(o) {
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
   if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
-  if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
+  if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : `Start ${FREEZE_JOB} again, it takes only what is missing`}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Repair photos with the next change of their block, not one by one`);
-  const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? 'Start check-once.mjs freeze: it uses the live page once more, then check' : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
+  const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? `Start ${FREEZE_JOB}: it uses the live page once more, then check` : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
   const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); sayClosed();
@@ -1599,7 +1601,7 @@ export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to 
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
   if (!base) return null;
-  if (base.stable === false) return 'the live reference was frozen although the page was unstable: delete its baseline.json and run check-once.mjs freeze';
+  if (base.stable === false) return `the live reference was frozen although the page was unstable: delete its baseline.json and start ${FREEZE_JOB}`;
   return (base.variableShare || 0) > MASK_MAX ? `${base.variableShare} % of the live page is masked, more than ${MASK_MAX} %: list it for the owner` : null;
 }
 /** The page's reference at one width: { dir, base, pending, picturesOnly } — pending = one capture, never looked at again; picturesOnly = looked at again, its actions not. */

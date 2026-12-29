@@ -16,7 +16,7 @@ const why = (p) => t.record(p).reasons.join('\n'); const state = () => { const r
 let r = await t.freeze(); assert.equal(r.code, 0, r.out); const loads = t.loads.live;
 r = await t.run();
 await t.check('ours does nothing there: open, without a round, and told to use the live page once more; ours that does the same passes', () => {
-  assert.equal(t.record('same').pass, true, why('same')); assert.deepEqual(state(), [false, true, 0, undefined], why('dead')); assert.match(why('dead'), /no fault of the page and no round used: .*action "Previous" has to be used on the live page once more/); assert.match(r.out, /dead — .*Start check-once\.mjs freeze: it uses the live page once more/);
+  assert.equal(t.record('same').pass, true, why('same')); assert.deepEqual(state(), [false, true, 0, undefined], why('dead')); assert.match(why('dead'), /no fault of the page and no round used: .*action "Previous" has to be used on the live page once more/); assert.match(r.out, /dead — .*Start the job "run-bg\.mjs start --name freeze -- node … check-once\.mjs freeze": it uses the live page once more/);
 });
 r = await t.run(); await t.check('another check without that changes nothing', () => assert.deepEqual(state(), [false, true, 0, undefined], why('dead')));
 r = await t.freeze(); await t.check('freeze loads that page once, for its actions alone', () => { assert.equal(r.code, 0, r.out); assert.equal(t.loads.live, loads + 1); assert.match(r.out, /the actions of 1 recorded now/); assert.equal(live().again, true); });

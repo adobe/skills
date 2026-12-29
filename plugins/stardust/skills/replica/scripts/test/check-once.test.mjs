@@ -225,7 +225,7 @@ check('smoothingProblems: antialiased text that is not so here is a difference; 
   const r = widthResult({ pass: true, pct: 0.1 }, { overflow: 0, missing: [], content: p }); assert.equal(r.pass, false); assert.match(r.reasons[0], /^-webkit-font-smoothing/); assert.equal(lookAgain(r), false, 'the build is what differs');
 });
 check('entranceProblems: only where ours has entrances and the live record does not know them', () => {
-  assert.match(entranceProblems({}, { entrances: 2 })[0].text, /run check-once\.mjs freeze/); for (const [a, b] of [[{ entrances: 0 }, { entrances: 2 }], [{}, { entrances: 0 }], [{}, {}]]) assert.deepEqual(entranceProblems(a, b), []);
+  assert.match(entranceProblems({}, { entrances: 2 })[0].text, /start the job "run-bg\.mjs start --name freeze -- node … check-once\.mjs freeze"/); for (const [a, b] of [[{ entrances: 0 }, { entrances: 2 }], [{}, { entrances: 0 }], [{}, {}]]) assert.deepEqual(entranceProblems(a, b), []);
 });
 check('dueAgain: said once most pages pass, never for one page', () => {
   assert.match(dueAgain(3, 3), /makes the 3 pages that pass due again: collect all such changes first/); assert.match(dueAgain(16, 19), /the 16 pages/); assert.equal(dueAgain(5, 19), null); assert.equal(dueAgain(2, 4), null); assert.equal(dueAgain(1, 1), null);
