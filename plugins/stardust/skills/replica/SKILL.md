@@ -118,16 +118,16 @@ Habits that earlier runs proved: measure before writing CSS; start `check-once.m
 the page list exists; write one importer per page type, for all its pages; build the home page in the first batch and
 repair it first when it fails; after the first publication the next step is the check, never a comparison of your own:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
-(build on while they are not), before any second round, and every page before any third. No type waits for the menu.
+(build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
 On a site with several designs build the home page's first and nothing of the others: then the home page, publish it, check it.
 All else comes after that or beside it.
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and names what does not work: repair that with the pages. Use all of them after the last change.
-Helpers (agents that build beside you) are fine where many page types have little in common. The first gets the home page as
-soon as its design stands, the others start when theirs does; each when the page file of its first page is there
-(`page-file.mjs`, right after that page's freeze), and it gets the others as they come. Give it these files, a long one to
+Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours: build it,
+check it, repair it and check it alone again until it passes, whatever else is open. Each helper gets another type, when its design
+stands and the page file of its first page is there (`page-file.mjs`, right after that page's freeze), and the others as they come. Give it these files, a long one to
 be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
 pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
 that is published by then, and commit their records. While nothing runs but helpers, wait with

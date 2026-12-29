@@ -24,8 +24,8 @@ A stopped `freeze` or check keeps what it finished: start the same command again
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
 first failures while the others are still being judged. Where a page fails again, a `NOW` line names what you can repair at
 once, before the live page is looked at again for the rest. A page whose check has not ended passes nowhere. Every
-page type gets its first result before any page gets a second round, and every page before any but the home page
-gets a third: with `--only` too, the check takes along what was built and never judged, and says so.
+page type gets its first result before any page but the home page gets a second round, and every page before any but
+the home page gets a third: with `--only` too, the check takes along what was built and never judged, and says so.
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
 site. One check runs at a time: a second one says so and starts when the first has ended. Start one for all pages that are
@@ -35,6 +35,7 @@ published, and the next as soon as it has ended and something new is there. The 
 goes on. Repair it first, publish it, shared code too, and check it alone beside that check
 (`run-bg.mjs start --slots 9 … --only <home>`); nobody comes along then. It has the same three rounds as every page. After
 the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, go on with the others.
+A check whose home page failed ends with `NEXT: the home page`: do that before you check anything else.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in

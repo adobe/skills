@@ -1158,13 +1158,13 @@ export function firstOfTypes(pages) {
   return { first, wait };
 }
 /**
- * The order of a check: a home page never judged, the first page of every type without a result (`opens`, firstOfTypes), a home page that was changed,
- * then in turn a fixed page and one never judged, so that neither waits for all of the others, then the pages in their third round or later (`late`):
+ * The order of a check: a home page never judged or repaired, the first page of every type without a result (`opens`, firstOfTypes), a home page that
+ * passed, then in turn a fixed page and one never judged, so that neither waits for all of the others, then the pages in their third round or later (`late`):
  * by then every page had its first, and a fault that pages of a type share was fixed once before the others were judged. Then the routine ones, judged
  * longest ago first. A home page keeps its place in every round; one that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at, opens, late }] → slugs. Pure.
  */
 export function judgeOrder(rows) {
-  const place = (x) => (x.kind === 'known' ? 'known' : x.home && x.kind === 'never' ? 'start' : x.opens ? 'opens' : x.home && !(x.kind === 'routine' && x.failed) ? 'home' : x.late ? 'late' : x.kind);
+  const place = (x) => (x.kind === 'known' ? 'known' : x.home && ['never', 'fixed'].includes(x.kind) ? 'start' : x.opens ? 'opens' : x.home && !(x.kind === 'routine' && x.failed) ? 'home' : x.late ? 'late' : x.kind);
   const all = rows.map((x, i) => ({ ...x, i, place: place(x) })); const of = (k) => all.filter((x) => x.place === k); const old = (k) => of(k).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
   const fixed = old('fixed'); const never = old('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
   return [...old('known'), ...of('start'), ...of('opens'), ...of('home'), ...turns, ...old('late'), ...old('routine')].map((x) => x.slug);
@@ -1589,7 +1589,9 @@ async function checkNow(o) {
   const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
   for (const v of places) writeJson(detailFile(o, v), v);
   unfinished = null; summarize(); stopped = null;
-  if (o.stage !== 'prototype' && flagged.some((r) => !isHome(chosen.get(r.slug)))) { // the home page is repaired first, as before
+  // one order only: a home page that failed comes before the types that have no page yet. Another check may have passed it since
+  const homeRow = o.stage === 'prototype' ? null : flagged.find((r) => isHome(chosen.get(r.slug))); const homeNow = homeRow && readJson(pageFile(homeRow.slug)); const next = homeNow && !pageRow(homeNow).pass ? homeNext({ slug: homeRow.slug, row: homeRow, fails: Math.max(...Object.values(homeNow.widths).map((r) => r.fails || 0)), again: !!homeNow.again }) : null;
+  if (o.stage !== 'prototype' && !next && flagged.some((r) => !isHome(chosen.get(r.slug)))) {
     const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
   }
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
@@ -1612,7 +1614,9 @@ async function checkNow(o) {
   }
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: passing, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
+  if (next && failures.length) console.log(next);
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
+  if (next) console.log(next);
   return flagged.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
 }
 /** Why a page that uses these files is not judged. */
@@ -1675,6 +1679,11 @@ const closedText = (l) => `nothing left that this run may do: every page passes 
 export function homeAgain({ slug, row, fails, again, left }) {
   const last = fails >= ROUNDS; if (!left || row.pass || row.owed || row.error || (last && again)) return null;
   return `NOW: the home page failed${last ? `, its ${ROUNDS} rounds are used` : ''}, ${left} other page(s) are still being judged. Repair it first, all its causes, publish it, and check it beside this check, which goes on: run-bg.mjs start --slots 9 … --only ${slug}${last ? ' --again, once' : ''}. ${row.reasons.join('; ').slice(0, 600)}`;
+}
+/** The last line of a check whose home page failed: it is repaired and checked by itself, before anything else is. → a line, or null when it has no check left. Pure. */
+export function homeNext({ slug, row, fails, again }) {
+  const last = fails >= ROUNDS; if (row.pass || row.owed || row.error || (last && again)) return null;
+  return `NEXT: the home page. Repair all its causes, publish it and check it alone (--only ${slug}${last ? ' --again, once' : ''}), before you check anything else`;
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
