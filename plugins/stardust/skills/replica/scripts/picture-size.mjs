@@ -94,3 +94,9 @@ export function heightHint(px, live = [], ours = []) {
   const [l, o] = off.reduce((m, x) => (Math.abs(x[0].box[3] - x[1].box[3]) > Math.abs(m[0].box[3] - m[1].box[3]) ? x : m)); const h = (b) => Math.round(b.box[3] * 100) / 100;
   return `hint: ${Math.round(100 * p.share)} % of what differs lies inside pictures, which cover ${Math.round(100 * p.area)} % of the page, and ${off.length} of ${all.length} pictures are up to ${Math.round(100 * Math.abs(h(l) - h(o))) / 100} px higher or lower than on the live page: probably the cause, for every edge in them is then drawn elsewhere. The most, "${(l.alt || short(l.src)).slice(0, 50)}" at y ${Math.round(l.box[1])}: ${h(l)} px high there, ${h(o)} here. Look for the one rule that gives the picture and its frame their height`;
 }
+
+/** For the log: of the pictures with the same name and width on both sides, wherever they stand, how many have the live height to 0.1 px → { same, of }. Pure. */
+export function heights(live = [], ours = []) {
+  const name = (p) => String(p.alt || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60); const free = new Map(); for (const o of ours) free.set(name(o), [...(free.get(name(o)) || []), o]);
+  let [same, of] = [0, 0]; for (const p of live) { const l = name(p) && free.get(name(p)); const i = l ? l.findIndex((o) => Math.abs(o.box[2] - p.box[2]) < 1) : -1; if (i >= 0) { const [o] = l.splice(i, 1); of += 1; if (Math.abs(o.box[3] - p.box[3]) <= 0.1) same += 1; } } return { same, of };
+}

@@ -29,7 +29,7 @@ assert.equal(isDrift({ pass: false, pct: 1.64, nudged: { pct: 0.87 } }), true); 
 
 const words = (i) => `<p>Line ${i}: the quick brown fox jumps over the lazy dog, and nobody in this house minds it much.</p>`;
 // each box ends within a pixel: 0.3 px more above it draws about every third line one pixel lower, more often than the comparison follows
-const long = (first, red = '') => Array.from({ length: 200 }, (_, i) => `${i % 2 ? `<figure style="height:${i === 5 ? first : 40.37}px"><img alt="Drawing ${i}" width="60" height="40" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='40'%3E%3Crect width='60' height='40' fill='%23246'/%3E%3C/svg%3E"></figure>` : ''}${i === 20 && red ? `<div style="height:900px;background:${red}"></div>` : ''}${words(i)}`).join('');
+const long = (first, red = '') => Array.from({ length: 200 }, (_, i) => `${i % 2 ? `<figure style="height:${i === 5 ? first : 40.37}px"><img alt="Drawing ${i}" width="120" height="40" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='40'%3E%3Crect width='60' height='40' fill='%23246'/%3E%3C/svg%3E"></figure>` : ''}${i === 20 && red ? `<div style="height:900px;background:${red}"></div>` : ''}${words(i)}`).join('');
 const t = await siteFixture('drift', { slugs: ['creeps', 'real'], css: 'body{margin:0;font:14px/20px sans-serif;color:#000}main{padding:20px}p,h1{margin:0 0 10px}figure{margin:0 0 10px;overflow:hidden}img{display:block}',
   body: (p, side) => `<main><h1>Page ${p}</h1>${p === 'creeps' ? long(side === 'live' ? 40.37 : 40.67) : long(40.37, side === 'live' ? '#246' : '#a24')}</main>` });
 if (!t) process.exit(0);
@@ -38,4 +38,7 @@ await t.check('one box a little too high: it is named, with both heights, and th
   assert.equal(t.record('creeps').pass, false, r.out); assert.match(why('creeps'), /^pixel [\d.]+% > 1% \(hint: [\d.]+ of the [\d.]+ % is text and pictures 1 or 2 px too high or low\. It begins at y \d+: the box of the picture "drawing 5" is 40\.36 px high on the live page and 40\.6\d here: take the height of the live box\)$/m, `${why('creeps')} ${JSON.stringify((({ pct, nudged, aligned }) => ({ pct, nudged, used: aligned.used, why: aligned.reason }))(JSON.parse(t.get('stardust/replica/gates/all-360/creeps/pixel.json'))))}`);
 });
 await t.check('a real difference: no hint', () => { assert.equal(t.record('real').pass, false, r.out); assert.doesNotMatch(why('real'), /hint:/); });
+await t.check('the log has how many pictures are as high as on the live page, and which hint was given', () => {
+  const l = t.get('stardust/replica/gates/check/log.jsonl').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.step === 'picture heights'); const of = (p) => l.filter((x) => x.slug === p).map(({ same, of: all, hint }) => [same, all, hint]); assert.deepEqual([of('creeps'), of('real')], [[[100, 100, 'drift']], [[100, 100, undefined]]]);
+});
 t.end();

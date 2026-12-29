@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline */
 /** Which photos of ours came smaller than the live page's, and look it. No browser.   node test/picture-size.test.mjs */
 import assert from 'node:assert/strict';
-import { copyHint, fileWidth, heightHint, isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
+import { copyHint, fileWidth, heightHint, heights, isLarge, livePictures, looksSoft, pictureRepairs, tooFewPixels } from '../picture-size.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
 const live = (src, nat, box, alt = '') => ({ src, nat, box, alt }); const ours = (src, px, box, alt = '') => ({ src: `https://h.test/${src}?width=750`, px, box, alt });
@@ -49,6 +49,7 @@ check('a page that fails mostly inside its pictures, half of them a part of a pi
   const at = (n, h) => [34, 1000 + n * 600, 700, h]; const l = [0, 1, 2, 3, 4, 5].map((n) => live(`/p${n}.png`, '700x480', at(n, 531.44), `Step ${n}`)); const o = l.map((p, n) => ours(p.src, 768, at(n, n < 4 ? 531.44 + (n + 1) / 8 : 531.44), p.alt)); const px = { pass: false, pct: 9, threshold: 1, aligned: { used: true, pct: 1.3 }, pictures: { share: 0.93, area: 0.41 } };
   assert.equal(heightHint(px, l, o), 'hint: 93 % of what differs lies inside pictures, which cover 41 % of the page, and 4 of 6 pictures are up to 0.5 px higher or lower than on the live page: probably the cause, for every edge in them is then drawn elsewhere. The most, "Step 3" at y 2800: 531.44 px high there, 531.94 here. Look for the one rule that gives the picture and its frame their height');
   for (const other of [{ pictures: { share: 0.45, area: 0.2 } }, { pictures: { share: 0.6, area: 0.5 } }, { pictures: null }, { pass: true }, { aligned: { used: false } }]) assert.equal(heightHint({ ...px, ...other }, l, o), null, JSON.stringify(other));
+  assert.deepEqual(heights(l, o), { same: 2, of: 6 }); assert.deepEqual(heights(l, o.map((p) => ({ ...p, alt: p.alt.toUpperCase(), box: [p.box[0], 9000, ...p.box.slice(2)] }))), { same: 2, of: 6 }, 'wherever they stand'); assert.deepEqual(heights([live('/x.png', '700x480', at(0, 9))], o), { same: 0, of: 0 }, 'without a name nobody can tell');
   assert.equal(heightHint(px, l, l), null); assert.equal(heightHint(px, l, o.map((p, n) => (n < 2 ? p : { ...p, box: l[n].box }))), null); assert.equal(heightHint(null), null);
 });
 console.log(failed ? `\npicture-size: ${failed} check(s) failed` : '\npicture-size: all checks passed'); process.exitCode = failed ? 1 : 0;
