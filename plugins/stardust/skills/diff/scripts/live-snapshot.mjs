@@ -12,7 +12,7 @@
  * (live-snapshot-capture.mjs, run by stitch-shot.mjs --snapshot), and every probe given `--live-snapshot <file>`
  * reads its live side from it: no navigation.
  *
- * The snapshot (schema 1, JSON, beside baseline.png):
+ * The snapshot (schema 2, JSON, beside baseline.png):
  *   url, finalUrl, width, vh, capturedAt, status, tier, compat, flags { consent, dismiss, noDismiss, locale,
  *   holdTimers, main[] }, contentHash (sha256 of the settled body text), sourceHash (sha256 of the served HTML's text —
  *   what `drift` compares), page { pageW, docH },
@@ -60,7 +60,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const SNAPSHOT_FILE = 'live-snapshot.json';
-export const SNAPSHOT_SCHEMA = 1;
+export const SNAPSHOT_SCHEMA = 2; // 2: what stands in the closed answer of a <details> is not visible
 export const SNAPSHOT_WRITER = 'skills/diff/scripts/live-snapshot-capture.mjs';
 export const COLS = ['end', 'parent', 'scope', 'sel', 'x', 'y', 'w', 'h', 'flags'];
 export const F = Object.freeze({ RENDERED: 1, SR_ONLY: 2, CLIP_SKIP: 4, CLIP_HIDDEN: 8, BOXED: 16 });

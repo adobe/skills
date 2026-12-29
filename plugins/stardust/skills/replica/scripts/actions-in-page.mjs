@@ -3,8 +3,8 @@
  * skills/replica/scripts/actions-in-page.mjs
  *
  * The browser side of the action check (actions-use.mjs drives it, actions-compare.mjs judges it): which controls a visitor
- * sees, what is visible now, and the lock that keeps every form on the page. Both functions run in the page and are
- * self-contained. A library: no CLI.
+ * sees, what is visible now, and the lock that keeps every form on the page. watchActions and installActions run in the
+ * page, the second one with the two functions for a closed <details> (withAnswers). A library: no CLI.
  */
 
 /**
@@ -32,6 +32,32 @@ export function watchActions(armed) {
 }
 export const watchScript = (armed) => `(${watchActions})(${armed === true});`;
 export const armScript = 'window.__sdArmed = true;';
+
+// ---- a closed <details>: the same two functions, letter for letter, stand in diff/scripts/clip-probe.mjs (test/shut-answer.test.mjs) ----
+/**
+ * In the page: how the answer of a <details> is closed to a visitor. '' = it is not; 'all' = nothing in it is drawn; 'box' = it is cut to no size, and
+ * only what is laid out against something further out is seen. The browser closes it by itself, unless the page's own styles for ::details-content say
+ * otherwise: made visible and cut to height 0, or open for good. That box is no element, so no walk through the elements meets it.
+ */
+export function answerShut(d) {
+  if (!CSS.supports('selector(::details-content)')) return d.open ? '' : 'all';
+  const s = getComputedStyle(d, '::details-content');
+  if (s.display === 'none' || s.contentVisibility === 'hidden' || Number(s.opacity) === 0 || /inset\((100|50)%/.test(s.clipPath)) return 'all';
+  return s.display !== 'contents' && /hidden|clip|scroll|auto/.test(`${s.overflowX} ${s.overflowY}`) && (parseFloat(s.height) <= 2 || parseFloat(s.width) <= 2) ? 'box' : '';
+}
+/** In the page, with answerShut: does an element stand in the closed answer of a <details>? Its first <summary> does not, whatever else is closed. */
+export function inShutAnswer(e) {
+  for (let at = e; at; at = at.getRootNode().host) {
+    for (let d = at.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) {
+      const how = answerShut(d); if (!how) continue; let c = at; let out = '';
+      for (; ; c = c.parentElement) { const { position } = getComputedStyle(c); if (out === 'absolute' && position !== 'static') out = ''; if (/fixed|absolute/.test(position) && out !== 'fixed') out = position; if (c.parentElement === d) break; }
+      if (c !== d.querySelector(':scope > summary') && (how === 'all' || !out)) return true;
+    }
+  }
+  return false;
+}
+/** A function that runs in the page together with these two, as text for page.evaluate. */
+export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n return (${fn})(); })()`;
 
 /** Once, on the loaded page: window.__sdAct, what actions-use.mjs asks. Places are page coordinates in px. */
 export function installActions() {
@@ -81,7 +107,7 @@ export function installActions() {
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;
     if (through(e) === NONE && styleOf(e).path === 'none') return false;
-    const r = meet(through(holder(e)), [b.left, b.top, b.right, b.bottom]); return r[2] - r[0] > 1.5 && r[3] - r[1] > 1.5;
+    const r = meet(through(holder(e)), [b.left, b.top, b.right, b.bottom]); return r[2] - r[0] > 1.5 && r[3] - r[1] > 1.5 && !inShutAnswer(e);
   };
   const all = () => {
     const out = [];
@@ -90,7 +116,7 @@ export function installActions() {
   };
 
   // ---- words and links
-  const own = (e) => clean([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(' '));
+  const own = (e) => (e.localName === 'details' && answerShut(e) ? '' : clean([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(' ')));
   const link = (e) => e.closest('a[href]');
   const goes = (a) => !!a && !/^(#|javascript:|$)/i.test(a.getAttribute('href') || '');
   const turns = (a) => { try { const u = new URL(a.href); return goes(a) && u.origin === location.origin && u.pathname === location.pathname && u.search !== location.search && !!u.search; } catch { return false; } }; // another part of this page's own list
@@ -103,7 +129,7 @@ export function installActions() {
   const wordsAt = (k) => {
     const from = named(k); if (!from) return null; let s = '';
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.currentNode = from;
-    for (let n = walk.nextNode(); n && s.length < 160; n = walk.nextNode()) if (n.nodeValue.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('script,style,noscript')) s += ` ${n.nodeValue}`;
+    for (let n = walk.nextNode(); n && s.length < 160; n = walk.nextNode()) if (n.nodeValue.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !inShutAnswer(n.parentElement) && !n.parentElement.closest('script,style,noscript')) s += ` ${n.nodeValue}`;
     return clean(s).slice(0, 160);
   };
   /** How far down the page is scrolled when it stands at a chapter, by the page's own rules; null when there is no such place. */
@@ -116,7 +142,7 @@ export function installActions() {
     if (e.matches('input,select,textarea')) return ''; let s = '';
     const walk = (n) => n.childNodes.forEach((c) => {
       if (c.nodeType === 3) s += c.nodeValue;
-      else if (c.nodeType === 1 && !/^(SVG|STYLE|SCRIPT)$/i.test(c.tagName) && c.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) { const r = c.getBoundingClientRect(); if (r.width > 1.5 && r.height > 1.5) walk(c); s += ' '; }
+      else if (c.nodeType === 1 && !/^(SVG|STYLE|SCRIPT)$/i.test(c.tagName) && c.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) && !inShutAnswer(c)) { const r = c.getBoundingClientRect(); if (r.width > 1.5 && r.height > 1.5) walk(c); s += ' '; }
     });
     walk(e); return clean(s);
   };

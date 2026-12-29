@@ -44,7 +44,7 @@ export function snapshotTableInPage({ attrMax = 512 } = {}) {
     if (t === 'INPUT' || t === 'SELECT' || t === 'TEXTAREA') return 'input';
     return null;
   };
-  const ownText = (el) => [...el.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent).join(' ').replace(/\s+/g, ' ').trim();
+  const ownText = (el) => (el.tagName === 'DETAILS' && answerShut(el) ? '' : [...el.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent).join(' ').replace(/\s+/g, ' ').trim());
   const parentOf = (el) => { const p = __parent(el); return p && idx.has(p) ? idx.get(p) : -1; };
   const scopeOf = (el) => { const r = el.getRootNode(); return r && r.host && idx.has(r.host) ? idx.get(r.host) : -1; };
   const rows = []; const nodes = {};

@@ -9,10 +9,10 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { armScript, installActions } from './actions-in-page.mjs';
+import { armScript, installActions, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 5; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 6; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -61,7 +61,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   await page.route('**/*', (route) => { const q = route.request(); if (q.isNavigationRequest() && q.frame() === main && q.method() === 'GET') { nav = q.url(); return route.abort('aborted'); } return route.fallback(); });
   page.context().on('page', (p) => { if (p !== page) { popup = p.url(); p.close().catch(() => {}); } });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
-  await page.evaluate(installActions);
+  await page.evaluate(withAnswers(installActions));
 
   // ---- looking
   const see = () => page.evaluate(() => ({ rows: window.__sdAct.rows(), state: window.__sdAct.state() }));

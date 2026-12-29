@@ -366,7 +366,7 @@ function snapStubs(base, { write = true } = {}) {
     const i = extra.indexOf('--snapshot');
     if (code === 0 && i >= 0 && write) {
       const spec = JSON.parse(extra[extra.indexOf('--snapshot-spec') + 1]);
-      writeFileSync(extra[i + 1], JSON.stringify({ schema: 1, url, width: o.width, capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c', flags: {}, spec, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] }));
+      writeFileSync(extra[i + 1], JSON.stringify({ schema: 2, url, width: o.width, capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c', flags: {}, spec, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] }));
       const rec = png.replace('.png', '.capture.json');
       writeFileSync(rec, JSON.stringify({ ...JSON.parse(readFileSync(rec, 'utf8')), snapshot: { file: extra[i + 1], capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c' } }));
     }

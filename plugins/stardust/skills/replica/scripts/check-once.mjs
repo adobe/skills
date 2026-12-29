@@ -18,14 +18,14 @@
  * place in the project's one queue (run-queue.mjs).
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad, otherHost } from './page-states.mjs';
 import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
-import { watchScript } from './actions-in-page.mjs';
+import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone } from './capture-clock.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
@@ -33,6 +33,7 @@ import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const SNAPSHOTS = ['../../diff/scripts/live-snapshot.mjs', '../diff/live-snapshot.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { SNAPSHOT_SCHEMA = null } = SNAPSHOTS ? await import(SNAPSHOTS.href) : {};
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
 export const HEIGHT_TOL = 0.01; // of the live page's height: the page's own height and the sum of its offsets
 export const GATES = 'stardust/replica/gates';
@@ -486,12 +487,17 @@ function tellChecks(key = null, why = null, done = false) {
 }
 /** The widths at which the live page's pictures are here and its actions are not: it is judged without them and cannot pass. */
 const unrecorded = (o, slug) => (o.stage === 'prototype' ? [] : o.widths.filter((w) => ACTION_WIDTHS.includes(w) && referenceOf(o, slug, w) && !liveActions(o, slug, w)));
-/** Why a page cannot be judged yet: its live pictures are not here at one of the widths. null = they are. */
+/** Was the live record made by another version of these scripts? What it calls visible is something else then. Its version stands in its first bytes; the whole file is large. */
+function olderRecord(dir) {
+  const f = join(dir, 'live-snapshot.json'); if (SNAPSHOT_SCHEMA === null || !existsSync(f)) return false; const b = Buffer.alloc(300); const d = openSync(f, 'r'); try { readSync(d, b, 0, 300, 0); } finally { closeSync(d); }
+  const v = /"schema": ?(\d+)/.exec(b.toString('utf8')); return !!v && Number(v[1]) !== SNAPSHOT_SCHEMA;
+}
+/** Why a page cannot be judged yet: its live pictures are not here at one of the widths, or were recorded by another version. null = they are. */
 function notFrozen(o, slug) {
-  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const ws = o.widths.filter((w) => !referenceOf(o, slug, w)); if (!ws.length) return null;
+  const says = freezeSays(); if (says.running && says.held[slug] && alive(says.held[slug])) return 'its live pictures are still being captured'; const refs = new Map(o.widths.map((w) => [w, referenceOf(o, slug, w)])); const older = o.widths.some((w) => refs.get(w) && olderRecord(refs.get(w).dir)); const ws = o.widths.filter((w) => !refs.get(w) || olderRecord(refs.get(w).dir)); if (!ws.length) return null;
   const { running, failed } = says; const bad = ws.find((w) => failed[`${slug} ${w}`]);
   if (bad) return `its live page was not captured at ${bad} px: ${failed[`${slug} ${bad}`]}${running ? '' : '. Start check-once.mjs freeze again'}`;
-  return running ? 'its live pictures are still being captured' : 'no live pictures yet: start check-once.mjs freeze';
+  return running ? 'its live pictures are still being captured' : older ? 'its live pictures were recorded by another version of these scripts: start check-once.mjs freeze, it records them again' : 'no live pictures yet: start check-once.mjs freeze';
 }
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
@@ -598,7 +604,7 @@ async function freeze(o) {
 /**
  * In the page: what a visitor sees of it, as text. innerText is no answer: of a link that is not displayed it gives the whole text, and it reads
  * what is see-through, folded shut or beside the page. Left out here, as on the live side (content-presence): what is not displayed or hidden,
- * opacity 0, a box closed to nothing, what stands beside the page where nobody can scroll to. Kept: text for screen readers, text cut by its box
+ * opacity 0, a box closed to nothing, the closed answer of a <details>, what stands beside the page where nobody can scroll to. Kept: text for screen readers, text cut by its box
  * (contentProblems tells that), open shadow roots, the choices of a list field; a field that is see-through or moved away itself (the visitor uses
  * the switch or list drawn for it), and the name of a picture that has no height yet because it has not arrived.
  * → { text, alts: names of pictures and controls, then the text of each link, button and cell, links: [{ text, href }], held: all text it has, hidden too }
@@ -613,10 +619,10 @@ export function shownInPage() {
     const b = e.getBoundingClientRect(); const reader = up.reader || (!none && forReaders(e, cs, b)); let { shut } = up;
     if (shut && (cs.position === 'fixed' || (cs.position === 'absolute' && !shut.contains(e.offsetParent)))) shut = null; // it stands outside the box that is closed
     if (!none && !field && !/^(img|video|iframe|canvas|svg|object|embed)$/.test(e.localName) && !/^inline$/.test(cs.display) && (cut(cs.overflowX) || cut(cs.overflowY)) && ((e.clientWidth || b.width) <= 2 || (e.clientHeight || b.height) <= 2)) shut = e;
-    const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && (reader || (!shut && (!beside || field)));
+    const beside = b.width > 0 && (b.right + scrollX <= 0 || b.left + scrollX >= width) && !up.scroller; const seen = cs.visibility === 'visible' && !inShutAnswer(e) && (reader || (!shut && (!beside || field)));
     const down = { reader, scroller: up.scroller || /scroll|auto/.test(cs.overflowX), shut }; let text = ''; let last = '';
     if (e.localName === 'br') return '\n'; if (e.localName === 'select') text = seen ? [...e.options].map((x) => x.text).join('\n') : '';
-    else if (e.localName !== 'textarea') for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) { const t = n.nodeType === 1 ? read(n, down) : n.nodeType === 3 && seen ? n.data : ''; if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(t)) touching.push(last, t); if (t) last = t; text += t; }
+    else if (e.localName !== 'textarea') for (const n of e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : (e.shadowRoot || e).childNodes) { const t = n.nodeType === 1 ? read(n, down) : n.nodeType === 3 && seen && !(e.localName === 'details' && answerShut(e)) ? n.data : ''; if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(t)) touching.push(last, t); if (t) last = t; text += t; }
     const at = (k) => e.getAttribute(k); const names = [at('alt'), at('aria-label'), at('title'), e.localName === 'input' && /^(submit|button)$/.test(e.type) ? e.value : ''].filter(Boolean); if (seen && names.length) alts.push(names.join('\n'));
     // one by one too (`touching` as well): neighbours without a space between them read as one word ("AboutNews")
     if (text.trim() && /^(a|button|summary|label|li|th|td)$/.test(e.localName)) own.push(text);
@@ -678,7 +684,7 @@ const READ_HOLD_MS = 2000;
 /** How long a read waits for the pictures and fonts of our page that are on their way: one that has not come moves what is below it, and the look with it. */
 export const PICTURES_MS = 5000;
 /** How our page is read: a record that was made another way is no record of a pass. */
-const READ_WAY = `held-${READ_HOLD_MS}-seen-drawn`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
+const READ_WAY = `held-${READ_HOLD_MS}-seen-drawn-answers`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** How long a block of ours that comes late (another company's widget) is waited for before its texts count as missing: as long as for its picture. */
 const ARRIVE_MS = 12000;
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is read once more, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
@@ -718,7 +724,7 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
     const take = async () => {
-      const late = await drawn(); const said = await page.evaluate(shownInPage);
+      const late = await drawn(); const said = await page.evaluate(withAnswers(shownInPage));
       const seen = await page.evaluate(() => {
         const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
         // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones

@@ -171,7 +171,7 @@ stub(replica, 'reference.mjs', `
   writeFileSync(join(dir, 'baseline.png'), 'frozen-reference-bytes');
   // the live snapshot of the kept load (reference.mjs § live snapshot): written and stamped unless --no-snapshot
   const snapshot = snapArgs.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: '2026-11-01T09:00:00.000Z', contentHash: 'sha256:stub' };
-  if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 1, url, width, ...snapshot }) + '\\n');
+  if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 2, url, width, ...snapshot }) + '\\n');
   writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width, vh: 900, height: 2000, settle: true, chunks: 3,
     fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, prime: { height: 2100, pct: 31.4, heightDelta: 100 }, captures: 2, heights: [2000, 2000], noiseFloor, heightSpread: 0, outside: 0,
     variable, variableShare: 0, maskArg, stable: true, reason: null, frozenAt: '2026-11-01T09:00:05.000Z', ...(hint ? { hint } : {}),

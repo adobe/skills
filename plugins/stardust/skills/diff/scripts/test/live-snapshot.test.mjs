@@ -30,7 +30,7 @@ const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`)
 // a minimal snapshot: body (0) > main (1) > [card (2) > [h3 (3), a (4)], promo (5) > p (6)]; header landmark absent
 const R = (end, parent, sel, x, y, w, h, flags = F.RENDERED, scope = -1) => [end, parent, scope, sel, x, y, w, h, flags];
 const synthetic = (over = {}) => ({
-  schema: 1, url: 'https://www.example.com/a', width: 1440, capturedAt: '2026-12-01T10:00:00.000Z', contentHash: 'sha256:abc', sourceHash: 'sha256:def', status: 200,
+  schema: 2, url: 'https://www.example.com/a', width: 1440, capturedAt: '2026-12-01T10:00:00.000Z', contentHash: 'sha256:abc', sourceHash: 'sha256:def', status: 200,
   flags: { consent: null, dismiss: '.cookie', noDismiss: false, locale: null, holdTimers: 2000, main: ['main'] },
   spec: specFor({ main: 'main' }), page: { pageW: 1440, docH: 2000 },
   landmarks: [],
@@ -237,7 +237,7 @@ if (pwProbe.status !== 0 && pwHere.status !== 0) {
       assert.ok(cp.header && cp.header.found && cp.footer && cp.footer.found, 'header and footer resolved by landmark');
     });
     await check('the snapshot record: schema, stamps, hashes, the spec it covers, a DOM with every body element\'s row', () => {
-      assert.deepEqual([snap.schema, snap.url, snap.width, snap.status, snap.compat], [1, url, 1200, 200, 'CSS1Compat']);
+      assert.deepEqual([snap.schema, snap.url, snap.width, snap.status, snap.compat], [2, url, 1200, 200, 'CSS1Compat']);
       assert.match(snap.contentHash, /^sha256:[0-9a-f]{64}$/); assert.equal(snap.sourceHash, sourceHashOf(FIXTURE));
       assert.deepEqual(specMissing(snap.spec, specFor({ main: '#content' })), []);
       assert.ok(snap.elements.rows.length > 30 && snap.landmarks.length === 2);

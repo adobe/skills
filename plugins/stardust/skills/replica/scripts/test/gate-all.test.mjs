@@ -557,7 +557,7 @@ writeFileSync(join(dir, 'baseline.png'), 'frozen');
 if (!rest.includes('--force') && !rest.includes('--no-snapshot') && existsSync(join(dir, 'live-snapshot.json')) && existsSync(join(dir, 'baseline.png')) && (() => { try { return JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8')).snapshot; } catch { return null; } })()) { console.log('reference: reused'); process.exit(0); }
 const snapAt = process.env.STUB_SNAP_AT || '2026-11-01T09:00:00.000Z'; const snapHash = 'sha256:stub-' + encodeURIComponent(url);
 const snapshot = rest.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: snapAt, contentHash: snapHash };
-if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 1, url, width: Number(rest[rest.indexOf('--width') + 1]), capturedAt: snapAt, contentHash: snapHash, flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale') }, spec: {}, elements: { rows: [] }, nodes: {}, probes: {}, dom: ['html', null, -1] }));
+if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 2, url, width: Number(rest[rest.indexOf('--width') + 1]), capturedAt: snapAt, contentHash: snapHash, flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale') }, spec: {}, elements: { rows: [] }, nodes: {}, probes: {}, dom: ['html', null, -1] }));
 writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
 console.log('reference: frozen, primed');\n`);
   // Stub probes (probes: true; units: true adds unit-geometry and a family for every page): each logs its argv
@@ -2367,7 +2367,7 @@ check('snapshot (pure): snapshotStale — null for a fresh pair; a reason for a 
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-snap-')));
   try {
     const url = 'https://origin.example/a'; const at = '2026-11-01T09:00:00.000Z'; const h = 'sha256:x';
-    const snap = { schema: 1, url, width: 1440, capturedAt: at, contentHash: h, flags: {}, spec: {}, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] };
+    const snap = { schema: 2, url, width: 1440, capturedAt: at, contentHash: h, flags: {}, spec: {}, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] };
     writeFileSync(join(d, 'baseline.json'), JSON.stringify({ url, width: 1440, snapshot: { file: 'live-snapshot.json', capturedAt: at, contentHash: h } }));
     assert.match(String(snapshotStale(SNAPSHOT_LIB, d, url, 1440)), /missing/, 'no live-snapshot.json');
     writeFileSync(join(d, 'live-snapshot.json'), JSON.stringify(snap));

@@ -47,11 +47,37 @@ ${OVERLAY_HELP}
   --help              this text
 Counted (exit 2): TEXT CLIPPED, TEXT HIDDEN, CONTROL HIDDEN, CONTROL CLIPPED. Exit 3 = bot challenge.`;
 
+// ---- a closed <details>: the same two functions, letter for letter, stand in replica/scripts/actions-in-page.mjs (test/shut-answer.test.mjs) ----
+/**
+ * In the page: how the answer of a <details> is closed to a visitor. '' = it is not; 'all' = nothing in it is drawn; 'box' = it is cut to no size, and
+ * only what is laid out against something further out is seen. The browser closes it by itself, unless the page's own styles for ::details-content say
+ * otherwise: made visible and cut to height 0, or open for good. That box is no element, so no walk through the elements meets it.
+ */
+export function answerShut(d) {
+  if (!CSS.supports('selector(::details-content)')) return d.open ? '' : 'all';
+  const s = getComputedStyle(d, '::details-content');
+  if (s.display === 'none' || s.contentVisibility === 'hidden' || Number(s.opacity) === 0 || /inset\((100|50)%/.test(s.clipPath)) return 'all';
+  return s.display !== 'contents' && /hidden|clip|scroll|auto/.test(`${s.overflowX} ${s.overflowY}`) && (parseFloat(s.height) <= 2 || parseFloat(s.width) <= 2) ? 'box' : '';
+}
+/** In the page, with answerShut: does an element stand in the closed answer of a <details>? Its first <summary> does not, whatever else is closed. */
+export function inShutAnswer(e) {
+  for (let at = e; at; at = at.getRootNode().host) {
+    for (let d = at.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) {
+      const how = answerShut(d); if (!how) continue; let c = at; let out = '';
+      for (; ; c = c.parentElement) { const { position } = getComputedStyle(c); if (out === 'absolute' && position !== 'static') out = ''; if (/fixed|absolute/.test(position) && out !== 'fixed') out = position; if (c.parentElement === d) break; }
+      if (c !== d.querySelector(':scope > summary') && (how === 'all' || !out)) return true;
+    }
+  }
+  return false;
+}
+
 // ---- in-page library --------------------------------------------------------------------------------
 // Helper declarations injected in front of every in-page function of the gate probes (content-presence
 // and unit-geometry reuse them), so the clipping model is ONE piece of code. Playwright serialises a
 // function's source only, so shared helpers must travel as text: inPage(fn, arg) builds the expression.
 export const IN_PAGE_LIB = `
+${answerShut}
+${inShutAnswer}
 const __cs = new WeakMap();
 function __style(el) { let s = __cs.get(el); if (!s) { s = getComputedStyle(el); __cs.set(el, s); } return s; }
 function __parent(el) { return el.parentElement || (el.parentNode && el.parentNode.host) || null; }
@@ -61,7 +87,7 @@ function __rendered(el) {
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || parseFloat(s.opacity) === 0) return false;
     if (a.tagName === 'BODY') break;
   }
-  return true;
+  return !inShutAnswer(el);
 }
 function __pageRect(r) { return { l: r.left + window.scrollX, t: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, w: r.width, h: r.height }; }
 // nearest clipping ancestor of el (el itself excluded): { el, rect, mode: 'hidden'|'scroll'|'collapsed'|'srOnly', clamp } or null
@@ -184,7 +210,8 @@ function __visibleText(el) {
     const br = n.getBoundingClientRect();
     if (br.width > 0 && (br.right + window.scrollX <= 0 || br.left + window.scrollX >= pageW)) continue;
     if (n.shadowRoot) for (let i = n.shadowRoot.childNodes.length - 1; i >= 0; i -= 1) stack.push(n.shadowRoot.childNodes[i]);
-    for (let i = n.childNodes.length - 1; i >= 0; i -= 1) stack.push(n.childNodes[i]);
+    const shut = tag === 'DETAILS' && answerShut(n); // its own words are part of the answer
+    for (let i = n.childNodes.length - 1; i >= 0; i -= 1) if (!shut || (n.childNodes[i].nodeType === 1 && !inShutAnswer(n.childNodes[i]))) stack.push(n.childNodes[i]);
   }
   return parts.join(' ').replace(/\\s+/g, ' ').trim();
 }

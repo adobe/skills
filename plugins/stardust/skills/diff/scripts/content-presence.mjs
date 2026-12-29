@@ -110,7 +110,7 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
   const rowN = (el) => (window.__sdIndex && window.__sdIndex.has(el) ? { n: window.__sdIndex.get(el) } : {});
   const push = (kind, el, extra) => { const st = state(el); if (!st) return; items.push({ kind, state: st, variable: inVariable(el), inRoot: rootEl ? rootEl.contains(el) : null, inChrome: inChrome(el), path: __path(el, 3), ...rectOf(el), ...rowN(el), ...extra }); };
   const textBlocks = new Set();
-  const ownText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+  const ownText = (el) => (el.tagName === 'DETAILS' && answerShut(el) ? '' : [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim());
   const hasCountedAncestor = (el) => { for (let a = __parent(el); a && a !== root; a = __parent(a)) if (textBlocks.has(a)) return true; return false; };
   const controlLabel = (el) => {
     const al = __norm(el.getAttribute('aria-label'));
