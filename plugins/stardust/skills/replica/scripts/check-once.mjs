@@ -1585,6 +1585,9 @@ async function checkNow(o) {
   const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
   for (const v of places) writeJson(detailFile(o, v), v);
   unfinished = null; summarize(); stopped = null;
+  if (o.stage !== 'prototype' && flagged.some((r) => !isHome(chosen.get(r.slug)))) { // the home page is repaired first, as before
+    const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
+  }
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
@@ -1671,6 +1674,17 @@ export function homeAgain({ slug, row, fails, again, left }) {
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
+/** Two checks in a row may name the same page types: one that nobody builds was given up. */
+const UNBUILT_TIMES = 2;
+/**
+ * Page types without a page yet, when a page fails: what the first pages fail for is mostly shared code, so all types are built before it is repaired.
+ * rows = state.json's pages; built = slugs with a document or a delivery; before = what the last check said, { types, times }. → { types, times, line }. Pure.
+ */
+export function unbuiltTypes(rows, built, before = null) {
+  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
+  const open = [...by].filter(([, slugs]) => !slugs.some((x) => built.includes(x))); const types = open.map(([t]) => t).sort(); const times = before && String(before.types) === String(types) ? before.times + 1 : 1;
+  return { types, times, line: types.length && types.length < by.size && times <= UNBUILT_TIMES ? `${types.length} page type(s) have no page on aem.page yet (${some(open.map(([t, slugs]) => (slugs.includes(t) ? t : `${t}: ${slugs[0]}`)))}): build and publish them before you repair what follows, unless a helper is on them. One check then judges all` : null };
+}
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
   if (!base) return null;
