@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 10; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 11; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -14,7 +14,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 /** A slider's arrow, or one of its dots. Pure. */
 export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
-export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', gone: 'no longer there', header: 'same header as an earlier page' };
+export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', header: 'same header as an earlier page' };
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
@@ -133,6 +133,8 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     const away = (k) => { const v = q[k] - p[k]; return k === 'top' || k === 'bottom' ? Math.min(Math.abs(v), Math.abs(v - (now(b) - now(l)))) : Math.abs(v); }; // in height: on the page, or from its control
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };
+  /** Listed here and not used: a fault, but where the time ran out or an open panel lay over it nobody knows (`time`: neither a fault nor a pass). A panel that stays open here only is a fault of its own (does not close). */
+  const unusable = (b, say) => (b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : {}));
   const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
@@ -159,14 +161,14 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
-    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else say('cannot be used', b.unused); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
+    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else unusable(b, say); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
       if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
     }
     // an arrow that takes a picture away and brings none leaves an empty place: a fault of the live page, not to be copied. A filter, and what closes, are no arrows
     if (slider && !isDot(l) && !CLOSE.test(nameOf(l)) && d.gone.length && !d.appeared.length && !d.dx && !d.dy && !d.goes && !d.media.length && Math.abs(d.scroll) < 3 && (!e || e.none)) { if (!d.settled) say(live.again ? 'not judged' : ONCE_MORE, `on the live page it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')}, and nobody saw whether something comes in its place${live.again ? ', in two looks' : ''}; ours does nothing`, { time: true, live: true }); else note(EMPTIES, `it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')} and nothing comes in its place; here it stays`); return; }
-    if (!e) { say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : {}); return; }
+    if (!e) { unusable(b, say); return; }
     if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}${e.unclear ? `; here only what also moves by itself changed: ${told(e.unclear)}` : ''}`); return; }
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
     if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes && stands) { /* the address already named the chapter: the same link was used before */ } else if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }

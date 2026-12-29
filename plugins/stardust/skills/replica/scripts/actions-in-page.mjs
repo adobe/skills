@@ -278,6 +278,12 @@ export function installActions() {
     }
     return null;
   };
+  /** Does what lies over it belong to one of these rows (an open panel: they are in it, or it is the box around them)? */
+  S.under = (i, among) => {
+    const e = S.els[i]; if (!e?.isConnected) return false; const b = e.getBoundingClientRect(); const own = among.map((j) => S.els[j]).filter((x) => x?.isConnected);
+    let hit = document.elementFromPoint(Math.min(Math.max(b.left + b.width / 2, 0), innerWidth - 1), b.top + Math.min(b.height / 2, 40)); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(b.left + b.width / 2, b.top + Math.min(b.height / 2, 40)); if (!n || n === hit) break; hit = n; }
+    return !!hit && !hit.contains(e) && !e.contains(hit) && own.some((x) => x.contains(hit) || hit.contains(x));
+  };
   /** One of many small things of a kind laid out by hand, as the markers of a map: does another lie over it, or is it outside the map's window? Then waiting does not free it. */
   S.lies = (i) => {
     fresh(); const e = S.els[i]; if (!e?.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;

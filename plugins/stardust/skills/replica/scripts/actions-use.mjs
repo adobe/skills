@@ -110,10 +110,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const there = (r) => s.rows[r.id] && s.rows[r.id].t === r.t; const anew = (g) => Object.values(s.rows).some((r) => r.k === g.k && r.t === g.t && Math.abs(r.x - g.x) <= 3 && Math.abs(r.w - g.w) <= 3); // made again, and looks the same
     return d.appeared.filter(there).length <= d.appeared.length * 0.2 && d.gone.filter((g) => !there(g) && !anew(g)).length <= d.gone.length * 0.2;
   };
-  /** Back to how the page was: Escape and the mouse away, else pressed again. → did it close? */
+  /** Back to how the page was: Escape and the mouse away, else pressed again, else its own Close or Cancel. → did it close? */
   const back = async (id, d) => {
     await page.keyboard.press('Escape').catch(() => {}); await park(); let s = await still(1500); if (isRest(s, d)) return true;
     const p = await act('point', id); if (p) { await page.mouse.click(...p); await park(); s = await still(1500); if (isRest(s, d)) return true; }
+    for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await page.mouse.click(...q); await park(); s = await still(1500); if (isRest(s, d)) return true; }
     rest = s; return false;
   };
   /** Something lies over the page: Escape, else its own close button. */
@@ -169,16 +170,17 @@ export async function useActions(page, { width, shot = async () => null, earlier
     }
     return out;
   };
-  const tried = [];
+  const tried = []; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
   const useOne = async (c) => {
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; alive(); let r = null;
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
-    if (!r) { c.unused ??= UNUSED.reach; return; }
+    if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
     const { d } = r; used += 1; c.did = result(r); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none) c.did.picture = await shot(String(c.n));
-    const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const opens = d.appeared.length > 0 && !swaps && !jumped;
+    const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
+    const opens = d.appeared.length > 0 && (!swaps || asks) && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
-    if (opens || (!jumped && (d.appeared.length || d.gone.length) && c.after?.open)) c.closed = await back(c.id, d);
+    if (opens || (!jumped && (d.appeared.length || d.gone.length) && c.after?.open)) { c.closed = await back(c.id, d); if (!c.closed) stays = { ids: d.appeared.map((x) => x.id), by: nameOf(c).slice(0, 40) }; }
     else { await park(); if (d.appeared.length || d.gone.length || Math.abs(d.scroll) > 2 || d.media.length) rest = await still(900); }
     if (d.path && d.step) { await page.goBack({ timeout: 1500 }).catch(() => {}); rest = await still(900); }
   };
