@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isLarge, looksSoft } from './picture-size.mjs';
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
 const NEAR = { text: 1.5, picture: 1 }; // px: the record's text lines are whole px
@@ -157,8 +158,8 @@ export function pageText(slug, sides, { shared, url = '' } = {}) {
     if (it.kind === 'picture') {
       const own = row(at.map((x) => (x && x.on && x.said ? x.said.nat || '' : null))); const fit = row(at.map((x) => (x && x.on && x.said ? x.said.of || '' : null))); const src = file(sourceOf(e));
       const sources = e.parent >= 0 && sides[at.indexOf(e)].els[e.parent].tag === 'picture' ? kidsOf(sides[at.indexOf(e)].els[e.parent].node).filter((c) => c[0] === 'source' && c[1] && c[1].media).map((c) => [c[1].media, file((c[1].srcset || c[1]['data-srcset'] || '').trim().split(/[\s,]+/)[0])]).filter(([, f]) => f && f !== src).map(([m, f]) => ` ${m}: ${f}`) : [];
-      const large = first && at.some((x) => x && x.on && x.said && x.box[2] > 0.5 * sides[at.indexOf(x)].width && x.box[1] < 900 && x.said.nat); if (large) first = false;
-      const soft = !large && at.some((x) => x && x.on && x.said && x.said.nat && x.box[2] >= 100 && Number(x.said.nat.split('x')[0]) >= 3 * x.box[2]);
+      const large = first && at.some((x) => x && x.on && x.said && isLarge({ nat: x.said.nat, box: x.box }, sides[at.indexOf(x)].width)); if (large) first = false;
+      const soft = !large && at.some((x) => x && x.on && x.said && looksSoft({ nat: x.said.nat, box: x.box }));
       line += `${src ? ` ${src}` : ''}${own ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft ? ' ASK FOR 2000' : ''}`;
     } else if (it.kind !== 'box') {
       if (it.kind === 'text') line += ` ${letter(at)} "${words(u)}"`; else if (a['aria-label']) line += ` aria "${a['aria-label']}"`;

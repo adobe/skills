@@ -65,6 +65,11 @@ const live = 'https://main--x--y.aem.live'; const said = []; const log = console
 };
 const good = [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: true, detail: '' }]; const last = () => said.at(-1);
 await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0, look_once 0$/); });
+await check('what is still to repair and fails nothing is named, and changes no answer: a photo that came too small, a widget without a link', async () => {
+  const small = { slug: 'n', path: '/n', pass: true, widths: { 360: { pass: true, pictures: { first: null, soft: [{ src: `${site}/card.jpg`, ours: 'https://x.test/media_1.jpg?width=750', shown: 300, live: 2400, px: 750 }] } } } };
+  assert.equal(await run([small], [...good, { feature: 'map', id: 'map', type: 'link-without-data', pass: true, repair: true, detail: 'no link to it' }]), 0, said.join('\n'));
+  assert.match(said.join('\n'), /^REPAIR — \/n: photo \/card\.jpg: ours has 750 px, the live page's 2400/m); assert.match(said.join('\n'), /^REPAIR — map: no link to it$/m); assert.match(last(), /^close-run: done · .*, to repair 2$/);
+});
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);
   assert.match(said.join('\n'), /"event":"blocked","detail":"owner_needed: \/a at 360/); assert.equal(asked.filter((u) => u === '/gone.png').length, 2, 'asked twice');

@@ -22,6 +22,7 @@
  *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working
+ * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link). They change no answer.
  * "Differs only there": both pictures of the check are compared again with that place covered, by the same rule. They have to be here: check the page
  * again when they are not. Exit 1: an error.
  * Prints the first lines of the report: page, width, cause, what the owner has to do; then the line for stardust/status.jsonl.
@@ -33,6 +34,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pictureRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -178,10 +180,12 @@ export async function closeRun(argv, tools = TOOLS) {
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { nothingLeft } = await import('./check-once.mjs'); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind, person: f.person, used });
+  const repair = [...checked.rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
+  for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of f.blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
-  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${f.blind.length}, look_once ${f.person.length}`;
+  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${f.blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
   if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...f.blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, owner, cannotSee: f.blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, owner, cannotSee: f.blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };
