@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { answer, brokenPictures, closeRun, explain, featuresLeft, placesOfService, refusedFilms } from '../close-run.mjs';
+import { answer, brokenPictures, closeRun, explain, featuresLeft, filesRefused, placesOfService, refusedFilms } from '../close-run.mjs';
 import { buildDigest } from '../../../dynamics/scripts/lib.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
@@ -29,7 +29,7 @@ await check('a service\'s place is the innermost element that names its address 
 });
 await check('a silent film is the owner\'s when its own file was refused, not when the service\'s player was: then its file is still to be taken', () => {
   const films = [{ src: 'https://cdn.films.test/v/clip.mp4?x=1', area: [0, 0, 10, 10] }, { src: 'https://cdn.films.test/v/other.mp4' }];
-  assert.deepEqual(refusedFilms(films, 'https://cdn.films.test/v/clip.mp4'), ['clip.mp4']); assert.deepEqual(refusedFilms(films, 'https://films.test/embed/ab12'), []); assert.deepEqual(refusedFilms(undefined, 'https://films.test/'), []);
+  assert.deepEqual(refusedFilms(films, 'https://cdn.films.test/v/clip.mp4'), [{ name: 'clip.mp4', place: { x: 0, y: 0, w: 10, h: 10 } }]); assert.deepEqual(refusedFilms(films, 'https://films.test/embed/ab12'), []); assert.deepEqual(refusedFilms(undefined, 'https://films.test/'), []);
 });
 await check('an embed, a film and the pictures of a refused service are explained; anything else beside them stays open', () => {
   const c = { kind: 'refused', address: 'https://films.test/embed/ab12', places: [{ x: 0, y: 0, w: 1, h: 1 }], films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });
@@ -62,8 +62,8 @@ const page = (slug, file, widths) => {
 const stub = (name, body) => { put(name, `import { mkdirSync, writeFileSync } from 'node:fs'; ${body}`); return join(cwd, name); };
 const tools = { delivery: stub('t/delivery.mjs', "mkdirSync('stardust/rollout', { recursive: true }); writeFileSync('stardust/rollout/left.json', JSON.stringify({ verified: 1, pages: 2, left: process.env.LEFT ? process.env.LEFT.split('|') : [], notes: [] }));"), blocks: stub('t/blocks.mjs', ''), features: stub('t/features.mjs', "throw new Error('it was not to run');") };
 const replayed = stub('t/replayed.mjs', `import { buildDigest } from ${JSON.stringify(new URL('../../../dynamics/scripts/lib.mjs', import.meta.url).href)}; writeFileSync('stardust/qa/dynamics-report.json', JSON.stringify({ _provenance: { operated: true, build: buildDigest() }, results: [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: false, detail: 'new' }] })); process.exitCode = 1;`);
-const live = 'https://main--x--y.aem.live'; const said = []; const log = console.log; const run = async (rows, results, t = tools) => {
-  put('stardust/dynamics/parity.json', { features: [{ id: 'menu', feature: 'menu' }, { id: 'finder', feature: 'finder', cannotSee: { test: 'proof.mjs', why: 'a closed shadow root' } }] }); put('stardust/replica/gates/check/summary.json', { _provenance: { threshold: 1 }, rows });
+const live = 'https://main--x--y.aem.live'; const said = []; const log = console.log; const run = async (rows, results, t = tools, more = []) => {
+  put('stardust/dynamics/parity.json', { features: [{ id: 'menu', feature: 'menu' }, { id: 'finder', feature: 'finder', cannotSee: { test: 'proof.mjs', why: 'a closed shadow root' } }, ...more] }); put('stardust/replica/gates/check/summary.json', { _provenance: { threshold: 1 }, rows });
   if (results) put('stardust/qa/dynamics-report.json', { _provenance: { operated: true, origin: 'https://main--x--y.aem.page', live, build: buildDigest() }, results }); said.length = 0; console.log = (l) => said.push(l);
   try { return await closeRun(['--source', site, '--live', live], t); } finally { console.log = log; }
 };
@@ -106,6 +106,14 @@ await check('a refused service at two places of a page: what we draw wrong betwe
   const refused = [...good, { feature: 'film', id: 'film', type: 'outside', owner: true, pass: false, detail: 'refused', allow: 'allow us', refused: [{ page: '/w', address: at }] }];
   put(`${D}/live-snapshot.json`, look(['body', {}, [0, 0, 360, 600], {}, frame(TOP), ['p', {}, [20, 200, 300, 10], { own: 'text' }], frame(LOW)]));
   put(`${D}/eds.png`, draw(TOP, LOW)); assert.equal(await run([row], refused), 3, said.join('\n')); put(`${D}/eds.png`, draw(TOP, [20, 250, 80, 60], LOW)); assert.equal(await run([row], refused), 2, said.join('\n')); assert.match(said.join('\n'), /open — \/w at 360/);
+});
+await check('a file the run was refused is the owner\'s only when the run names the page, the address and the status', async () => {
+  const file = 'https://cdn.films.test/v/clip.mp4'; const f = (x) => [{ id: 'menu', outside: [{ host: 'films.test', owner: 'give us the file', refusedFiles: [x] }] }];
+  assert.deepEqual(filesRefused(f({ on: '/f', address: file, status: 403 })), [{ page: '/f', address: file, status: 403, allow: 'give us the file' }]); for (const x of [{ on: '/f', address: file }, { on: '/f', status: 403 }, { address: file, status: 403 }, { on: '/f', address: file, status: 200 }]) assert.deepEqual(filesRefused(f(x)), []);
+  const D = 'stardust/replica/gates/all-360/f'; const row = page('f', 'there.png', { 360: [] }); const text = "clip.mp4 does not play here: put its file into the site's own media, not into the service's player";
+  row.widths[360].reasons = [`film: ${text}`]; row.widths[360].content = [{ kind: 'film', text }]; put(`${D}/baseline.json`, { films: [{ src: `${file}?x=1`, area: [20, 20, 320, 60] }] });
+  process.env.LEFT = 'failed: 1 — /f'; assert.equal(await run([row], good), 2, 'nothing said: ours');
+  assert.equal(await run([row], good, tools, [{ ...f({ on: '/f', address: file, status: 403 })[0], id: 'film', feature: 'film', status: 'done' }]), 3, said.join('\n')); assert.match(said.join('\n'), /^owner — \/f at 360: the file .*clip\.mp4 was refused to us \(answers 403\)\. To do: give us the file/m);
 });
 await check('check_cannot_see: counted in the last line, and only with a test that passes', async () => {
   const bad = [...good, { feature: 'finder', id: 'finder', type: 'new-entry', pass: false, detail: 'not shown' }]; put('proof.mjs', ''); assert.equal(await run([], bad), 4, said.join('\n')); assert.match(last(), /^close-run: check_cannot_see · .*1 of 2 features, owner 0, check_cannot_see 1, look_once 0$/); put('proof.mjs', 'process.exit(1)'); assert.equal(await run([], bad), 2);

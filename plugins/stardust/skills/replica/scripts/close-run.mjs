@@ -88,9 +88,13 @@ export function brokenPictures(look, html = '', base = undefined) {
     return { place: roomOf(e), files, name: e.attrs.alt || e.attrs.src || 'a picture' };
   });
 }
-/** The silent films of the live page whose own file was refused, by name. One whose player is refused is no reason: its file goes into the site's own media, and that is ours to do. Pure. */
+/** The silent films of the live page whose own file was refused: [{ name, place }]. One whose player is refused is no reason: its file goes into the site's own media, and that is ours to do. Pure. */
 export function refusedFilms(films, address) {
-  const at = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return String(u); } }; return (films || []).filter((f) => f.src && at(f.src) === at(address)).map((f) => at(f.src).split('/').pop());
+  const at = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return String(u); } }; return (films || []).filter((f) => f.src && at(f.src) === at(address)).map((f) => ({ name: at(f.src).split('/').pop(), place: f.area ? { x: f.area[0], y: f.area[1], w: f.area[2], h: f.area[3] } : null }));
+}
+/** What the run says of a file it could not take: `refusedFiles: [{ on, address, status }]` in a feature's `outside`. Without the page, the address and the refusal's status it says nothing. Pure. */
+export function filesRefused(features) {
+  return (features || []).flatMap((f) => (f.outside || []).flatMap((o) => (o.refusedFiles || []).filter((x) => x.on && /^https?:\/\//.test(x.address || '') && Number(x.status) >= 400).map((x) => ({ page: x.on, address: x.address, status: Number(x.status), allow: o.owner || `ask ${new URL(x.address).host} for the file` }))));
 }
 /** Where the live page shows what comes from a refused address: one box for each element that names it, or its long id. What lies between two of them is not covered. */
 export function placesOfService(look, address) {
@@ -151,7 +155,7 @@ export async function pagesLeft({ rows, services, threshold, proved }) {
     const late = widths.length > 0 && !away && widths.every(([, r]) => r.owed && r.timeUp > 1); if (late) { for (const [w, r] of widths) blind.push({ page: row.path, text: `${row.path} at ${w}: ${r.reasons.join('; ')}` }); continue; } // eslint-disable-line no-continue
     for (const [w, r] of widths) {
       const dir = [join(GATES, `all-${w}`, row.slug), join(GATES, `${row.slug}-${w}`)].find((d) => existsSync(join(d, 'live-snapshot.json'))); const look = dir && readJson(join(dir, 'live-snapshot.json')); const causes = [];
-      for (const s of services.filter((x) => x.page === row.path)) { const places = look ? placesOfService(look, s.address) : []; const films = refusedFilms(readJson(join(dir || '', 'baseline.json'), {}).films, s.address); causes.push({ kind: 'refused', address: s.address, places, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
+      for (const s of services.filter((x) => x.page === row.path)) { const own = refusedFilms(readJson(join(dir || '', 'baseline.json'), {}).films, s.address); const places = [...(look ? placesOfService(look, s.address) : []), ...own.map((f) => f.place).filter(Boolean)]; causes.push({ kind: 'refused', address: s.address, places, films: own.map((f) => f.name), why: s.status ? `the file ${s.address} was refused to us (answers ${s.status})` : `${s.address} is refused to the new address`, todo: s.allow }); }
       for (const b of look ? brokenPictures(look, html, row.url) : []) for (const f of b.files) { const status = await isGone(f); if (status) { causes.push({ kind: 'missing', places: [b.place], why: `the live page shows a broken picture, ${f} answers ${status} there; the new page shows it`, todo: BROKEN_ON_LIVE.todo }); break; } }
       const compare = dir && causes.some((c) => c.places.length) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.flatMap((c) => c.places);
       if (places.length) { const key = JSON.stringify([r.look, r.doc, r.reasons, places]); const at = `${row.slug} ${w}`; told = await compare(places); if (typeof told === 'string' && proved[at] === key) told = true; if (told === true) proof[at] = key; } // the pictures do not outlive the machine, their verdict does
@@ -197,7 +201,7 @@ export async function closeRun(argv, tools = TOOLS) {
   if (!valid && tools === TOOLS && other('stardust', 'own-job.mjs')) { const j = await import(new URL(`file://${other('stardust', 'own-job.mjs')}`).href); if (j.notHere('close')) return j.NOT_STARTED_EXIT; }
   if (!valid) { console.error('close-run: the features are used again, their report is not about this build'); const x = run(tools.features, ['--origin', preview, '--live', live, '--source', arg('source'), '--require-operated']); report = [0, 1].includes(x.status) ? readJson(REPORT) : null; if (!report || report._provenance.build !== buildDigest(PARITY)) throw new Error(`dynamics-check: ${(x.stderr || '').trim().split('\n').pop()}`); }
   const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
-  const f = featuresLeft(report.results, parity.features || [], works); const services = report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow })));
+  const f = featuresLeft(report.results, parity.features || [], works); const services = [...report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow }))), ...filesRefused(parity.features)];
   const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { nothingLeft } = await import('./check-once.mjs'); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];

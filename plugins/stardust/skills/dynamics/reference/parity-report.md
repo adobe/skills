@@ -19,7 +19,7 @@ site *do* now?".
       "disposition": "rebuild-native", "reproducibility": "self",
       "status": "done | interim | scaffolded-awaiting-owner | decided-out | pending <phase> | skipped-source-broken",
       "updates": { "source": "nobody | author | <address>", "here": "nobody | author | <address>" },
-      "outside": [ { "host": "maps.example.net", "kind": "embedded | data", "owner": "what the owner has to allow, and where", "page": "optional: the service's own page of this content, null = it has none", "noPage": "why" } ],
+      "outside": [ { "host": "maps.example.net", "kind": "embedded | data", "owner": "what the owner has to allow, and where", "page": "optional: the service's own page of this content, null = it has none", "noPage": "why", "refusedFiles": [ { "on": "/path", "address": "a silent film's own file, refused to us", "status": 403 } ] } ],
       "verifiedBy": "numbers: dialog 731px; heading; 22 fields; Escape closes",
       "owner": "optional: the exact decision the owner must take",
       "environmentLimit": "optional: what the test network cannot reach, egress region, why it is not a defect",
