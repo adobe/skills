@@ -521,6 +521,8 @@ function tellChecks(key = null, why = null, done = false) {
 }
 /** The widths at which the live page's pictures are here and its actions are not: it is judged without them and cannot pass. */
 const unrecorded = (o, slug) => (o.stage === 'prototype' ? [] : o.widths.filter((w) => ACTION_WIDTHS.includes(w) && referenceOf(o, slug, w) && !liveActions(o, slug, w)));
+/** The language the live page was recorded in; without a record the run's own, as gate-all's pictures. */
+const languageOf = (o, slug, w) => { const i = o.pass.indexOf('--locale'); return ((referenceOf(o, slug, w)?.base || {}).flags || {}).locale || (i < 0 ? 'en-US' : o.pass[i + 1]); };
 /** What turns by itself on the live page, held from its first turn on (stitch-shot.mjs timers.turns). */
 const turnsAt = (o, slug, w) => ((referenceOf(o, slug, w)?.base || {}).timers || {}).turns || [];
 /** Was the live record made by another version of these scripts? What it calls visible is something else then. Its version stands in its first bytes; the whole file is large. */
@@ -802,8 +804,8 @@ const strollInPage = async (limit) => {
 };
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null, first = [] } = {}) {
-  const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', ...clockZone(clock) });
+export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null, first = [], locale = 'en-US' } = {}) {
+  const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', locale, ...clockZone(clock) }); // in the language of its picture and of the live record, not in this machine's: a page can show other boxes for another one
   try {
     const { timerHoldScript, stillScript, untilStill, watchRequests } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
     await ctx.addInitScript({ content: `${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` });
@@ -866,12 +868,12 @@ export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPag
 /** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
-export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null, clock = null, first = [] } = {}) {
+export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null, clock = null, first = [], locale } = {}) {
   const LATE = { late: true }; const STOPPED = { error: 'the page stopped answering' };
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock, first }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     const gone = n === 1 && (r.error || (r.used || {}).error) && browser.isConnected && !browser.isConnected(); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
@@ -1182,7 +1184,7 @@ async function checkNow(o) {
   const lacksOf = (slug, w) => { const live = liveSide(o, slug, w); const but = readJson(join(out, 'text-allow.json'), {})[slug]; return live && ((read) => { const t = textRead(live, read, but); return [...t.missing, ...t.content.filter((x) => /^(words|link|alt)$/.test(x.kind))].map((x) => `${x.kind} ${x.text}`); }); };
   const load = async (browser, slug, url, w, newer, use = null) => { // at the hour of its live picture (capture-clock.mjs)
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived });
     return { ...r, look: full(r.look) };
