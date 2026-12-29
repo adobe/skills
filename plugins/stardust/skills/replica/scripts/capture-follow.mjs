@@ -35,7 +35,7 @@ export function followStep() {
  */
 export async function followEnd({ live, far }) {
   const S = window.__sdFollow || { of: new Map() }; const squash = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 200); const textOf = (e) => squash(e.innerText); const styleOf = (e) => getComputedStyle(e);
-  const PICTURE = 'img,svg,canvas,video'; const drawn = (e) => e.matches(PICTURE) || !!e.querySelector(PICTURE) || styleOf(e).backgroundImage !== 'none'; const nameOf = (e) => `${e.localName}${e.id ? `#${e.id}` : e.classList.length ? `.${e.classList[0]}` : ''}`;
+  const PICTURE = 'img,svg,canvas,video'; const drawn = (e) => e.matches(PICTURE) || !!e.querySelector(PICTURE) || styleOf(e).backgroundImage !== 'none'; const own = (e) => (e.id ? `#${e.id}` : e.classList.length ? `.${e.classList[0]}` : ''); const nameOf = (e) => { const up = own(e) || e === document.body ? null : e.parentElement && e.parentElement.closest('[id], [class]'); return `${e.localName}${own(e)}${up && up !== document.body ? ` in ${up.localName}${own(up)}` : ''}`; };
   const kept = [...S.of].filter(([e, v]) => v.best && v.best.to - v.best.from >= far && e.isConnected); const outer = kept.filter(([e]) => !kept.some(([o]) => o !== e && o.contains(e)));
   const follows = outer.map(([e, { best: b }]) => ({ e, r: { name: nameOf(e), text: textOf(e), x: Math.round(b.x), top: Math.round(b.top), w: Math.round(b.w), h: Math.round(b.h), from: Math.round(b.from), to: Math.round(b.to) } }))
     .filter(({ e, r }) => r.text || (drawn(e) && r.w * r.h < 0.8 * innerWidth * innerHeight)).map(({ r }) => r).slice(0, 12); // a plain box, or a picture behind the whole page, is nothing a reader sees stay
