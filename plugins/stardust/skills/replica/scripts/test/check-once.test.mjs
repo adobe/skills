@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -93,6 +94,14 @@ check('shows: markup may split a string, a short one must match a whole word', (
 check('missingText: names what is gone once; hidden, self-varying and accepted strings do not count', () => {
   const items = [item('English'), item('English', 900), item('Hello'), item('Off screen', 0, 'text', 'hidden'), item('12 seats left', 500), item('Today: Monday', 50), item('photo', 0, 'image')];
   assert.deepEqual(missingText(items, 'hello', { variable: [{ y: 490, h: 40 }], allow: ['today: monday'] }).map((m) => m.text), ['English']);
+});
+check('height: a page that passes says where it has 12 px too much or too little; that fails nothing, and is printed only where the page or its block is changed anyway', () => {
+  const px = { aligned: { used: true, steps: [{ y: 672, shift: 22 }, { y: 900, shift: -11 }, { y: 3165, shift: -16 }] } }; const steps = stepsOff(px); assert.deepEqual(steps, [[672, 22], [3165, -16]]); for (const x of [null, {}, { aligned: { used: false, steps: px.aligned.steps } }]) assert.deepEqual(stepsOff(x), []);
+  const now = widthResult({ pass: true, pct: 0.4 }, { overflow: 0, missing: [], content: [], steps }); assert.equal(now.pass, true); assert.deepEqual(now.steps, steps); assert.equal('steps' in widthResult({ pass: true, pct: 0 }, { overflow: 0, missing: [], content: [], steps: [] }), false);
+  const row = (slug, pass, widths) => ({ slug, pass, reasons: [], widths }); const about = row('about', true, { 360: now, 768: { pass: true } }); const said = 'about: 360: 22 px too much at y 672, 16 px too little at y 3165'; assert.equal(heightLine('about', about.widths), said); assert.equal(heightLine('a', { 360: { pass: false, steps } }), null);
+  const blocks = { about: ['cards'], news: ['news'], faq: ['cards'] }; const of = (s) => blocks[s]; const bad = (s) => row(s, false, { 360: { pass: false } });
+  assert.deepEqual(heightsAnyway([about], of), []); assert.deepEqual(heightsAnyway([about, bad('news')], of), []); assert.deepEqual(heightsAnyway([about, bad('faq')], of), [said]); assert.deepEqual(heightsAnyway([{ ...about, pass: false }], of), [said]);
+  const text = formatSummary({ _provenance: { widths: [360], stage: 's', threshold: 1 }, totals: { pass: 1, pages: 1 }, rows: [{ ...about, pct: 0.4 }] }); assert.match(text, /^Height, fails nothing: about: 360: 22 px too much at y 672/m); assert.ok(!/NOW|NEXT/.test(text));
 });
 check('widthResult: pixels, overflow and text each fail it; an unread page or a missing row is an error, never a pass', () => {
   assert.equal(widthResult(ok, read).pass, true); assert.equal(widthResult(ok, read).pct, 0.4);

@@ -31,7 +31,7 @@ import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from 
 import { brokenNotes } from './capture-broken.mjs';
 import { MOVE_WIDTHS, moveNotes, moveProblems } from './capture-moves.mjs';
 import { judgeOurs, openToWatch, placesOf, seenFile, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
-import { driftHint, exactInPage, exactOf, exactOurs } from './drift.mjs';
+import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featuresBeside } from './features-beside.mjs';
@@ -415,7 +415,7 @@ export function lostAgain(old, now, same) {
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.designs) r.designs = read.designs; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; // pictures that had not come when the page was read
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.designs) r.designs = read.designs; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; if (read && read.steps && read.steps.length) r.steps = read.steps; // pictures that had not come when the page was read
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}), ...(row.away ? { away: true } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -484,6 +484,11 @@ const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/];
 export function openNotes(pages) {
   const all = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).map((n) => ({ rank: OPEN.findIndex((k) => k.test(n)), line: `${r.slug} — ${w}: ${n}` })))); return all.filter((x) => x.rank >= 0).sort((a, b) => a.rank - b.rank).map((x) => x.line);
 }
+/** heightLine of the pages that are changed anyway: those that fail at another width, and those that share a block with one that fails. blocksOf(slug) → names. → lines. Pure. */
+export function heightsAnyway(rows, blocksOf) {
+  const bad = rows.filter((r) => !r.pass && !r.owed && !r.lost); const touched = new Set(bad.flatMap((r) => blocksOf(r.slug)));
+  return rows.filter((r) => bad.includes(r) || (r.pass && blocksOf(r.slug).some((b) => touched.has(b)))).map((r) => heightLine(r.slug, r.widths)).filter(Boolean);
+}
 /** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each; data for search engines, and a menu that says where the visitor is, that the live page has and ours has not. → lines */
 export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
@@ -523,7 +528,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...openRepairs(s.rows).flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
+    ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...openRepairs(s.rows).flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -1526,14 +1531,14 @@ async function checkNow(o) {
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows, designs: old.designs }; if (!again) kept += 1; } else if (got[w]) {
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows, designs: old.designs, steps: old.steps }; if (!again) kept += 1; } else if (got[w]) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
           read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...text.content] };
-          const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); // beside the percentage
+          const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); read.steps = stepsOff(px); // beside the percentage; and what no percentage shows
           const high = again ? { of: 0 } : heights(live.pictures, got[w].pictures); if (high.of) logStep(o, 'picture heights', { slug, width: Number(w), ...high, ...(px?.pictures ? { inside: px.pictures } : {}), ...(tall ? { hint: drift ? 'drift' : 'pictures' } : {}) });
         }
       }
@@ -1688,6 +1693,8 @@ async function checkNow(o) {
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : `Start ${FREEZE_JOB} again, it takes only what is missing`}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   if (tagged.size) { const hosts = [...new Set([...tagged.values()].flat())]; console.log(`${tagged.size} page(s) ask for measuring services on this test address (${some([...tagged.keys()])}: ${hosts.slice(0, 4).join(', ')}${hosts.length > 4 ? ` and ${hosts.length - 4} more` : ''}). Nothing left this browser, but every other visitor of it is counted in the customer's figures: load tags only on the customer's own domain (dynamics/reference/martech.md)`); log(o, 'measuring kept in', { pages: tagged.size, hosts }); }
+  // of a page that passes this stands in summary.md only: to change it for that alone costs a check of it. Here where it, or one of its own blocks, is changed anyway
+  if (o.stage !== 'prototype') { const own = (slug) => Object.keys((chosen.has(slug) && inputs(chosen.get(slug)).blocks) || {}).filter((b) => !/^(header|footer|fragment)$/.test(b)); const tall = heightsAnyway(pages, own); tall.slice(0, 3).forEach((l) => console.log(`while you repair it: ${l} than on the live page. Fails nothing, needs no check of its own`)); if (tall.length > 3) console.log(`… and ${tall.length - 3} more such pages in ${join(out, 'summary.md')}`); }
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = [...openRepairs(pages), ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);

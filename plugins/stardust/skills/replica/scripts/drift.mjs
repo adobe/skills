@@ -5,8 +5,10 @@
  * A picture's room that is a few hundredths of a pixel too high moves nothing at first. After twenty of them all that follows stands one pixel off, and the page
  * fails with a percentage that names no place. Where most of the difference goes away once each strip of the picture may move by a pixel or two
  * (pixel-compare.mjs `nudged`), the exact boxes of both sides say where it begins: those of the live page from its snapshot, ours from the load of its picture.
+ * A page that passes may have a gap too many or too few as well: the comparison moves the rest back, so it weighs little. Those places are named (`stepsOff`).
  * It is a hint: the verdict and the percentage stay as they are. Imported by check-once.mjs.
  */
+export const HIGH = 12; // px of height at one place that a page which passes is told about
 export const STEP = 0.05; // px: below that it is how the browser rounds
 const LASTS = 6; const OF = 5; // of so many boxes from there on so many have to stand off to the same side: one alone (a cell that is centred otherwise) moves nothing after it
 const GONE = 0.6; // of the percentage: so little is left once the strips may move
@@ -44,6 +46,13 @@ export function firstDrift(live, ours) {
     return cause ? { ...base, live: r2(p.l.box[3]), ours: r2(p.o.box[3]), more } : { ...base, room: true, live: r2(pairs[i].l.box[2] - p.l.box[2]), ours: r2(pairs[i].o.box[2] - p.o.box[2]), more: 0 };
   }
   return null;
+}
+/** Where the comparison had to move ours by HIGH px or more to find the live page again: [[y on the live page, px ours has too much, or too little (-)]]. Pure. */
+export const stepsOff = (px) => (px?.aligned?.used ? (px.aligned.steps || []).filter((s) => Math.abs(s.shift) >= HIGH).map((s) => [s.y, s.shift]) : []);
+/** One line for a page, of its widths that pass, or null: with the verdict it has nothing to do. widths = { <w>: { pass, steps } }. Pure. */
+export function heightLine(slug, widths) {
+  const l = Object.entries(widths || {}).filter(([, r]) => r.pass && (r.steps || []).length).map(([w, r]) => `${w}: ${r.steps.slice(0, 3).map(([y, by]) => `${Math.abs(by)} px too ${by > 0 ? 'much' : 'little'} at y ${y}`).join(', ')}${r.steps.length > 3 ? ` and ${r.steps.length - 3} more` : ''}`);
+  return l.length ? `${slug}: ${l.join('; ')}` : null;
 }
 /** Does most of the difference go away once the strips may move by a pixel or two? Pure. */
 export const isDrift = (px) => !!px && !px.pass && !!px.nudged && px.pct > 0 && px.nudged.pct <= GONE * px.pct;
