@@ -133,6 +133,11 @@ await check('a page with no fault but actions nobody had time for, in two checks
   process.env.LEFT = 'failed: 1 — /t'; assert.equal(await run([row(2)], good), 4, said.join('\n')); assert.match(said.join('\n'), /^the check cannot see — \/t at 360: not judged, no fault[^\n]*"slider at 800"/m); assert.match(last(), /check_cannot_see 1,/);
   assert.equal(await run([row(1)], good), 2); assert.equal(await run([row(0)], good), 2); assert.equal(await run([row(2, { 1440: { pass: false, reasons: ['overflow +9px'] } })], good), 2); process.env.LEFT = '';
 });
+await check('a check that still runs or was stopped: no answer', async () => {
+  const err = console.error; const told = []; assert.equal(await run([], good), 0); const f = 'stardust/replica/gates/check/summary.json'; const before = readFileSync('stardust/replica/closing.json', 'utf8'); put(f, { ...JSON.parse(readFileSync(f, 'utf8')), state: 'NOT FINISHED: this check still runs (process 1)' }); said.length = 0;
+  console.error = (l) => told.push(l); console.log = (l) => said.push(l); try { assert.equal(await closeRun(['--source', site, '--live', live], tools), 1); } finally { console.error = err; console.log = log; }
+  assert.match(told.join(), /^close-run: no answer\. NOT FINISHED: this check still runs/); assert.deepEqual(said, []); assert.equal(readFileSync('stardust/replica/closing.json', 'utf8'), before);
+});
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);
 });

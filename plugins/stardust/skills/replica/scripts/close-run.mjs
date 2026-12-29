@@ -192,6 +192,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const arg = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : null; };
   if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\n\/\*\*[\s\S]*?\*\//)[0].replace(/^\n\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim()); return 0; }
   const live = (arg('live') || '').replace(/\/$/, ''); if (!arg('source') || !live) { console.error('usage: close-run.mjs --source <url> --live <https://branch--repo--org.aem.live>'); return 1; }
+  const state = readJson(join(GATES, 'check/summary.json'))?.state; if (state) { console.error(`close-run: no answer. ${state}. Wait for the check, or start it again: it does the rest. Then this command again`); return 1; }
   const preview = (arg('preview') || live.replace(/\.aem\.live$/, '.aem.page')).replace(/\/$/, ''); const open = []; const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', maxBuffer: 64e6 });
   const d = run(tools.delivery, argv); if (![0, 2].includes(d.status)) throw new Error((d.stderr || d.stdout).trim().split('\n').pop()); const delivery = readJson('stardust/rollout/left.json');
   const checked = readJson(join(GATES, 'check/summary.json'), { rows: [] }); open.push(...delivery.left.filter((l) => !l.startsWith('failed: ')));
