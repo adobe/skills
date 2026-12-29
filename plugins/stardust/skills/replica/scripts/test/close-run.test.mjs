@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { answer, brokenPictures, closeRun, explain, featuresLeft, placesOfService } from '../close-run.mjs';
+import { answer, brokenPictures, closeRun, explain, featuresLeft, placesOfService, refusedFilms } from '../close-run.mjs';
 import { buildDigest } from '../../../dynamics/scripts/lib.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
@@ -26,6 +26,10 @@ await check('a broken picture has the room kept for it, not the text beside it; 
 await check('a service\'s place is the innermost element that names its address or id', () => {
   const l = look(['body', { 'data-list': 'film ab12cd34ef' }, [0, 0, 400, 900], {}, ['div', { class: 'film_ab12cd34ef' }, [10, 200, 300, 150], {}, ['b', {}, [10, 200, 300, 20], {}]], ['p', {}, [0, 400, 400, 20], {}]]);
   assert.deepEqual(placesOfService(l, 'https://films.test/embed/ab12cd34ef'), [{ x: 10, y: 200, w: 300, h: 150 }]); assert.deepEqual(placesOfService(l, 'https://films.test/'), []);
+});
+await check('a silent film is the owner\'s when its own file was refused, not when the service\'s player was: then its file is still to be taken', () => {
+  const films = [{ src: 'https://cdn.films.test/v/clip.mp4?x=1', area: [0, 0, 10, 10] }, { src: 'https://cdn.films.test/v/other.mp4' }];
+  assert.deepEqual(refusedFilms(films, 'https://cdn.films.test/v/clip.mp4'), ['clip.mp4']); assert.deepEqual(refusedFilms(films, 'https://films.test/embed/ab12'), []); assert.deepEqual(refusedFilms(undefined, 'https://films.test/'), []);
 });
 await check('an embed, a film and the pictures of a refused service are explained; anything else beside them stays open', () => {
   const c = { kind: 'refused', address: 'https://films.test/embed/ab12', places: [{ x: 0, y: 0, w: 1, h: 1 }], films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });

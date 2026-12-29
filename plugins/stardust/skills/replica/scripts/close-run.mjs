@@ -88,6 +88,10 @@ export function brokenPictures(look, html = '', base = undefined) {
     return { place: roomOf(e), files, name: e.attrs.alt || e.attrs.src || 'a picture' };
   });
 }
+/** The silent films of the live page whose own file was refused, by name. One whose player is refused is no reason: its file goes into the site's own media, and that is ours to do. Pure. */
+export function refusedFilms(films, address) {
+  const at = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return String(u); } }; return (films || []).filter((f) => f.src && at(f.src) === at(address)).map((f) => at(f.src).split('/').pop());
+}
 /** Where the live page shows what comes from a refused address: one box for each element that names it, or its long id. What lies between two of them is not covered. */
 export function placesOfService(look, address) {
   const u = new URL(address); const last = u.pathname.split('/').filter(Boolean).pop() || ''; const id = last.replace(/\.\w{2,5}$/, ''); const long = id.length > 7 && /\d/.test(id) ? id : null; const whole = u.pathname !== '/' ? u.host + u.pathname : null;
@@ -147,7 +151,7 @@ export async function pagesLeft({ rows, services, threshold, proved }) {
     const late = widths.length > 0 && !away && widths.every(([, r]) => r.owed && r.timeUp > 1); if (late) { for (const [w, r] of widths) blind.push({ page: row.path, text: `${row.path} at ${w}: ${r.reasons.join('; ')}` }); continue; } // eslint-disable-line no-continue
     for (const [w, r] of widths) {
       const dir = [join(GATES, `all-${w}`, row.slug), join(GATES, `${row.slug}-${w}`)].find((d) => existsSync(join(d, 'live-snapshot.json'))); const look = dir && readJson(join(dir, 'live-snapshot.json')); const causes = [];
-      for (const s of services.filter((x) => x.page === row.path)) { const places = look ? placesOfService(look, s.address) : []; const films = (readJson(join(dir || '', 'baseline.json'), {}).films || []).filter((f) => f.area && places.some((b) => f.area[0] >= b.x - AROUND && f.area[1] >= b.y - AROUND && f.area[0] < b.x + b.w && f.area[1] < b.y + b.h)).map((f) => { try { return new URL(f.src).pathname.split('/').pop(); } catch { return f.src; } }); causes.push({ kind: 'refused', address: s.address, places, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
+      for (const s of services.filter((x) => x.page === row.path)) { const places = look ? placesOfService(look, s.address) : []; const films = refusedFilms(readJson(join(dir || '', 'baseline.json'), {}).films, s.address); causes.push({ kind: 'refused', address: s.address, places, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
       for (const b of look ? brokenPictures(look, html, row.url) : []) for (const f of b.files) { const status = await isGone(f); if (status) { causes.push({ kind: 'missing', places: [b.place], why: `the live page shows a broken picture, ${f} answers ${status} there; the new page shows it`, todo: BROKEN_ON_LIVE.todo }); break; } }
       const compare = dir && causes.some((c) => c.places.length) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.flatMap((c) => c.places);
       if (places.length) { const key = JSON.stringify([r.look, r.doc, r.reasons, places]); const at = `${row.slug} ${w}`; told = await compare(places); if (typeof told === 'string' && proved[at] === key) told = true; if (told === true) proof[at] = key; } // the pictures do not outlive the machine, their verdict does
