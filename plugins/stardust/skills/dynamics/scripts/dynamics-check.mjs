@@ -12,6 +12,7 @@
  *
  *   node dynamics-check.mjs --origin https://main--site--org.aem.live [--parity stardust/dynamics/parity.json]
  *        [--require-operated [--live <published host>] [--source <source site>]]
+ *        [--open [--home <record of the home page>]]
  *        [--contract stardust/martech-contract.json] [--out stardust/qa] [--auth-header "token …" | --token-env SITE_TOKEN] [--headed]
  *
  * Writes (under --out, default stardust/qa):
@@ -19,6 +20,9 @@
  *   dynamics-report.json   the same results with _provenance
  * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error, 64 when
  * --require-operated was not started as a job of run-bg.mjs: it prints that command and does nothing (STARDUST_DIRECT=1 starts it directly).
+ *
+ * --open uses only the features no check has used yet or that failed, and notes them in stardust/qa/features-used.json: no report, no answer about the build.
+ * The page check (check-once.mjs) starts it by itself, beside the pages. Exit 1 when one of them does not work.
  *
  * Check types (* = required). Selectors and texts are read through open shadow roots:
  *   fetch-json     { url*, minRows?, expectKeys? }                 GET on the origin returns JSON with rows / keys
@@ -101,6 +105,7 @@ import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
+import { USED, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -597,6 +602,10 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 /** Checks that answer a request themselves, or move the clock: what they saw says nothing about the service. */
 const ANSWERED_HERE = ['form-flow', 'new-entry', 'by-date'];
 
+const PART_MS = Number(process.env.STARDUST_PART_MS) || 60000; // so long one browser goes from feature to feature while others wait for one
+/** Is the home page judged at this moment, by a check that lives? `file` = its record. It goes before every feature. */
+const homeBusy = (file) => { const x = file && readJSON(file, null); if (!x || !x.pending || !x.by) return false; try { process.kill(x.by, 0); return true; } catch { return false; } };
+const homeJudged = async (file) => { while (homeBusy(file)) await settle(2000); };
 const word = (r) => (r.repair ? 'REPAIR' : r.pass ? 'PASS' : r.owner ? 'OWNER' : r.person ? 'LOOK ONCE' : 'FAIL');
 /** What the film checks of one command share: when a film played with this build, the source's page of a path, and what its player said there. */
 export function filmsOf({ report = null, code = null, origin = null, urlOf = () => null } = {}) {
@@ -608,15 +617,19 @@ export function filmsOf({ report = null, code = null, origin = null, urlOf = () 
 const CHECK_MS = Number(process.env.STARDUST_CHECK_MS) || 240000;
 const inTime = (run) => { let timer; const end = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('late'), { late: true })), CHECK_MS); }); run.catch(() => {}); return Promise.race([run, end]).finally(() => clearTimeout(timer)); };
 
-/** replay every check of every feature; returns results with per-check third-party statuses */
-export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
+/**
+ * replay every check of every feature; returns results with per-check third-party statuses. `enough()` is asked before every feature but the first: true =
+ * the others are left for another call, in `session.left`, which gets the cookies of this one in `session.state`.
+ */
+export async function replay({ enough = () => false, session = {}, origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const used = { hosts: [] }; const open = [];
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  const used = { hosts: [] }; const open = []; const state = session.state ? { storageState: session.state } : {}; session.left = [];
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...state, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   let ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
-  for (const f of features) {
+  for (const [i, f] of features.entries()) {
+    if (i && enough()) { session.left = features.slice(i); session.state = await ctx.storageState().catch(() => undefined); break; }
     for (const c of f.checks || []) {
       const t0 = Date.now(); used.hosts = hostsNamed(f, c);
       const runner = RUNNERS[c.type];
@@ -650,7 +663,7 @@ const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$
  * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
  * side. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
  */
-async function otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films }) {
+async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, parity, contract, results, authHeader, headed, films }) {
   const from = watch.source;
   const covered = readJSON('stardust/rollout/coverage/pages.json', { pages: [] }).pages.map((p) => p.path);
   const paths = [...new Set(covered.length ? covered : (state.pages || []).filter((p) => p.url && !p.duplicateOf).map((p) => herePath(p.url)))].filter(Boolean);
@@ -659,7 +672,7 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   if (!paths.length) fail('every-page', 'no page list: stardust/state.json names no pages');
   const on = (o, round) => ({ where: o === live ? 'live' : 'preview', round }); const seen = results.flatMap((r) => (r.asked || []).map((x) => ({ ...x, ...on(origin, 1) })));
   const looked = (state.pages || []).filter((p) => p.url && p.slug && !p.duplicateOf).map((p) => ({ path: herePath(p.url), looks: looksOf('stardust/replica/gates', p.slug) })).filter((p) => p.looks.length > 1).map((p) => ({ path: p.path, values: changing(p.looks) })); const pages = looked.filter((p) => p.values.length);
-  const look = await lookAtPages({ origin, paths, authHeader, headed, ...watch, keep: pages.map((p) => p.path) }); const fixed = parity?.fixed || [];
+  const look = await turn(() => lookAtPages({ origin, paths, authHeader, headed, ...watch, keep: pages.map((p) => p.path) })); const fixed = parity?.fixed || [];
   results.push(...judgeChanging({ pages: pages.map((p) => ({ ...p, html: look.documents.get(p.path) })), features: parity?.features, fixed }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   results.push({ feature: 'numbers that change', type: 'looks-compared', pass: true, thirdParty: '', ms: 0, detail: `${looked.length} page(s) with two or more frozen looks, ${pages.length} with a changing number. NOT SEEN, look yourself: a number equal in all looks or of one digit, two small ones like "1 / 5", one hidden at a width, a price or date that changes by the day` }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
   if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
@@ -670,13 +683,13 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   const again = outside.map((f) => roundOf(only(f), seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
   const rounds = outside.length ? [on(origin, 2), ...(live && live !== origin ? [on(live, 1), on(live, 2)] : [])] : [];
   if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
-    console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`); const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-    const made = await Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films }))).finally(() => browser.close().catch(() => {}));
+    console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`);
+    const made = await turn(async () => { const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); return Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films }))).finally(() => browser.close().catch(() => {})); });
     rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
-  results.push(...(await withoutData({ origin, features: outside, seen, authHeader, headed })).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  results.push(...(await turn(() => withoutData({ origin, features: outside, seen, authHeader, headed }))).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   for (const x of results.filter((r) => r.type === 'outside' && r.owner)) for (const r of results) if (r.id === x.id) r.status = `${x.kind}, does not load from the new address`;
   for (const r of results.slice(had)) console.error(`[dynamics-check] ${word(r)} ${r.feature} · ${r.type} — ${r.detail}`);
 }
@@ -721,18 +734,37 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const build = deliver ? buildDigest(parityFile) : null; const code = buildDigest(''); const out = arg('out', 'stardust/qa'); const source = arg('source') || state.site?.originUrl || null;
   const urlOf = (path) => (state.pages || []).find((p) => p.url && !p.duplicateOf && herePath(p.url) === herePath(`http://x${path}`))?.url || (source ? new URL(path, source).href : null); const films = filmsOf({ report: readJSON(join(out, 'dynamics-report.json'), null), code, origin, urlOf });
   // one browser at a time, in the queue of the page checks (replica/run-queue.mjs) where that skill is here: both can run beside each other
-  const queue = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { withBrowser } = queue ? await import(queue.href) : { withBrowser: (fn) => fn() };
+  const queue = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { withBrowser, waiting = () => 0 } = queue ? await import(queue.href) : { withBrowser: (fn) => fn() };
   const inTurn = (fn) => withBrowser(fn, { slots: Number(process.env.STARDUST_MAX_BROWSERS) || 3, told: ({ waited }) => { if (waited >= 1) console.error(`[dynamics-check] waited ${waited} s for a browser: a page check had them all`); } });
+  // no browser is held from the first feature to the last while pages wait for one: after a minute, with --open after each feature, the pages go first
+  const missing = (f) => [...(notOperated([f]).length ? [`no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`] : []), ...(notGoneThrough([f]).length ? ['a form that is not connected yet, and no form-flow check goes through it'] : []), ...notUpdated([f]).map((x) => x.why)];
+  const open = flag('open'); let stopping = false; const note = (features, rows, more) => writeJSON(USED, noteUse(readJSON(USED, {}), features, rows, { origin, at: new Date().toISOString(), ...more }));
+  if (open) process.on('SIGTERM', () => { stopping = true; setTimeout(() => process.exit(143), 5000).unref(); });
+  const inParts = async (features) => {
+    const rows = []; const session = {};
+    for (let left = features; left.length && !stopping;) {
+      await homeJudged(arg('home')); if (stopping) break;
+      const mine = left; let from = 0; const part = await inTurn(() => { from = Date.now(); return replay({ origin, parity: { features: mine }, authHeader, headed, watch, films, session, enough: () => stopping || (open ? waiting() > 0 || homeBusy(arg('home')) : Date.now() - from > PART_MS && waiting() > 0) }); });
+      left = session.left; if (stopping) break; // its browser was closed under it: that says nothing about a feature
+      rows.push(...part); if (open) note(mine.slice(0, mine.length - left.length), part, { missing });
+    }
+    return rows;
+  };
+  if (open) { // the note is all it writes: no report, and no answer about the build
+    const due = featuresDue(parity.features || [], readJSON(USED, {}), origin); await inParts(due); const used = readJSON(USED, {}); const bad = due.filter((f) => { const u = used[f.id || f.feature]; return u && !u.pass && !u.person; });
+    console.error(`[dynamics-check] ${due.length} feature(s) never used or failed, ${bad.length} of them do not work → ${USED}`); process.exit(stopping ? 143 : bad.length ? 1 : 0);
+  }
   // before the pages are loaded: what changes meanwhile was not judged
-  const results = await inTurn(() => replay({ origin, parity, contract, authHeader, headed, watch, films })).catch(stopOnSetupError);
+  const results = await inParts(featuresOf(parity, contract)).catch(stopOnSetupError);
   if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
     for (const f of notGoneThrough(featuresOf(parity, null))) fail(f, 'form-flow', 'a form that is not connected yet, and no form-flow check goes through it: what does it tell the visitor at the end?');
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
-    await inTurn(() => otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films }));
+    await otherHosts({ turn: inTurn, origin, live, watch, state, parity, contract, results, authHeader, headed, films });
     for (const r of results) { delete r.asked; delete r.mine; }
   }
+  note(parity?.features || [], results);
   const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const person = results.filter((r) => !r.pass && !r.owner && r.person).length; const failed = results.length - pass - owner - person;
   const features = featuresOf(parity, contract);
   const md = [

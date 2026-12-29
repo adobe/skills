@@ -30,6 +30,7 @@ import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from 
 import { brokenNotes } from './capture-broken.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
+import { brokenFeatures, featuresBeside } from './features-beside.mjs';
 import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
@@ -502,7 +503,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...openRepairs(s.rows).flatMap((l) => [l, '']),
+    ...openRepairs(s.rows).flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -1362,11 +1363,12 @@ async function checkNow(o) {
   for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), by: process.pid, why: undefined });
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
+  const features = { broken: [], origin: new URL(buildOf([...chosen.values()][0])).origin }; if (o.stage !== 'prototype') features.broken = await brokenFeatures(features.origin);
   const older = new Set(); // pages that passed and that a check of all pages would judge again
   const summarize = () => {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now();
-    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
   summarize(); const pages = [];
@@ -1501,6 +1503,11 @@ async function checkNow(o) {
   };
   const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind, late: again } = waiting(p.slug); return { slug: p.slug, home: isHome(p), kind, failed: Object.values(x.widths || {}).some((r) => !r.pass && !r.owed), at: x.at || '', opens: first.first.includes(p.slug), late: again }; }));
   order.forEach((slug, i) => turn.set(slug, i));
+  // the features, beside the pages: after the home page and those judged for the first time (features-beside.mjs). Not in a check of the home page beside another one
+  const seenOnce = new Map(order.map((slug) => { let done; const p = new Promise((ok) => { done = ok; }); return [slug, { p, done, first: isHome(chosen.get(slug)) || !Object.keys((readJson(pageFile(slug)) || {}).widths || {}).length }]; }));
+  const everyType = () => { const types = new Map(); for (const p of rosterOf(o, { gateAll, chosen: new Map(), more: false, all: false, pageFile }).open) types.set(p.type, types.get(p.type) || p.tried); return [...types.values()].every(Boolean); };
+  const homeSlug = ((readJson(o.state) || {}).pages || []).find((p) => p && p.slug && p.url && pathOf(p.url) === site)?.slug || order.find((slug) => isHome(chosen.get(slug)));
+  const featuresEnd = o.stage === 'prototype' || beside ? async () => [] : featuresBeside({ origin: features.origin, first: Promise.all([...seenOnce.values()].filter((x) => x.first).map((x) => x.p)), ready: () => !(late.get(features.origin) || new Map()).size && everyType(), home: homeSlug && pageFile(homeSlug), browsers: o.browsers, children, log: (step, more) => log(o, step, more) });
   const judgeAll = async (slug) => {
     const away = awayOf(slug); const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`) && !away.has(w)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
     if (held.has(slug)) await others;
@@ -1523,13 +1530,13 @@ async function checkNow(o) {
     const lost = () => todo.filter((w) => { const x = rowsOf.get(slug)[w]; return x && x.error && x.pct == null && lostPicture((readJson(join(tableDir(o, w), slug, 'eds.json')) || {}).error); });
     const shootAll = async () => { await shoot(todo); const once = lost(); if (!once.length) return; log(o, 'pictures lost', { slug, widths: once }); await shoot(once, o.browsers);
       for (const w of lost()) { const x = rowsOf.get(slug)[w]; const why = lostPicture(readJson(join(tableDir(o, w), slug, 'eds.json')).error); rowsOf.get(slug)[w] = { ...x, lost: why, error: `not judged: ${why}, twice, the second time alone on this machine. No round is used this time; if nothing of the page changes and the next check says it again, it counts: look for a script of the page that never ends` }; } };
-    await shootAll(); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
+    await shootAll(); const wait = await judge(slug, { prev, got }); seenOnce.get(slug).done(); if (!wait.length) return;
     // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
     await waitForLooks(out); const release = holdLooks(out); const moved = [];
     try { await Promise.all(wait.map((w) => lookLane(async () => { const file = readJson(pageFile(slug)) || { widths: {} }; if (!mayHelp(referenceOf(o, slug, w), file.widths[w], roundsOf(file))) { moved.push(w); return; } const changed = await look({ ...o, slug, width: w, visit: file.widths[w]?.tried !== 'kept' && (needsLook(referenceOf(o, slug, w), file.widths[w]) || oneMore(referenceOf(o, slug, w), roundsOf(file))) }); looked.push(changed); if (changed) moved.push(w); }))); } finally { release(); }
     await shoot(moved); await judge(slug, { prev, got, again: true });
   };
-  await Promise.all(order.map((slug) => judgeAll(slug).finally(() => { for (const w of o.widths) ended(slug, w); })));
+  await Promise.all(order.map((slug) => judgeAll(slug).finally(() => { seenOnce.get(slug).done(); for (const w of o.widths) ended(slug, w); })));
   if (looked.length) console.log(`looked again at the live page where a page still failed: ${looked.length} page × width, it had changed on ${looked.filter(Boolean).length}`);
   log(o, 'pictures');
 
@@ -1571,6 +1578,7 @@ async function checkNow(o) {
     for (const slug of changedSince(others.map(({ x }) => x), { gateAll, coverage: readJson(o.coverage) })) older.add(slug);
     for (const { p, x } of others) if (x.build !== buildOf(p)) older.add(p.slug);
   }
+  const featureLines = await featuresEnd(); if (o.stage !== 'prototype') features.broken = await brokenFeatures(features.origin);
   // 7. where the failing pictures differ: the comparison has found it already. Nothing is loaded after the last verdict, so the next check can start
   summarize();
   const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
@@ -1588,7 +1596,7 @@ async function checkNow(o) {
   const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? `Start ${FREEZE_JOB}: it uses the live page once more, then check` : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
-  const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); sayClosed();
+  const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); featureLines.forEach((l) => console.log(l)); sayClosed();
   if (older.size) console.log(`not checked with the code of now: ${some([...older])}. They passed before it changed: when these pages pass, one check without --only, before you finish`);
   if (o.stage !== 'prototype') { // published, or captured, while this check worked
     const more = pagesOf({ ...o, only: null }, gateAll).pages.map((p) => p.slug).filter((slug) => !chosen.has(slug) && !aside.some((a) => a.slug === slug) && !existsSync(pageFile(slug)) && !notFrozen(o, slug));

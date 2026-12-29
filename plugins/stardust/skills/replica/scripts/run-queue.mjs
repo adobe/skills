@@ -66,6 +66,8 @@ export async function withBrowser(fn, { slots = 3, dir = QUEUE, pollMs = 200, to
   const start = Date.now(); const s = (a, b) => Math.round((b - a) / 100) / 10;
   try { return await fn(); } finally { for (const f of places) drop(f); told({ waited: s(came, start), took: s(start, Date.now()) }); }
 }
+/** How many wait for a place now. */
+export const waiting = (dir = QUEUE) => { try { return readdirSync(dir).filter((f) => /^wait-\d+-\d+-\d+$/.test(f) && !gone(join(dir, f), Number(f.split('-')[2]))).length; } catch { return 0; } };
 /** At most `n` at once in this process, in order; `urgent` ones go before those that wait. */
 export function lanes(n) {
   let busy = 0; const q = [];
