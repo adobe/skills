@@ -4,11 +4,13 @@
  * designs.mjs: a place where the live page shows one of several designs. Pure: what settles it. Then check-once.mjs with a real Chrome: a card that changes by itself
  * on the live page fails when ours stands still or changes to something else, and passes when ours changes between the same designs. One that a button changes, and
  * one that never changes, are no fault. The live page changes the card only from its second load on, as if its first picture had held it.
- * Four that were taken for settled once: quotes on a white ground, a strip that never rests, the same list twice with one of them turning, a place that stands 300 px lower now.
+ * Four that were taken for settled once: quotes on a white ground, a strip that never rests, the same list twice with one of them turning, a place that stands 300 px lower now. And two that fade: no picture shows two designs at once.
  *   node test/designs.test.mjs
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { judgeOurs, stillReasons, unsettled } from '../designs.mjs';
 import { stackKeys } from '../page-file.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
@@ -39,13 +41,16 @@ const list = (words) => `<div class="list">${words.map((w, i) => `<div class="ca
 const quotes = `<div class="white">${list(['They did it well.', 'We would ask again.', 'Good from the start.'])}</div>`; const dot = '<script>const d = document.createElement("i"); d.className = "dot"; document.querySelector(".card.a").append(d); setInterval(() => { d.hidden = !d.hidden; }, 700);</script>';
 const runs = '<script>const once = setInterval(() => { clearInterval(once); const l = document.querySelector(".list"); [...l.children].forEach((e, i) => { let x = i * 328; setInterval(() => { l.style.overflow = "hidden"; e.style.visibility = "visible"; x = x < -328 ? x + 984 : x - 2; e.style.transform = `translateX(${x}px)`; }, 20); }); }, 3000);</script>';
 const twice = list(['Card of green', 'Card of blue', 'Card of red']).repeat(2); const second = turns.replace('querySelector(".list")', 'querySelectorAll(".list")[1]'); const one = list(['Card of green', 'Card of blue', 'Card of red']);
-const both = { quotes: [quotes, turns, dot], strip: [one, runs, ''], twice: [twice, second, turns], moved: [one, turns, ''] }; // [what stands there, what the live page does, what ours does at first]
+const slow = turns.replace('e.style.visibility = i === n ? "visible" : "hidden";', 'e.style.visibility = "visible"; e.style.opacity = i === n ? 1 : 0;'); // each fades into the next in 0.7 s
+const both = { quotes: [quotes, turns, dot], strip: [one, runs, ''], twice: [twice, second, turns], moved: [one, turns, ''],
+  fade: [`<div class="fade">${one}</div>`, slow, ''], words: [`<div class="white words">${list(['<b>One</b>', '<b>Two</b>', '<b>Six</b>'])}</div>`, turns, ''] }; // [what stands there, what the live page does, what ours does at first]
 const page = (p, side) => {
   const later = side === 'live' && (visits[p] = (visits[p] || 0) + 1) > 1; if (both[p]) { const [inner, live, mine] = both[p]; return body(p === 'moved' && later ? `<div class="notice">New today</div>${inner}` : inner, side === 'live' ? (later ? live : '') : better ? live : mine); }
   if (side === 'live') return cards(p === 'button' ? button : p !== 'quiet' && later ? turns : '');
   return p === 'self' ? cards(better ? turns : '') : p === 'other' ? cards(other) : p === 'button' ? cards(button) : '<main><h1>Cards</h1><div class="list"><div class="card a">Card of green</div></div><p>After it</p></main>';
 };
-const more = '.white .card.card{background:#fff;color:#222}.dot{position:absolute;left:100px;top:100px;width:14px;height:14px;background:#222}.dot[hidden]{display:none}.notice{height:300px;background:#eee}\n';
+const more = '.white .card.card{background:#fff;color:#222}.dot{position:absolute;left:100px;top:100px;width:14px;height:14px;background:#222}.dot[hidden]{display:none}.notice{height:300px;background:#eee}'
+  + '.fade .card{transition:opacity .7s}.words b{position:absolute;left:0;opacity:0;transition:opacity .7s;visibility:visible}.words .b b{left:100px}.words .c b{left:200px}.words .card:not([style*=hidden]) b{opacity:1}.words .card:not([style]):not(.a) b{opacity:0}\n';
 const t = await siteFixture('designs', { slugs: ['self', 'other', 'button', 'quiet', ...Object.keys(both)], css: css + more, body: page });
 if (!t) process.exit(failed ? 1 : 0);
 check('where no live picture says how it has to look, an entrance that is still running at the first look is no change; a change after it is, and so is what never rests', () => {
@@ -69,6 +74,11 @@ await t.check('the same list twice: each has its own answer, and the one that tu
   const q = seenAt('twice'); assert.deepEqual(q.map((x) => [x.key.slice(-8), Boolean(x.still)]), [['(1 of 2)', true], ['(2 of 2)', false]]); const r = t.record('twice').reasons.filter((x) => x.includes('designs stand')); assert.equal(r.length, 1, r.join('\n')); assert.ok(Number(/at 16,(\d+)/.exec(r[0])[1]) > 200, r[0]);
 });
 await t.check('a place that stands 300 px lower now is found again', () => { const [q] = seenAt('moved'); assert.equal(q.shots && q.shots.length, 3, JSON.stringify(q)); assert.match(t.record('moved').reasons.join('; '), /ours never changes there/); });
+await t.check('three designs that fade into each other in 0.7 s: three pictures, each of one design; also where only their words fade, less than 1 % of the place', () => {
+  const { PNG } = createRequire(import.meta.url)('pngjs'); const shots = (p) => seenAt(p)[0].shots.map((f) => PNG.sync.read(readFileSync(join(t.cwd, 'stardust/replica/gates/check/designs', f)))); const at = (g, x, y) => [...g.data.subarray((y * g.width + x) * 4, (y * g.width + x) * 4 + 3)].join();
+  assert.deepEqual(shots('fade').map((g) => at(g, 300, 150)).sort(), ['0,0,119', '0,119,0', '119,0,0']);
+  const inked = (g) => [0, 100, 200].map((x) => { for (let y = 0; y < 30; y += 1) for (let i = x; i < x + 60; i += 1) if (g.data[(y * g.width + i) * 4] < 250) return 1; return 0; }).join(''); assert.deepEqual(shots('words').map(inked).sort(), ['001', '010', '100']); assert.ok(seenAt('words')[0].most < 0.01);
+});
 better = true; const now = ['self', ...Object.keys(both)]; for (const p of now) t.put(`content/${p}.html`, `<main><div>${p}, it changes now</div></main>`); const again = await t.run('--only', now.join(','));
 await t.check('ours changes as the live page does: they pass', () => { for (const p of now) assert.ok(t.record(p).pass, `${p}: ${t.record(p).reasons.join('; ')}\n${again.out}`); });
 await t.end(); process.exitCode ||= failed ? 1 : 0;

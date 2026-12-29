@@ -58,9 +58,9 @@ export const drawnInPage = () => (window.__sdPlaces || []).map((l) => (l ? l.map
 
 let eyes = null; const tools = () => { if (!eyes) { const need = createRequire(import.meta.url); const pm = need('pixelmatch'); eyes = { PNG: need('pngjs').PNG, match: pm.default || pm }; } return eyes; };
 /** How much of two pictures of one place differs, 0 to 1; a pixel more or less at the edge is left out. */
-export function apart(a, b) {
+export function apart(a, b, threshold = 0.1) {
   const { PNG, match } = tools(); const width = Math.min(a.width, b.width); const height = Math.min(a.height, b.height); if (Math.abs(a.width - b.width) > 3 || Math.abs(a.height - b.height) > 3) return 1;
-  const cut = (p) => { if (p.width === width && p.height === height) return p; const o = new PNG({ width, height }); PNG.bitblt(p, o, 0, 0, width, height, 0, 0); return o; }; return match(cut(a).data, cut(b).data, null, width, height, { threshold: 0.1 }) / (width * height);
+  const cut = (p) => { if (p.width === width && p.height === height) return p; const o = new PNG({ width, height }); PNG.bitblt(p, o, 0, 0, width, height, 0, 0); return o; }; return match(cut(a).data, cut(b).data, null, width, height, { threshold }) / (width * height);
 }
 /** The smallest difference between two of these pictures: what makes one design another. */
 export const leastApart = (shots) => Math.min(...shots.flatMap((a, i) => shots.slice(i + 1).map((b) => apart(a, b))));
@@ -97,8 +97,10 @@ export async function watchLivePlaces(page, places, { alive, ms } = {}) {
   await watch(page, list, { live: true, alive, ms, gone: (p) => { r.get(p.key).lost = true; }, look: (p, pic, s, on) => {
     const x = r.get(p.key); const id = on ? on.join() : null; if (!x.first) { x.first = pic; x.on = id; }
     const differs = apart(x.first, pic); x.most = Math.max(x.most, differs); if (x.after === null && (differs > STILL || id !== x.on)) x.after = Math.max(1, s);
-    const rests = !x.last || apart(x.last, pic) <= STILL; if (!x.last || id !== x.id) x.since = Date.now(); x.last = pic; x.id = id;
-    const settled = rests || (on && on.length === 1 && Date.now() - x.since >= SETTLE_MS); // a design with moving parts never rests
+    // a picture of a design, not of one that fades into the next: exactly one is drawn, and the look before showed the very same (between two short texts a whole fade is less than
+    // STILL). One with moving parts never does that: it counts once it has been drawn alone for twice as long as a place takes to settle
+    const same = x.last && id === x.id; const rests = same && apart(x.last, pic, 0.02) <= SAME; if (!same) x.since = Date.now(); x.last = pic; x.id = id;
+    const settled = on ? on.length === 1 && (rests || Date.now() - x.since >= 2 * SETTLE_MS) : rests;
     if (settled && !(id !== null && x.drawn.has(id)) && x.shots.every((shot) => apart(shot, pic) > (id === null ? STILL : SAME))) { x.shots.push(pic); x.drawn.add(id); }
     return x.shots.length >= p.n;
   } });
