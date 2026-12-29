@@ -5,8 +5,8 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 9; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
-export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
+export const RULES = 10; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
 export const MORE = /\b(load|show|see|view) (more|all)\b|mehr (anzeigen|laden)|voir plus|ver más|mostra altro|toon meer/i;
@@ -131,6 +131,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     const away = (k) => { const v = q[k] - p[k]; return k === 'top' || k === 'bottom' ? Math.min(Math.abs(v), Math.abs(v - (now(b) - now(l)))) : Math.abs(v); }; // in height: on the page, or from its control
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };
+  const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
     const say = (what, detail = '', more = {}) => problems.push({ control: way, what, detail, ...more }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
@@ -161,6 +162,8 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
       if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
     }
+    // an arrow that takes a picture away and brings none leaves an empty place: a fault of the live page, not to be copied. A filter, and what closes, are no arrows
+    if (slider && !isDot(l) && !CLOSE.test(nameOf(l)) && d.gone.length && !d.appeared.length && !d.dx && !d.dy && !d.goes && !d.media.length && Math.abs(d.scroll) < 3 && (!e || e.none)) { note(EMPTIES, `it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')} and nothing comes in its place; here it stays`); return; }
     if (!e) { say('cannot be used', b.unused); return; }
     if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}${e.unclear ? `; here only what also moves by itself changed: ${told(e.unclear)}` : ''}`); return; }
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
@@ -182,8 +185,10 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
   const level = (Ls, Bs, way, near, over) => {
-    const { got } = pairs(Ls, Bs); Ls.forEach((l, i) => {
-      const n = problems.length; one(l, got.has(i) ? Bs[got.get(i)] : null, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near, over); if (!way.length && l.at === 'header') problems.slice(n).forEach((p) => { p.header = true; });
+    const { got } = pairs(Ls, Bs); const under = way.length ? [] : inner(Bs); Ls.forEach((l, i) => {
+      // seen on the live page only after another control was used, whichever that was: ours may have been recorded inside the one that opens it
+      const b = got.has(i) ? Bs[got.get(i)] : l.late && under.length && pairs([l], under).got.has(0) ? under[pairs([l], under).got.get(0)] : null;
+      const n = problems.length; one(l, b, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near, over); if (!way.length && l.at === 'header') problems.slice(n).forEach((p) => { p.header = true; });
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
@@ -196,10 +201,13 @@ export function compareActions(live, build, { place, eyes = null }) {
     const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
     const there = rows(mine.map(([l]) => l)); const here = rows(mine.map(([, b]) => b));
     if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
-    if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`); continue; } // what those bring is neither missing nor there: they are used again by the next check
     const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
-    const missing = said(there).filter((w) => !known.has(w)); if (missing.length > 1) { const other = new Set(said(there)); say('words missing', some(missing, 14), { of: missing, instead: said(here).filter((w) => !other.has(w)).length }); }
-    const have = addresses(here, B); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...have].filter((x) => !asked.has(x)).length });
+    const missing = said(there).filter((w) => !known.has(w)); const other = new Set(said(there));
+    // our page has the link, in a slide that our presses did not reach: the two sides may start on different slides
+    const have = new Set([...addresses(here, B), ...(build.links || []).map((x) => B(x.href))]); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x));
+    if (s.open && (missing.length > 1 || gone.length)) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`); continue; } // what those bring is neither missing nor there: they are used again by the next check
+    if (missing.length > 1) say('words missing', some(missing, 14), { of: missing, instead: said(here).filter((w) => !other.has(w)).length });
+    if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...have].filter((x) => !asked.has(x)).length });
   }
   return { problems, notes, compared };
 }
@@ -219,17 +227,17 @@ export function bothSay(first, second, secondLive) {
   const unused = new Set(); const walk = (list, way) => list.forEach((c) => { const w = [...way, nameOf(c).slice(0, 40)]; if (c.unused) unused.add(w.join(' › ')); walk(c.inside || [], w); }); walk(secondLive.controls, []);
   return first.filter((p) => stands(p) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
 }
-const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
+const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
 const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
 export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
-  const names = (list) => some(list.map((n) => `"${n.control.join(' › ')}"`), 20, ', '); const u = notes.filter((n) => n.what === UNCLEAR); const h = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.choice}`);
+  const names = (list) => some(list.map((n) => `"${n.control.join(' › ')}"`), 20, ', '); const u = notes.filter((n) => n.what === UNCLEAR); const e = notes.filter((n) => n.what === EMPTIES); const h = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.choice}`);
   const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
   return [...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
-    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
+    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {

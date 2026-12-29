@@ -303,6 +303,28 @@ await check('a slider whose dots ours had no time for: that is said and fails, a
   assert.deepEqual(judge(shows(1), none, open, shows(4), shows(5)), ['action "slider at 800" does nothing: 1 of its 5 dots', 'action "slider at 800" cannot be used: no time left for 1 of its 5 dots']);
   assert.match(judge(shows(1), none, none, none, shows(5)).join('\n'), /does nothing: 3 of its 5 dots\n[^\n]*words missing[^\n]*\n[^\n]*links missing/);
 });
+await check('an arrow that takes a picture away on the live page and brings none: ours need not, that is a note; an arrow that brings one, a filter, and what closes, have to', () => {
+  const arrow = (name, more) => c(name, { x: name === 'Next' ? 200 : 20, y: 800, did: did(more) }); const pic = { gone: [{ k: 'img', t: '', x: 1, y: 700, w: 300, h: 200 }] }; const none = { none: true };
+  const theirs = (prev) => [arrow('Previous', prev), arrow('Next', { appeared: [row('Two')] })]; const ours = (prev) => [arrow('Previous', prev), arrow('Next', { appeared: [row('Two')] })];
+  const r = compareActions(rec(theirs(pic)), rec(ours(none)), { place }); assert.deepEqual(r.problems, []); assert.match(tellNotes(r.notes).join('\n'), /^1 arrow\(s\) take a picture away on the live page and bring none, [^\n]*"Previous"$/);
+  assert.match(said(theirs({ ...pic, appeared: [row('One')] }), ours(none))[0].join(), /"Previous" does nothing/); assert.match(said(theirs(pic), [])[0].join('\n'), /"Next" missing/);
+  assert.match(said([c('Only sea', { did: did(pic) })], [c('Only sea', { did: did(none) })])[0].join(), /"Only sea" does nothing/); for (const name of ['Close', 'Cancel']) assert.match(said([c(name, { did: did(pic) })], [c(name, { did: did(none) })])[0].join(), new RegExp(`"${name}" does nothing`), name);
+});
+await check('a button "Cancel" closes: what comes back on the live page need not come back where it never went', () => {
+  const field = { gone: [row('Search for'), row('Submit')] }; assert.deepEqual(said([c('Cancel', { did: did({ ...field, appeared: [row('Visit our shop'), row('Home', { href: 'http://a/' })] }) })], [c('Cancel', { did: did(field) })])[0], []);
+});
+await check('a control seen on the live page only after another one was used: ours is found inside the one that opens it; one that is nowhere fails', () => {
+  const live1 = [c('Search', { did: did({ appeared: [row('Find')] }) }), c('Send', { x: 300, late: true, unused: UNUSED.form })]; const open = (inside) => [c('Search', { did: did({ appeared: [row('Find')] }), inside })];
+  assert.deepEqual(said(live1, open([c('Send', { x: 300, unused: UNUSED.form })]))[0], []); assert.match(said(live1, open([]))[0].join(), /"Send" missing/); assert.match(said([live1[0], { ...live1[1], late: undefined }], open([c('Send', { x: 300, unused: UNUSED.form })]))[0].join(), /"Send" missing/);
+});
+await check('a slider that starts on another slide here: a link of a slide our presses did not reach is on our page; one that is nowhere is missing', () => {
+  const arrow = (n) => c('Next', { x: 200, y: 800, did: did({ appeared: [row(`Bar ${n}`, { href: `http://a/${n}` })] }) }); const judge = (links) => compareActions(rec([arrow(1)]), rec([arrow(2)], { words: ['Bar 1'], links }), { place }).problems.map((p) => p.what);
+  assert.deepEqual(judge([{ t: 'Bar 1', href: 'http://b/1' }]), []); assert.deepEqual(judge([]), ['links missing']);
+});
+await check('dots ours had no time for, and nothing missing without them: no fault', () => {
+  const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`)] }) }); const open = { unused: UNUSED.time };
+  const judge = (words) => compareActions(rec([1, 2, 3].map((n) => dot(n, shows(n)))), rec([dot(1, shows(1)), dot(2, open), dot(3, open)], { words }), { place }).problems.map((p) => p.what); assert.deepEqual(judge(['Story 1 2 3']), []); assert.deepEqual(judge([]), ['cannot be used']);
+});
 await check('time: markers that lie under another or outside the map cost none; where the live page ran out of it, ours tries as many controls, in at most twice the time', async () => {
   const [whole, first, more, less] = await all([() => use('map', 360, 'many', { limitMs: 30000 }), () => use('map', 1440, 'many', { limitMs: 3500 }), () => use('map', 1440, 'many', { limitMs: 3500, tries: 1000, earlier: () => 'home' }), () => use('map', 1440, 'many', { limitMs: 3500, earlier: () => 'home' })]);
   assert.equal(whole.late, 0); assert.ok(whole.controls.filter((x) => x.unused === UNUSED.reach).length > 20 && whole.tries > 50, `${whole.tries} in ${whole.ms} ms`); assert.ok(first.late > 0 && first.tries > 0); assert.equal(less.tries, 0); assert.ok(more.tries > 0 && more.ms < 12000, `${more.tries} in ${more.ms} ms`);
