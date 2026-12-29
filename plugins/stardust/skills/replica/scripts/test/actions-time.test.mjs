@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
 import { UNUSED, compareActions, sayAction, tellNotes } from '../actions-compare.mjs';
-import { unusedOf, useActions } from '../actions-use.mjs';
+import { lateOf, unusedOf, useActions } from '../actions-use.mjs';
 import { TIME_UP, nothingLeft, roundsUsed, timesUp, widthResult, withActions } from '../check-once.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1500)}`); } };
@@ -59,5 +59,9 @@ await check('the first logo is the current one: on the live page its press moves
 });
 await check('a logo that is dead is found, the first one too', () => {
   assert.equal(deadOne.controls[0].did.sure, true); for (const l of [moves, calm]) assert.match(judge(l, deadOne).problems.join('\n'), /^action "(N|North logo)" does nothing[^\n]*$/); assert.match(judge(calm, deadOther).problems.join('\n'), /^action "(S|South logo)" does nothing[^\n]*$/);
+});
+await check('a logo that could not be pressed again after another one, for want of time: not judged, neither a fault nor a pass, and the next check uses the page once more', () => {
+  const short = structuredClone(calm); short.controls[0].did = { ...deadOne.controls[0].did, sure: undefined, untold: true }; const { problems: p, time } = judge(calm, short);
+  assert.equal(p.length, 1, p.join('\n')); assert.match(p[0], /not judged/); assert.deepEqual(time, [true]); assert.deepEqual([lateOf(short.controls), lateOf(calm.controls)], [1, 0]); assert.equal(calm.late, 0);
 });
 await browser.close(); console.log(failed ? `\nactions-time: ${failed} check(s) failed` : '\nactions-time: all checks passed'); process.exit(failed ? 1 : 0);

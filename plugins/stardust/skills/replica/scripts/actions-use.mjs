@@ -229,10 +229,12 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: unusedOf(tried, UNUSED.time), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
+    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
   };
 }
 const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+/** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
+export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */
 export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused === why) + unusedOf(c.inside || [], why), 0);
 
