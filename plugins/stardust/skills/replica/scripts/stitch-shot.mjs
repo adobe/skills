@@ -225,7 +225,7 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --still           with --build --settle only, a page of ours: take the picture as soon as the page is still instead of
                     after fixed pauses. Still = no open request of the page, no change of its elements for a moment, no
                     block loading, no announced timer up to 12 s (one that sets itself again and again counts until nothing
-                    else happened for 3 s), no running transition, fonts loaded. It scrolls in larger steps, after the
+                    else happened for 3 s), no running transition, fonts loaded. It scrolls in the same steps, only faster, after the
                     timers up to 1.5 s the page set at its top. A page that does not get still is captured after today's
                     pauses, never later. The live side keeps its pauses.
   --timeout <ms>    goto timeout (default 60000)
@@ -1228,8 +1228,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
       const scrollTo = (to) => page.evaluate((y) => { window.scrollTo(0, y); return document.body.scrollHeight; }, to);
-      if (opts.still) for (let y = 0; y <= await scrollTo(y); y += Math.min(600, opts.vh)) { await frames(page); await page.evaluate(followStep).catch(() => {}); alive(); } // every part is drawn on screen once; what that starts is waited for below
-      else for (let y = 0; y <= await scrollTo(y); y += 300) { await loadedStep(page, requests, { min: 80, max: 220 }); await page.evaluate(followStep).catch(() => {}); alive(); }
+      // the same steps on both sides: what changes each time it comes into view has then changed equally often, and larger steps can pass a part without it
+      // being in view far enough. --still waits for two frames a step only: every part is drawn on screen once, and what that starts is waited for below
+      for (let y = 0; y <= await scrollTo(y); y += 300) { if (opts.still) await frames(page); else await loadedStep(page, requests, { min: 80, max: 220 }); await page.evaluate(followStep).catch(() => {}); alive(); }
       // --still: at most until the moment the fixed pauses would have ended: load wait, sweep window (not on a local address), scroll and 3 s
       const height = opts.still ? await page.evaluate(() => document.body.scrollHeight) : 0;
       await pause(opts.still ? Math.max(3000, loaded + opts.wait + (isLiveHttpUrl(url) && !opts.noDismiss ? SWEEP_MS : 0) + Math.ceil(height / 300) * 220 + 3000 - Date.now()) : 3000, { timers: true });

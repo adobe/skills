@@ -10,7 +10,7 @@
  * Not seen: what a script moves by hand, what is in a shadow root, a stretch under FAR px. An element of the live page that is not found on ours says
  * nothing here: that is for the checks of text and picture.
  */
-export const FAR = 1200; // px of scrolling it must last on the live page: two steps of 600 px on ours, whatever its first step is
+export const FAR = 1200; // px of scrolling it must last on the live page; half of that is enough on ours
 const STEP = 600;
 
 /** Runs IN THE PAGE at every step of the scroll: how long has each sticky or fixed element been at the same place in the window? */
@@ -74,7 +74,7 @@ export function onlyOurs(live, ours) {
   const l = (live || {}).follows; if (!l || !(ours || {}).follows) return null; const place = (a, b) => Math.abs(a.top - b.top) <= 40 && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) >= 0.5 * Math.min(a.w, b.w);
   const own = ours.follows.filter((f) => f.to - f.from >= FAR + STEP && !l.some((x) => (x.text && x.text === f.text) || place(x, f))); return own.length ? `${own.slice(0, 3).map((f) => `${f.name} follows the reader from y ${f.from} to ${f.to}`).join('; ')}: on the live page nothing does there, look whether it should` : null;
 }
-/** What our capture asks of the page: half as long is enough, its steps are longer. */
+/** What our capture asks of the page: half as long is enough. */
 export const OURS_FAR = STEP;
 /** The line of a page for that, once. Pure. */
 export const followRepairs = (widths = {}) => Object.values(widths).map((x) => x.follows).filter(Boolean).slice(0, 1);

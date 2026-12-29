@@ -854,6 +854,8 @@ if (pwProbe.status !== 0) {
   pages['/question'] = hero("let n = 0; const go = () => { n += 1; if (n > 1) { next(); alert('Still here?'); } setTimeout(go, 3000); }; setTimeout(go, 3000);");
   // a slider on a page that moves as a whole a moment after it is back at the top
   pages['/shifts'] = hero("const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000); let far = false; addEventListener('scroll', () => { if (scrollY > 300) far = true; else if (far && scrollY === 0) setTimeout(() => { document.body.style.paddingTop = '40px'; }, 700); });");
+  // blocks at every height that turn at once when three quarters of them are in view, and then every 2.5 s: how often each was passed is its colour
+  pages['/in-view'] = html('In view', `<style>.turn{height:320px;margin-bottom:97px}</style>${'<div class="turn"></div>'.repeat(14)}<script>const S = ${JSON.stringify(SLIDES)}; document.querySelectorAll('.turn').forEach((e) => { let i = 0; let t; const next = () => { i = (i + 1) % S.length; e.style.background = S[i]; }; e.style.background = S[0]; new IntersectionObserver((l) => { clearInterval(t); if (l[0].intersectionRatio < 0.75) return; next(); t = setInterval(next, 2500); }, { threshold: 0.75 }).observe(e); });</script>`);
   const asked = {};
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
   const server = createServer((req, res) => {
@@ -957,6 +959,10 @@ if (pwProbe.status !== 0) {
     await check('e2e: a slider is found on a page that moves once as a whole when it is back at the top', () => { assert.equal(shifts.status, 0, shifts.stderr); assert.equal(asked['/shifts'], 2); assert.equal(shifts.cap.timers.turns[0].every, 3000); });
     await check('e2e: a chain that leaves the page or asks a question is let alone', () => {
       for (const [r, at] of [[leaves, '/leaves'], [question, '/question']]) { assert.equal(r.status, 0, r.stderr); assert.equal(asked[at], 1, at); assert.deepEqual(r.cap.timers.turns, [], at); assert.equal(hex(r.out, 400, 150), SLIDES[0], at); }
+    });
+    const [there, here] = await Promise.all([stitch('/in-view', 'in-view-live', [...hold, '--settle']), stitch('/in-view', 'in-view-ours', [...hold, '--settle', '--build', '--still'])]);
+    await check('e2e: what changes each time it comes into view has changed equally often on both sides', () => {
+      for (const r of [there, here]) assert.equal(r.status, 0, r.stderr); const seen = (r) => Array.from({ length: 14 }, (_, i) => SLIDES.indexOf(hex(r.out, 400, 160 + 417 * i))); const [a, b] = [seen(there), seen(here)]; assert.ok(a.every((x) => x > 0), a.join()); assert.deepEqual(b, a);
     });
     await check('e2e --hold-timers: content that arrives through one-shot timeouts of 2.5 s (two, armed together) and 3 s still renders — nothing held', () => {
       assert.equal(lateHeld.status, 0, lateHeld.stderr + lateHeld.stdout);
