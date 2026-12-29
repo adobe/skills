@@ -21,7 +21,7 @@
  *   node json-query.mjs <file.json> --path elements             # array → table; object → shape
  *       [--match <key>=<regex>]…   keep items whose key (dotted) matches; `!=` to exclude
  *       [--fields <a,b.c,d>]       columns (default: the first 6 scalar keys of the first item)
- *       [--max <n>=40]             rows shown; [--width <n>=48] cell width (cut cells end in …,
+ *       [--max <n>=40]             rows shown, lines of a shape; [--width <n>=48] cell width (cut cells end in …,
  *                                  and one footer counts them)
  *       [--tsv]                    machine-readable: every matching record as one line, the fields
  *                                  tab-separated and WHOLE (no cut, no padding, --max not applied);
@@ -145,9 +145,12 @@ export function keyUnion(items) {
   return [...counts.entries()].sort((a, b) => b[1].n - a[1].n).map(([k, c]) => `${k}: ${c.n}× ${c.type}`);
 }
 
+/** An object can be a ledger with a thousand keys: the first `max` lines, and how many are left out. */
+const capped = (lines, max) => [...lines.slice(0, max), ...(lines.length > max ? [`… ${lines.length - max} more lines — --path to one key, or raise --max`] : [])].join('\n');
+
 function view(root, o) {
   const target = getPath(root, o.path);
-  if (target === undefined) { console.error(`json-query: nothing at path "${o.path}" — root shape:\n${shape(root, { depth: 1 }).join('\n')}`); return 2; }
+  if (target === undefined) { console.error(`json-query: nothing at path "${o.path}" — root shape:\n${capped(shape(root, { depth: 1 }), o.max)}`); return 2; }
   const where = o.path ? `${o.file} → ${o.path}` : o.file;
   if (Array.isArray(target)) {
     const items = o.filters.length ? target.filter((it) => matches(it, o.filters)) : target;
@@ -167,7 +170,7 @@ function view(root, o) {
     return 0;
   }
   if (o.tsv) { console.log(tsv([target], o.fields.length ? o.fields : defaultFields([target]), { header: o.header }).join('\n')); return 0; }
-  if (isObj(target)) { console.log(`${where}: object{${Object.keys(target).length}}`); console.log(shape(target, { depth: o.depth }).slice(0, 200).join('\n')); return 0; }
+  if (isObj(target)) { console.log(`${where}: object{${Object.keys(target).length}}`); console.log(capped(shape(target, { depth: o.depth }), o.max)); return 0; }
   if (typeof target === 'string') { console.log(`${where}: string(${target.length}), whole value follows`); console.log(target); return 0; }
   console.log(`${where}: ${typeOf(target)}`);
   return 0;

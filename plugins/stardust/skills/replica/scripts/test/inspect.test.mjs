@@ -216,6 +216,10 @@ check('css-rules: --media / --decl / --max without a value, or followed by anoth
   }
   assert.equal(run('css-rules.mjs', css, 'cmp-teaser__title', '--media', '1024', '--count').code, 0, 'a real value still parses');
 });
+check('json-query: an object with a thousand keys shows 40 lines of them and says how many more, for a wrong path too', () => {
+  const f = join(dir, 'ledger.json'); writeFileSync(f, JSON.stringify(Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`https://a.site/${i}`, { n: i }]))));
+  for (const args of [[], ['--path', 'pages']]) { const r = run('json-query.mjs', f, ...args); assert.equal(r.code, args.length ? 2 : 0); const said = r.out + r.err; assert.ok(said.length < 4000, String(said.length)); assert.match(said, /… 9\d\d more lines/); }
+});
 check('json-query: --path / --match / --fields / --max / --width / --depth without a value, or followed by another --flag, exit 125 naming the flag', () => {
   for (const [flag, ...tail] of [['--path'], ['--match'], ['--fields'], ['--max'], ['--width'], ['--depth'], ['--path', '--keys'], ['--fields', '--tsv'], ['--max', '--path', 'elements'], ['--depth', '--count']]) {
     const r = run('json-query.mjs', json, flag, ...tail);
