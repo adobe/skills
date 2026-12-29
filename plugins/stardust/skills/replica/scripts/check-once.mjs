@@ -35,7 +35,7 @@ import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
-import { brokenFeatures, featuresBeside } from './features-beside.mjs';
+import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
 import { frameLine } from './page-file.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
@@ -529,7 +529,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...openRepairs(s.rows).flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
+    ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -1456,12 +1456,12 @@ async function checkNow(o) {
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
   let unfinished = `NOT FINISHED: this check still runs (process ${process.pid})`;
-  const features = { broken: [], origin: new URL(buildOf([...chosen.values()][0])).origin }; if (o.stage !== 'prototype') features.broken = await brokenFeatures(features.origin);
+  const features = { broken: [], repairs: [], origin: new URL(buildOf([...chosen.values()][0])).origin }; const readFeatures = async () => { if (o.stage === 'prototype') return; features.broken = await brokenFeatures(features.origin); features.repairs = await featureRepairs(); }; await readFeatures();
   const older = new Set(); // pages that passed and that a check of all pages would judge again
   const summarize = () => {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now(); const busy = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).some((f) => { const p = readJson(join(out, 'pages', f)); return !!p && !!p.pending && !!p.by && p.by !== process.pid && alive(p.by); });
-    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(features.repairs.length ? { featureRepairs: features.repairs } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
   summarize(); const pages = [];
@@ -1676,7 +1676,7 @@ async function checkNow(o) {
     for (const { p, x } of others) if (x.build !== buildOf(p)) older.add(p.slug);
   }
   // of the whole site, not of this check
-  const openPages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.slug && p.url && !p.duplicateOf).filter((p) => { const x = readJson(pageFile(p.slug)); return !x || !pageRow(x).pass; }).length; const featureLines = await featuresEnd(openPages); if (o.stage !== 'prototype') features.broken = await brokenFeatures(features.origin);
+  const openPages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.slug && p.url && !p.duplicateOf).filter((p) => { const x = readJson(pageFile(p.slug)); return !x || !pageRow(x).pass; }).length; const featureLines = await featuresEnd(openPages); await readFeatures();
   // 7. where the failing pictures differ: the comparison has found it already. Nothing is loaded after the last verdict, so the next check can start
   summarize();
   const uses = [...used.values()].filter((u) => u.ok).length; const lostOnes = pages.filter((r) => r.lost); const flagged = pages.filter((r) => !r.pass && !r.owed && !r.lost); const owing = pages.filter((r) => r.owed); const silent = pages.map((r) => ({ slug: r.slug, ws: unrecorded(o, r.slug) })).filter((x) => x.ws.length); const passing = pages.length - flagged.length - owing.length - lostOnes.length; const places = pickDetails(flagged, Infinity).map((d) => whereItDiffers(o, d));
@@ -1698,7 +1698,7 @@ async function checkNow(o) {
   if (o.stage !== 'prototype') { const own = (slug) => Object.keys((chosen.has(slug) && inputs(chosen.get(slug)).blocks) || {}).filter((b) => !/^(header|footer|fragment)$/.test(b)); const tall = heightsAnyway(pages, own); tall.slice(0, 3).forEach((l) => console.log(`while you repair it: ${l} than on the live page. Fails nothing, needs no check of its own`)); if (tall.length > 3) console.log(`… and ${tall.length - 3} more such pages in ${join(out, 'summary.md')}`); }
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
-  const mend = [...openRepairs(pages), ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
+  const mend = [...openRepairs(pages), ...features.repairs, ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
   if (o.stage !== 'prototype' && !byHand && wasSaid()) console.log(handNow());
   const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? `Start ${FREEZE_JOB}: it uses the live page once more, then check` : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);

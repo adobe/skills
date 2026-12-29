@@ -11,6 +11,7 @@ import { buildDigest } from './lib.mjs';
 
 export const USED = 'stardust/qa/features-used.json';
 export const PARITY = 'stardust/dynamics/parity.json';
+export const REPORT = 'stardust/qa/dynamics-report.json';
 const read = (f, or) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return or; } };
 /** One entry of the list on one host: another check, address or host makes it new. */
 export const keyOf = (f, origin) => createHash('sha256').update(JSON.stringify([origin, f])).digest('hex').slice(0, 16);
@@ -45,6 +46,14 @@ export function featuresNow(origin, code = codeNow()) {
 }
 /** One feature that does not work, in a line. Pure. */
 export const sayBroken = (u) => `${u.feature}: ${u.why.join('; ').replace(/\s+/g, ' ').slice(0, 300)}${u.outside ? ' (its service may refuse our address: dynamics-check.mjs without --open tells, do not wait for the end with it)' : ''}${u.fails >= FAILS ? ' (used twice, not again before something changes here. Repaired elsewhere, an index or a sheet? dynamics-check.mjs --open --again)' : ''}`;
+
+/**
+ * What the last full replay found of ours to repair and fails nothing (a widget without a link for the day its service gives nothing), by feature, until a replay no longer finds it: only a
+ * full replay asks (dynamics-check.mjs without --open, close-run.mjs). After a change it may be repaired already, and the line says so. Pure. → lines
+ */
+export const repairsOf = (report, list, code) => (report?.results || []).filter((r) => r.repair && (list || []).some((f) => !out(f) && idOf(f) === String(r.id || r.feature)))
+  .map((r) => `${r.feature}: ${r.detail}${report._provenance?.code === code ? '' : ` (found at ${String(report._provenance?.writtenAt || '').slice(11, 16) || 'another time'}, the build has changed since. Repaired already? Then leave it: close-run.mjs asks again)`}`);
+export const repairsNow = (code = codeNow()) => repairsOf(read(REPORT, null), read(PARITY, null)?.features, code);
 
 const KINDS = { forms: /<form\b/i, 'films or frames': /<(video|iframe)\b/i, 'controls that open or switch something': /\saria-(expanded|haspopup)=|\srole=["']?tab\b|<(button|select|details)\b/i };
 /** What the capture shows of dynamic features, so that nobody calls a site without any that has some: what dynamics-detect found (its tags aside), and the saved pages. → lines */

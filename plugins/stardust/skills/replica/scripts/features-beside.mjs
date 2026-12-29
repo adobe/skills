@@ -27,6 +27,8 @@ export const besideLines = ({ broken, never }, say, pagesOpen) => { const head =
 
 /** What of the features does not work, for the summary. */
 export async function brokenFeatures(origin) { if (!DYNAMICS) return []; const u = await import(join(DYNAMICS, 'used.mjs')); return u.featuresNow(origin).broken.map(u.sayBroken); }
+/** What of the features is ours to repair and fails nothing, as the last full replay found it. */
+export async function featureRepairs() { if (!DYNAMICS) return []; const u = await import(join(DYNAMICS, 'used.mjs')); return u.repairsNow ? u.repairsNow().map((l) => `REPAIR ${l}`) : []; }
 
 /**
  * Starts when `first` is done, if `ready()`: every type has a page on the host and the host serves the code that is here. → end(): waits for them, not for

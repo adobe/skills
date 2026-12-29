@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
 import { heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { repairsOf } from '../../../dynamics/scripts/used.mjs';
 import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
 
@@ -301,6 +302,13 @@ check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));
+});
+check('what the features have to repair stands with the rest until a full replay no longer finds it; after a change the line says it may be done', () => {
+  const f = [{ id: 'finder', feature: 'Finder' }, { id: 'gone', feature: 'Gone', status: 'decided-out: x' }]; const row = (id, more) => ({ id, feature: id, type: 'link-without-data', pass: true, repair: true, detail: 'shows no link', ...more });
+  const report = { _provenance: { code: 'c1', writtenAt: '2026-01-02T03:04:05Z' }, results: [row('finder', { feature: 'Finder' }), row('gone'), row('other'), { id: 'finder', feature: 'Finder', pass: false, detail: 'broken' }] };
+  assert.deepEqual(repairsOf(report, f, 'c1'), ['Finder: shows no link']); assert.match(repairsOf(report, f, 'c2')[0], /^Finder: shows no link \(found at 03:04, the build has changed since\. Repaired already\?/);
+  assert.deepEqual([repairsOf(null, f, 'c1'), repairsOf(report, null, 'c1'), repairsOf({ results: [] }, f, 'c1')], [[], [], []]);
+  const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 1, pass: 1 }, rows: [{ slug: 'p', pass: true, reasons: [], widths: {} }], featureRepairs: ['REPAIR Finder: shows no link'] }); assert.match(md, /^REPAIR Finder: shows no link$/m); assert.match(md, /^# Quick check: 1 of 1 pages pass$/m, 'no reason to fail');
 });
 check('a frozen reference is reused by the prototype stage; the crawl screenshot never decides', () => {
   const g = mkdtempSync(join(tmpdir(), 'check-once-seed-')); const from = join(g, 'all-768', 'p'); mkdirSync(from, { recursive: true });
