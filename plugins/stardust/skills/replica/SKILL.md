@@ -120,6 +120,8 @@ Let a running check end: collect what it names, repair it all, publish once. Sto
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
 On a site with several designs build the home page's first and nothing of the others: then the home page, publish it, check it.
 All else comes after that or beside it.
+As soon as the first page of every type is published, write the feature list while a page check runs; use the features
+after it, and once more after the last change.
 Helpers (agents that build beside you) are fine where many page types have little in common. The first gets the home page as
 soon as its design stands, the others start when theirs does; each when the page file of its first page is there
 (`page-file.mjs`, right after that page's freeze), and it gets the others as they come. Give it these files, a long one to

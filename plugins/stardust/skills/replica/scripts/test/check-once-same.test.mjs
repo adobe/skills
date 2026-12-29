@@ -18,15 +18,15 @@ if (!modules) { console.log('skip  check-once same (playwright or pixelmatch not
 
 const cwd = mkdtempSync(join(tmpdir(), 'check-once-same-')); let failed = 0; const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
 const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); };
-const text = { plain: 'A page without anything special', quote: 'A page with a quote', worse: 'A page that is built wrong' }; const slugs = Object.keys(text); let wrong = 0;
-const doc = (slug, h, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${h}/${slug}"><link rel="stylesheet" href="/styles/styles.css"><script nonce="${Math.random()}"></script></head><body><main><section><p>${text[slug]}</p></section><section><p${slug === 'quote' ? ' class="quote"' : ''}>Second part</p></section>${more}</main></body></html>`;
+const text = { plain: 'A page without anything special', quote: 'A page with a quote', worse: 'A page that is built wrong' }; const slugs = Object.keys(text); let wrong = 0; let marks = null; // the host whose menu says where the visitor is
+const doc = (slug, h, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${h}/${slug}"><link rel="stylesheet" href="/styles/styles.css"><script nonce="${Math.random()}"></script></head><body><header><a href="/${slug}"${h === marks && slug === 'quote' ? ' aria-current="page"' : ''}>Menu</a></header><main><section><p>${text[slug]}</p></section><section><p${slug === 'quote' ? ' class="quote"' : ''}>Second part</p></section>${more}</main></body></html>`;
 // what a host serves: the live site its own styles, a build the project's file unless told otherwise
 const serve = (css, more = () => '') => new Promise((ok) => {
   const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(css()); return; } r.setHeader('content-type', 'text/html'); if (!text[p]) { r.statusCode = 404; r.end('none'); return; } if (modified) r.setHeader('last-modified', modified.toUTCString()); r.end(doc(p, q.headers.host, more(p))); });
   srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
 });
 const mine = () => readFileSync(join(cwd, 'styles/styles.css')); const bad = (p) => (p === 'worse' ? `<section style="height:${300 + wrong}px"><p>Too much</p></section>` : '');
-const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); const old = await serve(() => CSS, bad);
+const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); const old = await serve(() => CSS, bad); marks = live.host.slice(7);
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 1500)}`); } };
 const run = (h, ...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...(h ? ['--eds-host', h.host, '--no-detail'] : ['freeze']), '--widths', '768', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
 const record = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/check/pages/${slug}.json`), 'utf8')).widths[768]; const at = (...s) => s.map((x) => record(x).measuredAt); const two = ['--only', 'plain,quote'];
@@ -36,10 +36,10 @@ try {
   put('styles/styles.css', CSS); put('blocks/none/none.css', ''); rmSync(join(cwd, 'blocks/none/none.css')); for (const p of slugs) put(`content/${p}.html`, `<main><div>${p}</div></main>`);
   put('stardust/state.json', JSON.stringify({ site: { originUrl: live.host }, pages: slugs.map((slug) => ({ slug, url: `${live.host}/${slug}`, title: slug, type: 'page', status: 'extracted' })) }));
   put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${live.host}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${page.host}/${slug}` } })) }));
-  let r = await run(null); assert.equal(r.code, 0, r.out); r = await run(page, ...two); assert.equal(r.code, 0, r.out); let was = at('plain', 'quote'); assert.ok(was.every(Boolean), 'both passes are recorded');
+  let r = await run(null); assert.equal(r.code, 0, r.out); r = await run(page, ...two); assert.equal(r.code, 0, r.out); let was = at('plain', 'quote'); assert.ok(was.every(Boolean), 'both passes are recorded'); const MENU = /REPAIR quote — menu: .*\("Menu"\), ours does not/; assert.match(r.out, MENU);
   await check('a new rule that touches no page: both pictures stand, both pages are read', async () => {
     put('styles/styles.css', `${CSS}.table td{padding:4px}\n`); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw exactly what passed/, r.out); assert.match(r.out, /\(2 page loads, 0 reused\)/); assert.deepEqual(at('plain', 'quote'), was);
-    r = await run(page, ...two); assert.match(r.out, /\(0 page loads, 2 reused\)/, r.out);
+    r = await run(page, ...two); assert.match(r.out, /\(0 page loads, 2 reused\)/, r.out); assert.match(r.out, MENU, 'still named when nothing is read again');
   });
   await check('a record from a check that read the pages another way is no pass: that page is judged again, the other is not', async () => {
     const f = join(cwd, 'stardust/replica/gates/check/pages/plain.json'); const x = JSON.parse(readFileSync(f, 'utf8')); assert.match(x.widths[768].look, /-held-2000-seen-drawn$/); x.widths[768].look = x.widths[768].look.replace(/-held-2000-seen-drawn$/, ''); writeFileSync(f, JSON.stringify(x));

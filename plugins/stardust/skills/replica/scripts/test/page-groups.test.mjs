@@ -9,7 +9,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { facts, features, text } from '../page-groups.mjs';
+import { facts, features, partsOf, shared, text } from '../page-groups.mjs';
+import { parseHTML } from '../../../spec/scripts/lib.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'page-groups.mjs');
 let failed = 0;
@@ -42,11 +43,20 @@ check('a list that is too long is shortened, and still names the pages to build'
   const many = Array.from({ length: 60 }, (_, i) => [`p-${i}`, article([...'abcdefghijkl'].map((c, k) => (i >= k * 5 && i < k * 5 + 2 + (k % 4) ? `<div class="part-${c}">t</div>` : '')).join(''))]).concat(Array.from({ length: 60 }, (_, i) => [`q-${i}`, product()]));
   const r = facts(read(many)); const full = text(r, 1e9); const short = text(r, Math.round(full.length * 0.8)); assert.ok(short.length <= full.length * 0.8, `${short.length} of ${full.length}`); assert.match(short, /## Build these \d+ pages first/);
 });
+const band = '<div class="signup"><h2>Be the first to know</h2><p>Sign up for all the news</p></div>'; const parts = (list) => list.map(([name, h]) => ({ name, parts: partsOf(parseHTML(h)) }));
+check('a part with the same words on nearly every page is named once, with the pages that lack it', () => {
+  const l = shared(parts(Array.from({ length: 10 }, (_, i) => [`p-${i}`, article(`<p>Own text of page ${i}</p>${i === 7 ? '' : i === 8 ? `<div class="wide">${band}<p>and one more</p></div>` : band}`)])));
+  assert.deepEqual(l, [{ words: 'Be the first to know Sign up for all the news', name: '.signup', n: 9, lack: ['p-7'] }]);
+});
+check('header, footer, consent, pop-ups and jump links are not named, a wrapper of the whole page is no pop-up; few pages say nothing', () => {
+  const words = '<p>The same words here</p>'; const all = `<div class="dialog-canvas"><a class="jump" href="#main">Skip to main content</a><header>${words}</header><div class="site-footer">${words}</div><div class="cookie-bar">${words}</div><div role="dialog">${words}</div><main><h1>A</h1>${band}</main></div>`;
+  const l = (n) => shared(parts(Array.from({ length: n }, (_, i) => [`p-${i}`, all]))); assert.deepEqual(l(6).map((x) => x.name), ['.signup']); assert.deepEqual(l(4), []);
+});
 check('the command writes the list and the JSON; a missing folder and --help', () => {
   const d = mkdtempSync(join(tmpdir(), 'groups-')); try {
     mkdirSync(join(d, 'stardust', 'current', 'pages'), { recursive: true }); for (const [n, h] of site()) writeFileSync(join(d, 'stardust', 'current', 'pages', `${n}.html`), h);
     const run = (...a) => spawnSync(process.execPath, [SCRIPT, ...a], { cwd: d, encoding: 'utf8' });
-    const r = run('--out', 'g.md', '--json', 'g.json'); assert.equal(r.status, 0, r.stderr); assert.match(readFileSync(join(d, 'g.md'), 'utf8'), /17 pages: 2 groups built alike, 1 pages in no group/); assert.equal(JSON.parse(readFileSync(join(d, 'g.json'), 'utf8')).pages, 17);
+    const r = run('--out', 'g.md', '--json', 'g.json'); assert.equal(r.status, 0, r.stderr); assert.match(readFileSync(join(d, 'g.md'), 'utf8'), /17 pages: 2 groups built alike, 1 pages in no group/); assert.doesNotMatch(readFileSync(join(d, 'g.md'), 'utf8'), /On nearly every page/); assert.equal(JSON.parse(readFileSync(join(d, 'g.json'), 'utf8')).pages, 17);
     assert.equal(run('nowhere').status, 1); const h = run('--help'); assert.equal(h.status, 0); assert.match(h.stdout, /Usage: node page-groups/);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
