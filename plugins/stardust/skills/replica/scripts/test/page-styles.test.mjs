@@ -55,6 +55,14 @@ check('hover on the element and on one around it, ::before, and what only a hove
   assert.match(line(out, 'div @ 100,200'), /inset 0;.*\{ hovered around it: opacity 0 \}/); assert.match(line(out, 'Read on'), /\(not seen at rest\) \{ opacity 0 \} \{ hovered around it: opacity 1 \}/);
 });
 check('values a browser does not take, and values that change nothing, are left out; the good one before a bad one stands', () => { const l = line(run('bread', 'div.sf-Grid').out, '3× a @'); assert.ok(!/null|nonsense|min-|border 0|color/.test(l), l); assert.match(l, /border-radius 4px/); });
+check('the page file names the ring the source draws for the keyboard, and the links that open a new tab', () => {
+  freeze('keys', `<html><head><style>:root{--ring:#123456} a:hover{color:red} a:focus-visible,button:focus{outline:none;box-shadow:0 0 0 2px var(--ring)} nav:focus a{color:blue} .dark a:focus{--ring:#fff} .own:focus-within{color:green} .mute:focus{outline:0}
+    </style></head><body><nav><a href="/a">First</a><a href="https://maps.example/x" target="_blank">Map</a></nav><div class="dark"><a href="/b">Light</a></div><button>Send</button><input class="mute"><select class="own"></select><a href="/off" off>Never</a></body></html>`);
+  const r = spawnSync(process.execPath, [SCRIPT, 'keys', '--all', '--widths', '360,768,1440'], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); const text = readFileSync(join(dir, 'stardust/replica/page-files/keys.md'), 'utf8'); const l = text.split('## Keyboard focus')[1].split('\n\n')[0].split('\n').filter((x) => x.startsWith('- '));
+  assert.deepEqual(l, ['- 3 controls (a "First", a "Map", button "Send"): box-shadow 0 0 0 2px #123456; no ring of the browser', '- 1 control (a "Light"): box-shadow 0 0 0 2px #fff; no ring of the browser',
+    '- 1 control (input.mute): no ring of the browser and nothing else: a script may draw one, look at the live page', '- 1 control (select.own): color green; the browser\'s own ring'], text);
+  assert.match(text, /→ https:\/\/maps\.example\/x NEW TAB /); assert.ok(!/→ \/a NEW/.test(text));
+});
 check('no selector, class, comment, custom property or other name of the source', () => {
   const { out } = run('bread', '1'); const said = out.split('\n').slice(3).join('\n').split('\nNot here:')[0]; assert.ok(said.length > 300, said); assert.ok(!/sf-|--\w|secret|\/\*|var\(|cdn\.|[.#][a-z]+ \{|\?w=/i.test(said.replace(/veil\.png/g, '')), said); assert.match(said, /url\(veil\.png\)/); assert.match(said, /runs by itself 3s infinite/);
 });

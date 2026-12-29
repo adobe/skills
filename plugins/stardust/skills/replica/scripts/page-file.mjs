@@ -82,6 +82,7 @@ export function align(a, b) {
   }
   return pairs.sort((x, y) => x[0] - y[0]);
 }
+const goesTo = (a) => ` → ${a.href}${/^_blank$/i.test(a.target || '') ? ' NEW TAB' : ''}`;
 const keyOf = (e) => `${e.tag}|${e.own}|${e.role === 'image' ? e.attrs.alt || '' : ''}`;
 /** The elements of all sides as one list in page order: [{ at: [element | null per side] }]. */
 export function unite(sides) {
@@ -157,7 +158,7 @@ export function stackKeys(side) {
   return list.map(({ names, ...p }) => ({ ...p, of: count[names], key: count[names] > 1 ? `${names} (${p.nth} of ${count[names]})` : names }));
 }
 /** → { text, items, counts }: the page file. */
-export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null, frames = [] } = {}) {
+export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null, frames = [], rings = [] } = {}) {
   const { items, counts, unitOf, units: itemUnits } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
   const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
   const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
@@ -171,7 +172,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     const say = (node) => kidsOf(node).map((c) => {
       if (typeof c === 'string') return c; if (c[0] === 'br') return ' <br> '; const v = c[2] >= 0 ? unitOf[k][c[2]] : null; if (!v || !v.at.some((e) => e && e.on)) return ''; if (!v.within) return ' […] ';
       const inner = flat(say(c)); const where = widths.filter((_, n) => u.at[n] && u.at[n].on && !(v.at[n] && v.at[n].on)); const at = v.at.some((e) => e && e.said) ? v.at : null; const differs = at && typeOf(at, ['weight', 'family', 'colour']) !== base && !where.length;
-      const tag = `${c[0] === 'span' ? '' : c[0]}${differs ? ` ${letter(at)}` : ''}${c[1] && c[1].href ? ` → ${c[1].href}` : ''}${where.length ? ` not at ${where.join(' ')}` : ''}`.trim(); const lead = /^\s/.test(c.slice(3).find((x) => typeof x === 'string') || '') ? ' ' : '';
+      const tag = `${c[0] === 'span' ? '' : c[0]}${differs ? ` ${letter(at)}` : ''}${c[1] && c[1].href ? goesTo(c[1]) : ''}${where.length ? ` not at ${where.join(' ')}` : ''}`.trim(); const lead = /^\s/.test(c.slice(3).find((x) => typeof x === 'string') || '') ? ' ' : '';
       return tag && inner ? `${lead}[${tag}: ${inner}]` : `${lead}${inner}${/\s$/.test(c.slice(3).filter((x) => typeof x === 'string').at(-1) || '') ? ' ' : ''}`;
     }).join('');
     return flat(say(top.node));
@@ -194,7 +195,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
       line += `${src ? ` ${src}` : ''}${own ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft ? ' ASK FOR 2000' : ''}`;
     } else if (it.kind !== 'box') {
       if (it.kind === 'text') line += ` ${letter(at)} "${words(u)}"`; else if (a['aria-label']) line += ` aria "${a['aria-label']}"`;
-      if (a.href !== undefined) line += ` → ${a.href}`; if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
+      if (a.href !== undefined) line += goesTo(a); if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
       if (e.tag === 'select') { const o = kidsOf(e.node).filter((c) => c[0] === 'option').map((c) => flat(kidsOf(c).join(' '))); line += ` options ${o.slice(0, 20).join(', ')}${o.length > 20 ? ` and ${o.length - 20} more` : ''}`; }
     }
     const bg = colours(at); const deco = at.some((x) => x && x.on && x.said && (x.flags & 16) && !x.said.bg); lines.push({ it, line: `${line}${bg}${deco ? ' DECO' : ''}${state} @ ${box}${stacked(it)}` });
@@ -203,7 +204,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
   const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
     `Made from the frozen captures at ${widths.join(', ')} px. One element per line, in the order of the page, indented below the element that holds it. "## n" starts a part of this file, not of the page.`,
     `After "@": its box, x,y,width,height in px from the page's top left corner, to 0.1 px, one per width (${widths.join(' | ')}): x,y alone = the size given last, "-" = not drawn there. t1, t2 … = its type, listed below ("=" the same as the width before).`,
-    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR 2000 = the platform\'s 750 px copy looks softer here (SKILL.md).',
+    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR 2000 = the platform\'s 750 px copy looks softer here (SKILL.md). NEW TAB = the link opens one: ours too.',
     'Instead of a box: closed = in a panel or menu that is shut there, beside = past the left, right or top edge of the page; one word alone = at every width. Of a picture its size stands with it.',
     'cut off = a box hides more than half of it, in a shape = seen through a clip-path, whole, in part or not at all.', '',
     'NOT in this file, ask for it:',
@@ -215,7 +216,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
     ...(stacks.size ? [`- ${stacks.size} place(s) with "DESIGNS HERE": the saved page holds them all, so the live page changes them, by itself or at a click, even if nothing moved while you looked. The others: \`html-slice.mjs ${html} "<.class>"\``] : []),
     ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
-    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`), ...(frames.length ? ['', '## Pictures', ...frames] : [])];
+    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`), ...(frames.length ? ['', '## Pictures', ...frames] : []), ...(rings.length ? ['', '## Keyboard focus', ...rings] : [])];
   const parts = split(lines); if (cutOnly) return { parts, units: itemUnits, widths }; const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
     let at = head.length + parts.length + 2 + (body.join('\n').length > LONG ? 1 : 0); if (body.join('\n').length > LONG) head.splice(2, 0, `LONG (${Math.round(body.join('\n').length / 1000)} KB): read down to "## 1", then one part at a time, when you build it.`);
     head.push('', '## Parts', ...parts.map((l, n) => { const from = at + 2; at += l.length + 2; const said = l.find((x) => x.it.kind === 'text'); return `${n + 1}: lines ${from}-${at}${said ? ` "${cut(words(said.it.u), 50)}"` : ''}`; }));
@@ -323,6 +324,16 @@ const cssFiles = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true })
 export function framesOf(slug, snaps = load(slug, WIDTHS)) {
   try { const saved = `stardust/current/pages/${slug}.html`; if (!snaps.length || !existsSync(saved)) return []; const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const units = unite(sides); units.forEach((u, n) => { u.n = n; }); return pictureFrames({ sides, units, sheets: savedSheets(readFileSync(saved, 'utf8'), snaps[0].url, cssFiles('stardust/current')).sheets, height: snaps[0].vh || 900 }); } catch { return []; }
 }
+const RINGS = 6; // kinds of controls said
+/** What the source's sheets change on a control the keyboard stands on, at the width of a desktop → [line]; [] = nothing is known. No check compares it. */
+export function ringsOf(slug, snaps = load(slug, WIDTHS)) {
+  try {
+    const saved = `stardust/current/pages/${slug}.html`; const s = snaps.find((x) => x.width === 1440) || snaps.at(-1); if (!s || !existsSync(saved)) return []; const sides = [{ ...readSide(s), dom: s.dom }]; const { sheets, missing, scripted } = savedSheets(readFileSync(saved, 'utf8'), s.url, cssFiles('stardust/current')); const kinds = stylesOf({ sides, units: [], tops: [], sheets, height: s.vh || 900 }).focus(0); if (!kinds.length) return [];
+    const wordsOf = (e) => { for (let i = e.i; i <= e.end; i += 1) if (sides[0].els[i].own) return `${e.tag} "${cut(sides[0].els[i].own, 30)}"`; return e.sel; }; const some = (l) => [...new Set(l.map(wordsOf))].slice(0, 3).join(', '); const lacks = missing.length || scripted;
+    return [`What the source's own rules change when Tab reaches a control, at ${s.width} px. No check compares it: build it with the block.${lacks ? ' Some of its style sheets are not saved: look at the live page too.' : ''}`,
+      ...kinds.slice(0, RINGS).map(({ said, all }) => `- ${all.length} control${all.length > 1 ? 's' : ''} (${some(all)}): ${said}${said === 'no ring of the browser' ? ' and nothing else: a script may draw one, look at the live page' : ''}`), ...(kinds.length > RINGS ? [`- ${kinds.length - RINGS} more kinds, ${kinds.slice(RINGS).reduce((n, x) => n + x.all.length, 0)} controls: ${some(kinds.slice(RINGS).flatMap((x) => x.all))}`] : [])];
+  } catch { return []; }
+}
 const frameLines = new Map();
 /** The first of them on one line, for a hint of check-once.mjs, or ''. Worked out once per page. */
 export function frameLine(slug) { if (!frameLines.has(slug)) { const l = framesOf(slug); const next = l.findIndex((x, i) => i && / pictures stand in a frame /.test(x)); frameLines.set(slug, l.slice(1, next < 0 ? undefined : next).map((x) => x.trim().replace(/ @ [-\d,.]+/, '').replace(/ \{ hovered[^}]*\}/g, '').replace(/ \*(?=[; ])/g, '')).join(' ')); } return frameLines.get(slug); }
@@ -338,7 +349,7 @@ function styles(slug, part, { widths, up, nth, shared }) {
     const one = hit[nth - 1]; if (!one) { console.error(`page-file: ${hit.length} element(s) are called ${part}, not ${nth}`); return 2; } more = hit.length - 1; let top = one; for (let i = 0; i < up; i += 1) { const k = top.at.findIndex((e) => e && e.on); const p = k < 0 ? -1 : top.at[k].parent; const above = p >= 0 && units.find((u) => u.at[k] && u.at[k].i === p); if (!above) break; top = above; } tops = [top];
   }
   const { sheets, missing, scripted } = savedSheets(readFileSync(saved, 'utf8'), snaps[0].url, cssFiles('stardust/current')); const { lines, notes } = stylesOf({ sides, units, tops, within, sheets, height: snaps[0].vh || 900 });
-  console.log(`${slug}, ${count ? `part ${count[1]}` : part}${up ? `, ${up} up` : ''}${more ? ` (number ${nth} of ${more + 1})` : ''}: a draft of measured values. Write the block fresh, in the project's own names and on its base styles, and leave out what it does not need.\nAn element: its words, or its place at ${snaps[0].width} px (x,y,width,height); { what is set }. "a | b from 750" = b from 750 px on, there the source itself switches; "~768" = it was so at 768 px, no rule says where it switches; "-" = nothing is set. "5×" = five side by side, "a / b" = one value for each. "hovered around it" = the pointer is on an element around it. Type, colours and boxes: the page file. Focus, pressed and checked states: nowhere here.\n`);
+  console.log(`${slug}, ${count ? `part ${count[1]}` : part}${up ? `, ${up} up` : ''}${more ? ` (number ${nth} of ${more + 1})` : ''}: a draft of measured values. Write the block fresh, in the project's own names and on its base styles, and leave out what it does not need.\nAn element: its words, or its place at ${snaps[0].width} px (x,y,width,height); { what is set }. "a | b from 750" = b from 750 px on, there the source itself switches; "~768" = it was so at 768 px, no rule says where it switches; "-" = nothing is set. "5×" = five side by side, "a / b" = one value for each. "hovered around it" = the pointer is on an element around it. Type, colours and boxes: the page file. Keyboard focus: the page file's head. Pressed and checked states: nowhere here.\n`);
   let room = PART; const shown = lines.filter((l) => (room -= l.length + 1) > 0); console.log(shown.join('\n') || 'Nothing is set here beyond type, colours and boxes.');
   const tell = [shown.length < lines.length && `${lines.length - shown.length} more lines: ask for a smaller element`, ...notes, missing.length && `${missing.length} linked style sheet(s) are not saved, what they set is MISSING here. Save them in stardust/current/assets/css/ under their own names, then ask again:\n  ${missing.slice(0, 12).join('\n  ')}${missing.length > 12 ? `\n  and ${missing.length - 12} more` : ''}`, scripted && `${scripted} style tag(s) are filled by a script: their rules are not in the saved page`].filter(Boolean); if (tell.length) console.log(`\nNot here:\n${tell.map((t) => `- ${t}`).join('\n')}`);
   return lines.length || !missing.length ? 0 : 2;
@@ -364,7 +375,7 @@ async function main(argv) {
   if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), frames: framesOf(slug, snaps) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), frames: framesOf(slug, snaps), rings: ringsOf(slug, snaps) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;
