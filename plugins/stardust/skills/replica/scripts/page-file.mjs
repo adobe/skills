@@ -157,7 +157,7 @@ export function stackKeys(side) {
   return list.map(({ names, ...p }) => ({ ...p, of: count[names], key: count[names] > 1 ? `${names} (${p.nth} of ${count[names]})` : names }));
 }
 /** → { text, items, counts }: the page file. */
-export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null } = {}) {
+export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null, frames = [] } = {}) {
   const { items, counts, unitOf, units: itemUnits } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
   const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
   const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
@@ -215,7 +215,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
     ...(stacks.size ? [`- ${stacks.size} place(s) with "DESIGNS HERE": the saved page holds them all, so the live page changes them, by itself or at a click, even if nothing moved while you looked. The others: \`html-slice.mjs ${html} "<.class>"\``] : []),
     ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
-    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`)];
+    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`), ...(frames.length ? ['', '## Pictures', ...frames] : [])];
   const parts = split(lines); if (cutOnly) return { parts, units: itemUnits, widths }; const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
     let at = head.length + parts.length + 2 + (body.join('\n').length > LONG ? 1 : 0); if (body.join('\n').length > LONG) head.splice(2, 0, `LONG (${Math.round(body.join('\n').length / 1000)} KB): read down to "## 1", then one part at a time, when you build it.`);
     head.push('', '## Parts', ...parts.map((l, n) => { const from = at + 2; at += l.length + 2; const said = l.find((x) => x.it.kind === 'text'); return `${n + 1}: lines ${from}-${at}${said ? ` "${cut(words(said.it.u), 50)}"` : ''}`; }));
@@ -301,7 +301,31 @@ export function savedSheets(html, base, files) {
   const sheets = []; for (const m of blank.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>|<link\b[^>]*>/gi)) { const tag = m[2] === undefined ? m[0] : ` ${m[1]}`; const media = attr(tag, 'media'); let css; if (m[2] !== undefined) { if (!m[2].trim()) { scripted += 1; continue; } css = [...imported(m[2], 0), m[2]]; } else { const href = attr(tag, 'href'); if (!href || !/(^|\s)stylesheet(\s|$)/i.test(attr(tag, 'rel')) || /^print$/i.test(media)) continue; css = read(href); } sheets.push(...css.map((c) => (media && !/^(all|screen)$/i.test(media) ? `@media ${media} {${c}}` : c))); }
   return { sheets, missing, scripted };
 }
+/**
+ * The rule by which the source gives its pictures their height, where that is a number of its own (a padding of 75.8 %, an aspect-ratio, a height) that comes to within 3 px of the
+ * file's shape: from the file alone ours would be a part of a pixel higher or lower, and that shows in every edge. Said for a kind of frame that stands three times or more on the page,
+ * and only where the rule read from the sheets gives the height that was measured; else nothing. → [line]. Pure.
+ */
+export function pictureFrames({ sides, units, sheets, height }) {
+  const k = sides.findIndex((s) => s.width >= 768); const side = sides[Math.max(0, k)]; if (!side) return []; const { els } = side; const holds = new Map(); const content = els.filter((e) => e.on && e.said && (e.own || e.said.nat || (isPicture(e) && e.tag !== 'picture')));
+  for (const e of content) for (let p = e; p; p = els[p.parent]) holds.set(p, (holds.get(p) || 0) + 1);
+  const kinds = new Map(); for (const e of content) if (e.tag === 'img' && e.said.nat && !e.chrome && !e.state && e.box[2] >= 100) { let f = e; for (let p = els[e.parent]; p && !/^(body|main)$/.test(p.tag) && holds.get(p) === 1; p = els[p.parent]) f = p; const [w, h] = e.said.nat.split('x').map(Number); if (f !== e && Math.abs((e.box[2] * h) / w - f.box[3]) < 3) { let way = ''; for (let p = e; p !== f; p = els[p.parent]) way = ` ${p.tag}${way}`; const key = `${f.tag}.${f.sel.split('.')[1] || ''}${way}`; kinds.set(key, [...(kinds.get(key) || []), f]); } }
+  return [...kinds.values()].filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 2).flatMap((list) => {
+    const shape = (e) => { let p = els[e.i]; while (p.tag !== 'img' || !p.said) p = els[p.i + 1]; const [w, h] = p.said.nat.split('x').map(Number); return [p.box[3], (p.box[2] * h) / w]; }; if (list.filter((f) => shape(f).some((h) => Math.abs(h - f.box[3]) >= 0.1)).length < list.length / 2) return []; // the frame has the file's shape: nothing to take over
+    const some = [...new Map([...list].reverse().map((f) => [Math.round((1000 * f.box[3]) / f.box[2]), f])).values()].reverse().slice(0, 3); const of = (f) => stylesOf({ sides, units, tops: [units.find((u) => u.at[sides.indexOf(side)] === f)], sheets, height }).lines;
+    const right = (f) => [...of(f).join('\n').matchAll(/(?:padding (?:0(?:px)? 0(?:px)? )?([\d.]+)%|aspect-ratio ([\d.]+)(?: ?\/ ?([\d.]+))?|[{;] height ([\d.]+)px)/g)].some(([, pad, a, b, px]) => Math.abs((pad ? (pad / 100) * f.box[2] : a ? (f.box[2] * (b || 1)) / a : Number(px)) - f.box[3]) < 0.1);
+    if (!some.every(right)) return []; const [first, ...rest] = some.map((f) => of(f)); const own = rest.map((l) => /padding [^;}]*?([\d.]+%)|aspect-ratio ([^;}|]+)|[{;] (height [\d.]+px)/.exec(l.join('\n'))).map((m) => (m ? m[1] || m[2] || m[3] : '').trim()).filter(Boolean);
+    return [`${list.length} pictures stand in a frame like this, whose height is a number of its own${own.length ? ` (the next: ${own.join(', ')})` : ''}. Take it over: from the file's shape alone ours are a part of a pixel off, and every edge in them differs.`, ...first];
+  });
+}
 const cssFiles = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? cssFiles(join(d, f.name)) : f.name.endsWith('.css') ? [join(d, f.name)] : [])) : []);
+/** pictureFrames of a page that is frozen and saved, else []. Whatever is wrong with a record, nothing ends here. */
+export function framesOf(slug, snaps = load(slug, WIDTHS)) {
+  try { const saved = `stardust/current/pages/${slug}.html`; if (!snaps.length || !existsSync(saved)) return []; const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const units = unite(sides); units.forEach((u, n) => { u.n = n; }); return pictureFrames({ sides, units, sheets: savedSheets(readFileSync(saved, 'utf8'), snaps[0].url, cssFiles('stardust/current')).sheets, height: snaps[0].vh || 900 }); } catch { return []; }
+}
+const frameLines = new Map();
+/** The first of them on one line, for a hint of check-once.mjs, or ''. Worked out once per page. */
+export function frameLine(slug) { if (!frameLines.has(slug)) { const l = framesOf(slug); const next = l.findIndex((x, i) => i && / pictures stand in a frame /.test(x)); frameLines.set(slug, l.slice(1, next < 0 ? undefined : next).map((x) => x.trim().replace(/ @ [-\d,.]+/, '').replace(/ \{ hovered[^}]*\}/g, '').replace(/ \*(?=[; ])/g, '')).join(' ')); } return frameLines.get(slug); }
 /** page-file.mjs styles: prints one part. */
 function styles(slug, part, { widths, up, nth, shared }) {
   const snaps = load(slug, widths); const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const saved = `stardust/current/pages/${slug}.html`; if (!existsSync(saved)) { console.error(`page-file: ${saved} is not there: its style tags and links are needed`); return 2; }
@@ -340,7 +364,7 @@ async function main(argv) {
   if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map(readSide), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), frames: framesOf(slug, snaps) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;

@@ -35,6 +35,7 @@ import { driftHint, exactInPage, exactOf, exactOurs } from './drift.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featuresBeside } from './features-beside.mjs';
+import { frameLine } from './page-file.mjs';
 import { copyHint, heightHint, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
@@ -1513,6 +1514,7 @@ async function checkNow(o) {
     for (const w of toRead) if (stands.has(`${slug} ${w}`)) got[w] = stands.get(`${slug} ${w}`); else if (!liveSide(o, slug, w)) got[w] = { error: 'no live snapshot (reference.mjs freeze)' };
     for (const w of toRead) if (!got[w]) got[w] = saidThere(slug, w); // in the state of its picture, as the live page was read
     const open = toRead.filter((w) => !got[w]);
+    let ruled = false; // the source's rule for its pictures is said once per page
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
@@ -1523,7 +1525,7 @@ async function checkNow(o) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
           read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...text.content] };
-          const px = readJson(join(td, 'pixel.json')); const hints = [driftHint(px, live, got[w]) || heightHint(px, live.pictures, got[w].pictures), copyHint(live.pictures, got[w].pictures, live)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); // beside the percentage
+          const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); // beside the percentage
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

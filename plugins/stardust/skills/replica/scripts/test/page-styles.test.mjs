@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,8 +20,8 @@ const put = (f, text) => { const to = join(dir, f); mkdirSync(dirname(to), { rec
 /** A page as the freeze records it: the box of an element is its attribute "box" (x,y,w,h), "off" = not drawn. */
 function record(html, width) {
   const rows = []; const nodes = {}; const make = (el, parent, inBody) => {
-    const inside = inBody || el.tag === 'body'; const n = inside ? rows.length : -1; const { box = '0,0,200,20', off, ...attrs } = el.attrs; const own = el.children.filter((c) => c.text).map((c) => c.text).join(' ').trim();
-    if (inside) { rows.push([n, parent, -1, `${el.tag}${attrs.id ? `#${attrs.id}` : ''}${(attrs.class || '').split(/\s+/).filter(Boolean).map((c) => `.${c}`).join('')}`, ...box.split(',').map(Number), off === undefined ? 17 : 0]); if (off === undefined) nodes[n] = { role: el.tag === 'img' ? 'image' : null, own, fs: 16, lh: 24, fw: '400', color: 'rgb(0, 0, 0)', ff: 'Arial', tt: 'none', ta: 'start' }; }
+    const inside = inBody || el.tag === 'body'; const n = inside ? rows.length : -1; const { box = '0,0,200,20', off, nat, ...attrs } = el.attrs; const own = el.children.filter((c) => c.text).map((c) => c.text).join(' ').trim();
+    if (inside) { rows.push([n, parent, -1, `${el.tag}${attrs.id ? `#${attrs.id}` : ''}${(attrs.class || '').split(/\s+/).filter(Boolean).map((c) => `.${c}`).join('')}`, ...box.split(',').map(Number), off === undefined ? 17 : 0]); if (off === undefined) nodes[n] = { ...(nat ? { nat } : {}), role: el.tag === 'img' ? 'image' : null, own, fs: 16, lh: 24, fw: '400', color: 'rgb(0, 0, 0)', ff: 'Arial', tt: 'none', ta: 'start' }; }
     const node = [el.tag, attrs, n, ...el.children.map((c) => (c.tag ? make(c, n, inside) : c.text))]; if (inside) rows[n][0] = rows.length - 1; return node;
   };
   const dom = make(parseHTML(html).children.find((c) => c.tag === 'html'), -1, false); return { url: 'https://shop.example/bread', width, vh: 900, landmarks: [], elements: { rows }, nodes, dom, probes: {} };
@@ -86,5 +86,12 @@ check('sums, values and names', () => {
 check('a sheet is found under its own name, under its path and without the number in it; two that fit are not guessed', () => {
   const { missing } = savedSheets('<link rel=stylesheet href="/lib/a/button/clientlib-button.lc-0123456789abcdef0123-lc.min.css"><link rel="stylesheet" href="/x/one.css"><link rel="stylesheet" media="print" href="/p.css"><!-- <link rel="stylesheet" href="/c.css"> -->', 'https://shop.example/', []); assert.deepEqual(missing, ['https://shop.example/lib/a/button/clientlib-button.lc-0123456789abcdef0123-lc.min.css', 'https://shop.example/x/one.css']);
   put('s/button_clientlib-button.css', 'a{}'); put('s/one.css', 'b{}'); put('t/one.css', 'c{}'); const r = savedSheets('<link rel=stylesheet href="/lib/a/button/clientlib-button.lc-0123456789abcdef0123-lc.min.css"><link rel="stylesheet" href="/x/one.css">', 'https://shop.example/', ['s/button_clientlib-button.css', 's/one.css', 't/one.css'].map((f) => join(dir, f))); assert.deepEqual(r.sheets, ['a{}']); assert.deepEqual(r.missing, ['https://shop.example/x/one.css']);
+});
+check('pictures whose frame has a height of its own: the page file says the rule once, with what is on the picture itself. Not: a frame in the shape of the file, one whose rule gives another height, two only', () => {
+  const page = (n, pad, h, css = '') => `<html><head><style>.sf-Fig{position:relative;margin:0 0 16px} .sf-Fig picture{position:absolute;top:0;left:0;width:100%;content-visibility:auto} ${css}</style></head><body><main box="0,0,768,4000">${Array.from({ length: n }, (_, i) => `<figure class="sf-Fig" box="34,${i * 600},700,${h}"><div style="padding-bottom:${pad}%" box="34,${i * 600},700,${h}"></div><picture box="34,${i * 600},700,531.4"><img alt="Step ${i}" src="/${i}.png" nat="700x530" box="34,${i * 600},700,531.4"></picture></figure><p box="34,${i * 600 + 560},700,20">Words ${i}</p>`).join('')}</main></body></html>`;
+  const file = (slug, html) => { freeze(slug, html); const r = spawnSync(process.execPath, [SCRIPT, slug, '--widths', '360,768,1440'], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return readFileSync(join(dir, `stardust/replica/page-files/${slug}.md`), 'utf8'); };
+  const said = file('steps', page(4, 75.8, 530.6)); assert.match(said, /## Pictures\n4 pictures stand in a frame like this, whose height is a number of its own\. [^\n]+\nfigure @ 34,0,700,531 \{ [^\n]*position relative[^\n]*\}\n  div [^\n]*padding 0 0 75\.8%[^\n]*\n  picture [^\n]*content-visibility auto[^\n]*position absolute/); assert.equal(said.split('4 pictures').length, 2);
+  const at = Number(/^1: lines (\d+)-/m.exec(said)?.[1] || 0); if (at) assert.equal(said.split('\n')[at - 1], '## 1');
+  for (const [slug, html] of [['same', page(4, 75.8, 530.6).replaceAll('700,531.4', '700,530.6').replaceAll('700x530', '7000x5306')], ['odd', page(4, 60, 530.6)], ['two', page(2, 75.8, 530.6)]]) assert.doesNotMatch(file(slug, html), /## Pictures/, slug);
 });
 rmSync(dir, { recursive: true, force: true }); if (failed) { console.log(`${failed} failed`); process.exitCode = 1; }
