@@ -102,7 +102,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
 | Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
-| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
+| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360. What starts once a share of its box is in view has to reach that share at every width, also where the box is taller than the window or runs out of it: take a small share, or a line inside the box |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan, find markup copied from the source | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
