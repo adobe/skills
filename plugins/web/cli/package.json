@@ -28,7 +28,7 @@
   "devDependencies": {
     "@playwright/cli": "0.1.27",
     "esbuild": "0.28.2",
-    "oxfmt": "^0.83.0",
+    "oxfmt": "^0.84.0",
     "oxlint": "^1.88.0"
   },
   "imports": {
