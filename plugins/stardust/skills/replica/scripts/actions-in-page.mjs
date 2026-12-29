@@ -297,6 +297,11 @@ export function installActions() {
     let hit = document.elementFromPoint(Math.min(Math.max(b.left + b.width / 2, 0), innerWidth - 1), b.top + Math.min(b.height / 2, 40)); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(b.left + b.width / 2, b.top + Math.min(b.height / 2, 40)); if (!n || n === hit) break; hit = n; }
     return !!hit && !hit.contains(e) && !e.contains(hit) && own.some((x) => x.contains(hit) || hit.contains(x));
   };
+  /** The mouse at [x, y] pressed this control: is it on something else now, or on what appeared? */
+  S.strays = (i, [x, y], among) => {
+    let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; } if (!hit) return false;
+    const e = S.els[i]; const news = new Set(among.map((j) => S.els[j])); let on = false; for (let n = hit; n; n = up(n)) { if (n === e) return on; if (news.has(n)) on = true; } return true;
+  };
   /** One of many small things of a kind laid out by hand, as the markers of a map: does another lie over it, or is it outside the map's window? Then waiting does not free it. */
   S.lies = (i) => {
     fresh(); const e = S.els[i]; if (!e?.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;

@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
-import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
+import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
@@ -1330,7 +1330,7 @@ async function checkNow(o) {
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 3 * ACTION_LIMIT_MS + 60000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, more: () => ({ made: made(build, doc, files()) }) });
+        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);

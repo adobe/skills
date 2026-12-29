@@ -50,10 +50,10 @@ f.put('content/nav.html', NAV); const good = await f.run(); await check('repaire
 f.put('content/shop.html', '<main><div>shop, edited</div></main>'); const n3 = used(); const doc = await f.run(); await check('one page\'s document changed: only its own actions are used again', () => { assert.equal(doc.code, 0, doc.out); assert.equal(used(), n3 + 1); });
 
 const dir = join(f.cwd, G, 'all-1440/shop'); const bytes = () => ['baseline.png', 'baseline.json', 'live-snapshot.json'].map((x) => readFileSync(join(dir, x)).toString('base64')); const was = bytes();
-rmSync(join(dir, 'actions'), { recursive: true }); const without = await f.run('--only', 'shop');
-await check('a reference from before actions were recorded judges the pictures only, passes no page, and says what to do', () => { assert.equal(without.code, 2, without.out); assert.match(without.out, /cannot pass yet, the live page's menus and actions are not recorded: [^\n]*Start the job "run-bg\.mjs start --name freeze -- node … check-once\.mjs freeze" again/); });
+rmSync(join(dir, 'actions'), { recursive: true }); const OLD = `${G}/all-1440/blog/actions/record.json`; f.put(OLD, JSON.stringify({ ...json(OLD), version: json(OLD).version - 1 })); const without = await f.run('--only', 'shop,blog');
+await check('a reference from before actions were recorded, or with a record made another way, judges the pictures only, passes no page, and says what to do', () => { assert.equal(without.code, 2, without.out); assert.match(without.out, /cannot pass yet, the live page's menus and actions are not recorded: (?=[^\n]*shop)(?=[^\n]*blog)[^\n]*Start the job "run-bg\.mjs start --name freeze -- node … check-once\.mjs freeze" again/); });
 const before = f.loads.live; const again = await f.freeze();
-await check('freeze then records them in one load and leaves the reference as it is', () => { assert.equal(again.code, 0, again.out); assert.match(again.out, /3 already there, the actions of 1 recorded now/); assert.equal(f.loads.live, before + 1); assert.deepEqual(bytes(), was); });
+await check('freeze then records them in one load each and leaves the reference as it is', () => { assert.equal(again.code, 0, again.out); assert.match(again.out, /3 already there, the actions of 2 recorded now/); assert.equal(f.loads.live, before + 2); assert.deepEqual(bytes(), was); });
 const whole = await f.run(); await check('and the page passes', () => assert.equal(whole.code, 0, whole.out));
 
 // a picture that fails twice, then an action: the live page is looked at once for each

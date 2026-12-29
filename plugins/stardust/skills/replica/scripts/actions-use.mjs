@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, installActions, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 6; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 7; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -37,6 +37,10 @@ export function changes(a, b, restless = new Set()) {
 export const movers = (a, b, of = null) => { const c = changes(a, b); const out = new Map(); [...c.appeared, ...c.gone, ...c.moved.map((m) => b.rows[m.id])].filter((r) => !of || of.has(r.id)).forEach(({ k, t }) => out.set(`${k} ${t}`, { k, t })); return [...out.values()]; };
 /** Did nothing happen? Pure. */
 export const nothing = (c) => !c.appeared.length && !c.gone.length && !c.moved.length && Math.abs(c.scroll) < 3 && !c.media.length && !c.path;
+/** Does the second look still show what the first one did, its words, or its pictures where it has none? What came on top says nothing against it. Pure. */
+export const stillShows = (first, second) => { const said = (d) => { const w = d.appeared.filter((r) => r.k === 'text' || r.k === 'field'); return (w.length ? w : d.appeared).map(({ k, t }) => `${k} ${t}`); }; const has = new Set(second.appeared.map(({ k, t }) => `${k} ${t}`)); return said(first).every((x) => has.has(x)); };
+/** The controls, by their way (`way`), whose panel this record took with the mouse on them, since it did not stay when the mouse left. Pure. */
+export const heldOf = (r, way = []) => (r ? (r.inside || r.controls || []).flatMap((c) => { const w = [...way, nameOf(c)]; return [...(c.did?.mouse === 'on' ? [w.join(' › ')] : []), ...heldOf({ inside: c.inside }, w)]; }) : []);
 const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y: Math.min(...rows.map((r) => r.y)), r: Math.max(...rows.map((r) => r.x + r.w)), b: Math.max(...rows.map((r) => r.y + r.h)) } : null);
 
 /** The second lock, on the network: a request that carries a form is stopped, from any frame and any window. → the addresses asked for. */
@@ -51,9 +55,9 @@ async function lockForms(page) {
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
- * suffice for is used in as much time again, a slider's dots first.
+ * suffice for is used in as much time again, a slider's dots first. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), alive = () => {} }) {
   const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
@@ -75,8 +79,21 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
   // ---- using
-  /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. */
-  const press = async (c, first = true) => {
+  /**
+   * On a phone nothing is under a mouse; here something can have come to stand under it (one entry folds up as the next one opens), and an entry it points at can be
+   * drawn otherwise. Then it goes out of the window, at its side: a phone's menu fills the window, no place in it is surely free. Where the panel does not
+   * stay without it, it goes back, the panel is as it was, and the record says so (mouse: 'on'). While it is on the control it pressed, it stays there.
+   */
+  const leave = async (c, a, d, p, way) => {
+    if (!await act('strays', c.id, p, d.appeared.map((r) => r.id))) return {}; if (held.has(way)) return { mouse: 'on' };
+    await page.mouse.move(-10, 450); await sleep(400); /* some panels go a moment after it */ const free = changes(a, await still(), restless); if (stillShows(d, free)) return { d: free, mouse: 'away' };
+    await page.mouse.move(...p, { steps: 3 }); await sleep(120); let again = changes(a, await still(), restless);
+    if (!stillShows(d, again)) { await page.mouse.click(...p); await sleep(60); again = changes(a, await still(), restless); }
+    return { d: stillShows(d, again) ? again : d, mouse: 'on' };
+  };
+  /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
+  const press = async (c, path = []) => {
+    const first = !path.length;
     if (await act('bring', c.id)) await sleep(350);
     delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
     for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
@@ -88,7 +105,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless);
       if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };
     }
-    await page.mouse.click(...(await act('point', c.id) || p)); await sleep(60); let d = changes(a, await still(), restless); let by = 'press';
+    p = await act('point', c.id) || p; await page.mouse.click(...p); await sleep(60); let d = changes(a, await still(), restless); let by = 'press';
     for (let i = 0; i < 3 && nothing(d) && !nav && !popup; i += 1) { // some answer only after a second
       await sleep(500); d = changes(a, await see(), restless); if (!nothing(d)) { by = 'press, late'; d = changes(a, await still(), restless); }
     }
@@ -103,7 +120,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
     }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
-    return { by, d, unclear, settled };
+    let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › '));
+    return { by, d, unclear, settled, ...left };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -135,9 +153,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [], settled = false }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [], settled = false, mouse: at = null }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(at ? { mouse: at } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
@@ -156,10 +174,10 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const useIn = async (c) => {
       delete c.unused; attempts += 1; alive();
       const shut = c.free && !await act('shows', c.id); // the choice before it has closed the list: it is opened again at once
-      let r = shut ? null : await press(c, false).catch(() => null);
-      for (let i = 0; !r && !shut && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
+      let r = shut ? null : await press(c, path).catch(() => null);
+      for (let i = 0; !r && !shut && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, path).catch(() => null);
       if (!r && !c.lies) { // behind another panel: the way there once more
-        const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
+        const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, path).catch(() => null) : null;
       }
       if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; return; }
       used += 1; c.did = result(r); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
