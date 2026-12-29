@@ -100,7 +100,7 @@ import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
-import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
+import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -171,12 +171,17 @@ function seenTexts() {
     .map((e) => { let mark = false; for (let p = e; p; p = up(p)) mark ||= p.hasAttribute('data-not-sent'); return { t: (e.innerText || '').replace(/\s+/g, ' ').trim(), label: !!e.closest('a[href],button,[role=button]'), mark }; }).filter((x) => x.t);
 }
 
+const services = new WeakMap(); // context → { hosts }: what the feature in use names, set by replay()
+/** Loads a page and waits for its own requests and those of the feature's services, not for frames of others (lib.mjs openStill). */
+const openFor = (ctx, page, url) => openStill(page, url, { named: services.get(ctx)?.hosts });
+/** The hosts a feature and its check name: they are waited for. Pure. */
+export const hostsNamed = (f, c) => [...(f.outside || []).map((o) => o.host), c.playbackHost, ...(c.forbiddenHosts || [])].filter((h) => typeof h === 'string' && h);
 async function openPage(ctx, origin, path) {
   const page = await ctx.newPage();
   const errors = []; const thirdParty = [];
   page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 160)));
   page.on('response', (r) => { try { const u = new URL(r.url()); if (!sameSite(u.host, new URL(origin).host) && thirdParty.length < 60) thirdParty.push({ host: u.host, status: r.status(), type: r.request().resourceType() }); } catch { /* ignore */ } });
-  await goto(page, origin + path, { waitUntil: 'networkidle', timeout: 60000 }).catch(async () => { await goto(page, origin + path, { waitUntil: 'domcontentloaded', timeout: 60000 }); });
+  await openFor(ctx, page, origin + path);
   await settle(1200);
   return { page, errors, thirdParty };
 }
@@ -428,7 +433,7 @@ const RUNNERS = {
       const page = await ctx.newPage(); let answered = false; const mine = (q) => isIndex(new URL(q.url()));
       page.on('requestfinished', (q) => { if (mine(q)) answered = true; });
       page.on('requestfailed', (q) => { const why = q.failure()?.errorText || 'no answer'; if (mine(q) && why !== 'net::ERR_ABORTED') refused = why; }); page.on('response', (r) => { if (mine(r) && r.status() >= 400) refused = `it answers ${r.status()}`; });
-      try { await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {}); await down(page, () => answered || !!refused); } finally { await page.close(); } real();
+      try { await openFor(ctx, page, origin + c.path).catch(() => {}); await down(page, () => answered || !!refused); } finally { await page.close(); } real();
     }
     const page = await ctx.newPage();
     try {
@@ -440,7 +445,7 @@ const RUNNERS = {
         links = at(json, c.rows).map((r) => r.path || r.url || r.link || r.href).filter((x) => typeof x === 'string' && x.length > 1); added += 1;
         const from = await route.request().headerValue('origin'); await route.fulfill({ response: res, json: more, ...(from && { headers: { ...res.headers(), 'access-control-allow-origin': from, 'access-control-allow-credentials': 'true' } }) });
       });
-      await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+      await openFor(ctx, page, origin + c.path).catch(() => {});
       let seen = false; const look = async () => {
         seen = await page.locator(c.within || 'body').evaluateAll((l, { title, slug }) => l.some((e) => window.stardustRead.text(e).toLowerCase().includes(title.toLowerCase()) || window.stardustRead.els(e).some((x) => x.matches(`a[href*="${slug}"]`) && x.checkVisibility())), TEST_ENTRY); return seen;
       }; await down(page, look); if (!seen) await look();
@@ -486,7 +491,7 @@ const RUNNERS = {
     const load = async (clock) => {
       const page = await ctx.newPage(); if (clock) await page.clock.setFixedTime(clock);
       try {
-        await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {}); await settle(1200); const watch = page.locator(c.watch); if (!await watch.count()) return null;
+        await openFor(ctx, page, origin + c.path).catch(() => {}); await settle(1200); const watch = page.locator(c.watch); if (!await watch.count()) return null;
         return await watch.first().evaluate((el) => ({ text: window.stardustRead.text(el), controls: window.stardustRead.els(el).filter((x) => x.matches('button, select, input, summary, [role=button], [role=tab]') && x.checkVisibility()).length }));
       } finally { await page.close(); }
     };
@@ -601,12 +606,13 @@ export function filmsOf({ report = null, code = null, origin = null, urlOf = () 
 export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  const used = { hosts: [] };
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const f of features) {
     for (const c of f.checks || []) {
-      const t0 = Date.now();
+      const t0 = Date.now(); used.hosts = hostsNamed(f, c);
       const runner = RUNNERS[c.type];
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };

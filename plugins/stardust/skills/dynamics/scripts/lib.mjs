@@ -87,6 +87,28 @@ export const attachOriginAuth = viaFrontDoor('attachOriginAuth');
 /* ------------------------------------------------------------- hosts ---- */
 export function registrable(host) { return String(host || '').split(':')[0].split('.').slice(-2).join('.'); }
 export function sameSite(hostA, hostB) { return registrable(hostA) === registrable(hostB); }
+const webHost = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.hostname : ''; } catch { return ''; } };
+
+/**
+ * Loads a page of ours once and waits until it is still: no request of the page itself open for half a second (to any host), nor of a frame of
+ * `named`, the services the feature uses; `limit` ms at most. A frame of any other host (a film with its own polling and statistics) never gets
+ * quiet: it has only to be loaded, `frameLimit` ms at most. A second load only when the first one failed.
+ */
+export async function openStill(page, url, { named = [], limit = 60000, frameLimit = 10000 } = {}) {
+  const start = Date.now(); const own = new URL(url).hostname; const open = new Set(); let since = start;
+  const other = (h) => !!h && !sameSite(h, own) && !named.some((n) => sameSite(n, h));
+  const outside = (f) => { for (let x = f; x && x.parentFrame(); x = x.parentFrame()) if (other(webHost(x.url()))) return true; return false; };
+  const frameOf = (r) => { try { return r.frame(); } catch { return null; } }; // null: the first request of a new frame, or a worker's
+  const came = (r) => { const f = frameOf(r); if ((r.isNavigationRequest() && f !== page.mainFrame() && other(webHost(r.url()))) || outside(f)) return; open.add(r); since = Date.now(); };
+  const went = (r) => { if (open.delete(r)) since = Date.now(); };
+  const still = async () => { while (Date.now() - start < limit && ([...open].some((r) => !frameOf(r)?.isDetached()) || Date.now() - since < 500)) await new Promise((ok) => { setTimeout(ok, 50); }); };
+  page.on('request', came); page.on('requestfinished', went); page.on('requestfailed', went);
+  try {
+    const load = () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: limit });
+    await load().catch(() => { open.clear(); return load(); });
+    await still(); await Promise.all(page.frames().filter(outside).map((f) => f.waitForLoadState('load', { timeout: frameLimit }).catch(() => {}))); await still();
+  } finally { page.off('request', came); page.off('requestfinished', went); page.off('requestfailed', went); }
+}
 export function pathPattern(pathname) {
   return pathname
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '{uuid}')
