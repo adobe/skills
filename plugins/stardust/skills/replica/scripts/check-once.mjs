@@ -983,7 +983,7 @@ export async function readInTime(front, browser, url, width, asks, newer = [], {
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 4 * ACTION_LIMIT_MS, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     const why = r.error || (r.used || {}).error; const gone = n === 1 && why && ((browser.isConnected && !browser.isConnected()) || lostPicture(why) === 'its browser died'); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
@@ -1351,7 +1351,7 @@ async function checkNow(o) {
     const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
     return async (p, read, files) => {
       const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // ours tries as many controls as the live page's record did, in at most twice the time: where that one used the menus as well, it had twice the time
-      const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 3 * ACTION_LIMIT_MS + 60000) }); return null; };
+      const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 4 * ACTION_LIMIT_MS + 40000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) });

@@ -59,7 +59,8 @@ async function lockForms(page) {
  */
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
-  const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + Math.min(away, limitMs / 4) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
+  // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
+  const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; let reopened = 0; const spare = () => Math.min(away, limitMs / 4) + Math.min(reopened, limitMs / 2); const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + spare() - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
@@ -167,6 +168,24 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // a text that only has the hand of the entry it stands in: where one of a list was used and only led away, its neighbours come after everything else, each used
   // as ever. When the time runs out it is then never a button that was not used. Not in a narrow window: there one level of a menu takes the place of the other
   const leads = new Set(); const aside = []; const LATER = 'later'; const wayTo = async (path) => { await back(path[0].id, path[0].d); for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) return false; } return true; };
+  /**
+   * A menu that closes when one of its entries is chosen is shut before the next entry is used. It is opened again as it was opened before: what each step shows is
+   * in the record already, so none of them is looked at once more, and the next one is pressed as soon as it stands in its place. Whether all is at rest is asked
+   * before the entry itself is pressed, as ever. → does the entry show? Where not, the slower ways are left.
+   */
+  const reopen = async (path, c) => {
+    const stands = async (id) => { let was = null; for (let n = 0; n < 45; n += 1) { const at = await act('point', id); if (at && was && Math.abs(at[0] - was[0]) + Math.abs(at[1] - was[1]) < 0.5) return at; was = at; await sleep(30); } return null; };
+    for (const [i, p] of path.entries()) {
+      const next = path[i + 1] || c; if (await act('point', next.id)) continue; // a level that stayed open: pressed once more it would close
+      const at = await stands(p.id); if (!at) return false;
+      await page.mouse.move(...at, { steps: 3 }); if (p.did?.by === 'hover') await sleep(260); else await page.mouse.click(...at);
+      if (p.did?.mouse === 'away') await page.mouse.move(-10, 450);
+      if (!await stands(next.id)) return false;
+    }
+    return true;
+  };
+  /** Is nothing left of what the first control of this path had opened? */
+  const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
     const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id)); const out = [];
@@ -175,6 +194,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const useIn = async (c) => {
       delete c.unused; attempts += 1; alive();
       const shut = c.free && !await act('shows', c.id); // the choice before it has closed the list: it is opened again at once
+      if (!shut && !await act('shows', c.id) && await isShut(path)) { const from = Date.now(); await reopen(path, c).catch(() => false); reopened += Date.now() - from; }
       let r = shut ? null : await press(c, path).catch(() => null);
       for (let i = 0; !r && !shut && !c.lies && i < 2 && await levelUp(path); i += 1) r = await press(c, path).catch(() => null);
       if (!r && !c.lies) { // behind another panel: the way there once more
@@ -232,7 +252,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (const c of await list()) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; await useOne(c); }
   }
   // what the time did not suffice for, once more and alone: that nothing was seen of it is neither a fault nor a pass
-  const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs);
+  const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs - spare());
   for (const c of due) { tried.splice(tried.indexOf(c), 1); for (const k of ['unused', 'did', 'after', 'closed', 'inside']) delete c[k]; await useOne(c); }
   // the first or last dot of a slider did nothing: it was the current one, or it is dead. Pressed again after another one, it tells
   const rows = []; for (const c of tried.filter((x) => isDot(x) && x.did && x.kind !== 'page')) { const r = rows.find((x) => Math.abs(x[0].y - c.y) < 60 && x[0].at === c.at); if (r) r.push(c); else rows.push([c]); }
@@ -260,7 +280,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
   return {
     version: ACTIONS_VERSION, url: page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start, ...(away ? { away } : {}),
+    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start, ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
 const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
