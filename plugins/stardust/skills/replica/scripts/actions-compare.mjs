@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 6; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 7; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -155,6 +155,10 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
+    const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
+    if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
+      if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
+    }
     if (!e) { say('cannot be used', b.unused); return; }
     if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}${e.unclear ? `; here only what also moves by itself changed: ${told(e.unclear)}` : ''}`); return; }
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
@@ -169,7 +173,8 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`, { by: { dx: e.dx - d.dx }, instead: Math.abs(e.dx / d.dx) });
     if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
-    if (!hides && !toChapter && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > far) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
+    // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
+    if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
     if (l.closed && b.closed === false) say('does not close');
     if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, installActions } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 4; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 5; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -31,7 +31,7 @@ export function changes(a, b, restless = new Set()) {
   const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const now = new Set(b.state.media.map((m) => m.id)); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
   // a player the action has made plays too; not one that was playing before and was only made anew
   const anew = a.state.media.filter((m) => m.plays && !now.has(m.id)).length; media.push(...b.state.media.filter((m) => !was.has(m.id) && m.plays).slice(anew).map(() => 'plays'));
-  return { appeared: only(b, a), gone: only(a, b), moved, scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
+  return { appeared: only(b, a), gone: only(a, b), moved, scroll, stands: b.state.scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
 }
 /** The rows that differ between two looks, each once, as { k, t }; `of`: only these. Pure. */
 export const movers = (a, b, of = null) => { const c = changes(a, b); const out = new Map(); [...c.appeared, ...c.gone, ...c.moved.map((m) => b.rows[m.id])].filter((r) => !of || of.has(r.id)).forEach(({ k, t }) => out.set(`${k} ${t}`, { k, t })); return [...out.values()]; };
@@ -128,7 +128,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
   const result = ({ by, d: all, unclear = [] }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
