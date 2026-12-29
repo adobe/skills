@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, inFrames, installActions, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 7; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 8; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -76,7 +76,13 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const still = async (max = 1800) => { await act('calm', max); return see(); };
   const park = () => page.mouse.move(Math.round(width / 2), 896);
   const restless = new Set(); let moving = []; // what moves without anybody touching the page: the rows, and their names
-  const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); moving = [...moving, ...movers(a, b).filter((m) => !moving.some((o) => o.k === m.k && o.t === m.t))]; return b; };
+  // `pressed`: after a press. What stood still before it was set going by it, and is no part of what never rests: → started, their rows
+  const watch = async (ms = 900, pressed = false) => {
+    await act('watch', 'begin'); const a = await see(); await sleep(0.4 * ms); await act('watch', 'look'); const mid = await see(); await sleep(0.6 * ms); await act('watch', 'end'); const b = await see();
+    const two = [changes(a, mid), changes(a, b)]; const moved = two.flatMap((c) => c.moved.map((r) => r.id)); let ids = [...new Set([...two.flatMap((c) => [...c.appeared, ...c.gone]).map((r) => r.id), ...moved])]; let started = []; // what swings can stand at the end where it stood at the start
+    if (pressed) { const before = new Set(await act('swayed', ids)); started = moved.filter((i) => !before.has(i)); ids = ids.filter((i) => !started.includes(i)); }
+    ids.forEach((i) => restless.add(i)); for (const m of [mid, b].flatMap((o) => movers(a, o, new Set(ids)))) if (!moving.some((o) => o.k === m.k && o.t === m.t)) moving.push(m); return Object.assign(b, { started });
+  };
   const controls = (among) => act('controls', among ?? null); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
@@ -96,13 +102,13 @@ export async function useActions(page, { width, shot = async () => null, earlier
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
   const press = async (c, path = []) => {
     const first = !path.length;
-    if (await act('bring', c.id)) await sleep(350);
+    if (await act('bring', c.id)) { await act('glance'); await sleep(350); }
     delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
     for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
-    await sleep(40); const a = await still(900); nav = null; popup = null; await page.mouse.move(...p, { steps: 3 });
+    await sleep(40); const a = await still(900); await act('mark'); nav = null; popup = null; await page.mouse.move(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless);
       if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };
@@ -120,12 +126,13 @@ export async function useActions(page, { width, shot = async () => null, earlier
       while (Date.now() - from < EMPTY_MS && !d.appeared.length && !settled) { await sleep(250); const late = open.size > 0; d = changes(a, await see(), restless); settled = !late && Date.now() - from >= least; }
       if (d.appeared.length) { d = changes(a, await still(), restless); settled = false; }
     }
-    // only places changed: watched once more here, for what moves only while it is in view was at rest when the page was watched from its top. What the press set going ends first
-    if (d.moved.length && !d.appeared.length && !d.gone.length && !nav && !popup) { await act('calm', 3000); d = changes(a, await watch(), restless); }
+    // only places changed: watched once more here, for what moves only while it is in view was at rest when the page was watched from its top. What the press set going ends first,
+    // or it does not: then that is what the press does (`runs`), and where it stands now says nothing
+    let runs = false; if (d.moved.length && !d.appeared.length && !d.gone.length && !nav && !popup) { await act('calm', 3000); const b = await watch(900, true); d = changes(a, b, restless); runs = b.started.length > 0; if (runs) d.moved = d.moved.filter((m) => !b.started.includes(m.id)); }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
-    const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
+    const unclear = nothing(d) && !runs && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
     let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
-    return { by, d, unclear, settled, ...left };
+    return { by, d, unclear, settled, runs, ...left };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -157,9 +164,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [], settled = false, mouse: at = null }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [], settled = false, runs = false, mouse: at = null }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(at ? { mouse: at } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(at ? { mouse: at } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
@@ -306,7 +313,7 @@ export function actionsText(r, { header = false } = {}) {
     const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`); const { name, x: left, y: top } = nameAt(c);
     const did = c.unused ? `not used: ${c.unused}` : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
-      d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
+      d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
     ].filter(Boolean).join('; ');
     const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
     const all = d ? say(d.appeared) : []; const words = [...all.slice(0, 80), ...(all.length > 80 ? [`… and ${all.length - 80} more, in record.json`] : [])].map((t) => `${pad}  - ${t}`); const inside = (c.inside || []).map((x) => read(x, `${pad}    `));

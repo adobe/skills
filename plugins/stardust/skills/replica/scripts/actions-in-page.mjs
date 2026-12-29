@@ -337,29 +337,37 @@ export function installActions() {
     };
     add(document); trees = out; return out;
   };
-  roots(); const drifts = new WeakSet(); // moves without an end, seen while nobody touched the page
+  roots(); const drifts = new WeakMap(); // moves without an end, seen while nobody touched the page: each since when
   const place = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 ? [b.left + scrollX, b.top + scrollY, b.left, b.top, b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth] : null; };
   const boxes = (of = all(), whole = false) => { const m = new Map(); for (const e of of) { const p = place(e); if (p && (whole || p[4])) m.set(e, p); } return m; };
   const drifting = (e) => { for (let p = e; p; p = up(p)) if (drifts.has(p)) return true; return false; };
   // what is fixed to the window stands still in it while the page scrolls
   const moving = (a, b) => [...b].filter(([e, q]) => { const p = a.get(e); return p && [0, 2].every((i) => Math.abs(p[i] - q[i]) > 0.3 || Math.abs(p[i + 1] - q[i + 1]) > 0.3) && !drifting(e); }).map(([e]) => e);
+  const drift = (e) => { if (!drifts.has(e)) drifts.set(e, performance.now()); };
+  // what moved in the last look for calm, or since the look before it: `left` = where everything in the window stood then
+  let left = new Map(); let swung = new Set(); let before = { at: 0, swung, rested: left };
+  S.glance = () => { left = boxes(); }; // what has just come into view
+  S.mark = () => { before = { at: performance.now(), swung, rested: left }; }; // now it is used
+  /** Which of these moved before that already? Also one of which nobody knows, since it was out of view. */
+  S.swayed = (ids) => ids.filter((i) => { const e = S.els[i]; if (!e || !before.rested.has(e)) return true; for (let p = e; p; p = up(p)) if (before.swung.has(p) || drifts.get(p) < before.at) return true; return false; });
   let stood = null;
-  S.watch = (begin) => { if (begin) { busy.clear(); stood = boxes(all(), true); return; } for (const [e, n] of busy) if (n > 1) S.ignore.add(e); if (stood) moving(stood, boxes(stood.keys(), true)).forEach((e) => drifts.add(e)); stood = null; };
+  S.watch = (step) => { // 'begin', then 'look' as often as wanted, then 'end'
+    if (step === 'begin') { busy.clear(); stood = boxes(all(), true); return; } if (stood) moving(stood, boxes(stood.keys(), true)).forEach(drift); if (step === 'look') return; for (const [e, n] of busy) if (n > 1) S.ignore.add(e); stood = null; };
   const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
   const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
   const fresher = () => { const n = trees.length; roots(); return trees.length > n; }; // a shadow root can be given to an element without any change
   S.calm = async (max = 1800, hold = 100, more = 2000) => { // more: ms on top while the page still scrolls
-    const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
+    const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; const swings = new Set(moving(left, was)); const done = (rests) => { left = was; swung = swings; return rests; }; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
     while (performance.now() - t < max + (performance.now() - rolled < 200 ? more : 0)) {
-      if (known !== changed) roots(); const at = boxes(was.keys()); moved = moving(was, at); if (moved.length) { shifted = performance.now(); at.forEach((b, e) => was.set(e, b)); }
+      if (known !== changed) roots(); const at = boxes(was.keys()); moved = moving(was, at); if (moved.length) { moved.forEach((e) => swings.add(e)); shifted = performance.now(); at.forEach((b, e) => was.set(e, b)); }
       const moves = trees.flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
       if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = trees.some((r) => [...(r.images || r.querySelectorAll('img'))].some(loading)) && performance.now() - t < max - 60;
       if (!moves && !rolls && !pictures && performance.now() - Math.max(last, shifted) > hold) {
-        if (of === touched && !fresher()) return true; of = touched; boxes().forEach((b, e) => { if (!was.has(e)) was.set(e, b); }); // what came meanwhile is watched for one more moment
+        if (of === touched && !fresher()) return done(true); of = touched; boxes().forEach((b, e) => { if (!was.has(e)) was.set(e, b); }); // what came meanwhile is watched for one more moment
       }
       await wait(30);
     }
-    moved.forEach((e) => drifts.add(e)); return false;
+    moved.forEach(drift); return done(false);
   };
   Object.defineProperty(window, '__sdAct', { value: S });
 }
