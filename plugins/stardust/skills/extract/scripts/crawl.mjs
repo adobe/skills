@@ -162,8 +162,8 @@
  *   _crawl-log.json                discovery technique + page count, consent mode, favicon result,
  *                                  per-URL failures, `crawl.redirects` (below), `crawl.notFound` (the
  *                                  soft-404 probe), `crawl.degraded` (pages captured without a
- *                                  usable screenshot, or with a layout overflow), slash retries, `captureGaps` (locale roots,
- *                                  above), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (above)
+ *                                  usable screenshot, or with a layout overflow), slash retries, `captureGaps` (pages a locale root
+ *                                  links that were not captured), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (linked pages never listed)
  *                                  (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
  * A page that names another host (canonical, og:url) than the site's others came from a sister site on the same server: loaded again after all others, three times at most and five
@@ -197,11 +197,12 @@ const SELF = fileURLToPath(import.meta.url);
 function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 const IS_MAIN = Boolean(process.argv[1]) && SELF === safeRealpath(process.argv[1]);
 
-// --help prints this file's usage header, so an agent never reads the source to learn the flags.
+// --help prints this file's header from "Usage:" on, so an agent never reads the source to learn the flags; why the crawler does what it does stays here.
 if (IS_MAIN && (process.argv.includes('--help') || process.argv.includes('-h'))) {
   const src = readFileSync(new URL(import.meta.url), 'utf8');
   const header = src.match(/\/\*\*[\s\S]*?\*\//);
-  console.log(header ? header[0].replace(/^\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim() : 'no usage header');
+  const said = header ? header[0].replace(/^\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim() : 'no usage header';
+  console.log(`${said.split('\n')[0]}\n\n${said.slice(Math.max(0, said.indexOf('\nUsage:') + 1))}`);
   process.exit(0);
 }
 

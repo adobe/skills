@@ -116,7 +116,7 @@ check('captureGaps: no locale root captured → no roots and a detail that says 
 check('--help prints the usage header (naming captureGaps, --page-timeout, the browser tiers and the wall classification) and exits 0 without playwright, writing nothing; importing this module started no crawl', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'crawl-help-'));
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { cwd, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^crawl\.mjs — reference Playwright crawler/); assert.match(r.stdout, /Usage:/); assert.match(r.stdout, /_crawl-log\.json#captureGaps/); assert.equal(r.stderr, '');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^crawl\.mjs — reference Playwright crawler/); assert.match(r.stdout, /Usage:/); assert.match(r.stdout, /`captureGaps` \(/); assert.doesNotMatch(r.stdout, /VISIBILITY FILTER/, 'how to call it, not why it was written'); assert.equal(r.stderr, '');
   assert.match(r.stdout, /--page-timeout <s>\s+per-page deadline \(default 60; 0 = none\)/);
   assert.match(r.stdout, /technique chrome \|\s+chromium-fallback/); assert.match(r.stdout, /chrome-escalated/); assert.match(r.stdout, /errorClass BotChallenge/); assert.match(r.stdout, /CloudFront \/ AWS WAF/); assert.match(r.stdout, /STARDUST_LIVE_PACE_MS/);
   assert.match(r.stdout, /3 when no page of a --pages list is live \(NoLivePages/);
