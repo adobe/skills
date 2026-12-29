@@ -161,6 +161,11 @@ out of the comparison and `summary.md` names the file. Put it in the report, for
 **A film that plays by itself** (no controls, no sound) is a plain area too: which moment a picture catches decides
 nothing. Text on it and all around it are compared as always, and the film itself by its file (same address, length in
 bytes, or running time and shape), its place, its size and its fit. Where the live page plays one, a still picture fails.
+Such a film is content, like a picture, also when an outside service plays it on the live page: put its file into the site's
+own media (`da-media-upload.mjs`), play it with a block of your own, and name it with its service in the report. Not in the
+service's player: that may refuse our address, and then the page fails. Take only the file the live page itself loads for
+every visitor, as the freeze saw it, with one request; where the service refuses the file itself, work round nothing and name it for
+the owner. A film with controls stays with its service.
 
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
 live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it
