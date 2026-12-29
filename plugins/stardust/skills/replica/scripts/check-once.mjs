@@ -34,6 +34,7 @@ import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './pi
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
 import { asWhole, changingText, forget, keep as keepState, poorer, stateText, statesOf, swap } from './other-state.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOTS = ['../../diff/scripts/live-snapshot.mjs', '../diff/live-snapshot.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { SNAPSHOT_SCHEMA = null } = SNAPSHOTS ? await import(SNAPSHOTS.href) : {};

@@ -142,6 +142,7 @@ import { fileURLToPath } from 'url';
 import { readPng, writePng } from './png-fast.mjs';
 import { runCapped, DEADLINE_EXIT } from './run-capped.mjs';
 import { FILE as FAILING, dropRows, keepRows } from './failing-rows.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HELP = `pixel-compare — pixelmatch two stitched full-page PNGs with per-band breakdown
 

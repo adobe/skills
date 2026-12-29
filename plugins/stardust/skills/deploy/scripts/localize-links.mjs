@@ -64,6 +64,7 @@ import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from '
 import path from 'path';
 import { deliveredUrl, pathKey as canonicalPath } from './eds-path.mjs';
 import { openingDocuments, publishGuard } from './publish-guard.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 function parseArgs(argv) {
   const rest = argv.slice(2);

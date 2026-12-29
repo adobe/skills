@@ -45,6 +45,7 @@
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HELP = 'Usage: node json-query.mjs <file.json> [--path <p>] [--match <k>=<re>]… [--fields <a,b>] [--max <n>] [--width <n>] [--tsv] [--no-header] [--keys] [--depth <n>] [--count]\n'
   + 'The table is for reading (cells cut at --width, marked …); values that feed a command come from --tsv or --path <record>.<field>, which never truncate.';

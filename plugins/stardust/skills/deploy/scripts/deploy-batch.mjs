@@ -113,6 +113,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mergeLedger, readLedger } from './file-lock.mjs';
 import { publishGuard } from './publish-guard.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']

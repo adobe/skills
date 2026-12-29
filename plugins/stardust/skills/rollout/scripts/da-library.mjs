@@ -54,6 +54,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { treePath, servedPath, isFolderIndexFile } from './lib.mjs'; // the shared path rules (lib/paths.mjs)
 import { daTokenSource, readDaToken, jwtExpiry, libraryMarkerPath } from './lib.mjs'; // lib/da-token.mjs; the marker path
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // ---- pure part ------------------------------------------------------------------------------------------------
 

@@ -50,6 +50,7 @@ import { pictureRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { markRepairs } from './menu-mark.mjs';
 import { dataRepairs } from './search-data.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json'; const MOVE = 'stardust/replica/before-the-domain-moves.md';

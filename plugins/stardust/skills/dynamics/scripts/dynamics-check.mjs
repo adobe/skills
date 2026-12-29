@@ -102,6 +102,7 @@ import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
 

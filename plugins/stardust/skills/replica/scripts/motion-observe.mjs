@@ -86,6 +86,7 @@
 /* standalone dev tool: sequential page ops use awaited loops by design */
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the

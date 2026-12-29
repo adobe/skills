@@ -25,6 +25,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { reservedStem, pathKey, safePath, documentKind, widgetStem, widgetCodePath } from './lib.mjs'; // the shared rules (lib/paths, kinds, names)
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.

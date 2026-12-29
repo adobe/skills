@@ -28,6 +28,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { edsFetcher, pictureFault, RATE_LIMITED } from './lib.mjs';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = 'stardust/rollout'; const CHECK = 'stardust/replica/gates/check/summary.json';

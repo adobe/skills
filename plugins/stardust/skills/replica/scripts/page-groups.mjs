@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // The HTML reader lives with the spec skill: the plugin tree or the stardust/scripts/ copy.
 const READER = ['../../spec/scripts/lib.mjs', '../spec/lib.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));

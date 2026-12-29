@@ -31,6 +31,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+await import(new URL('./printed.mjs', import.meta.url)).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 export const DEFAULT_DIR = 'stardust';
 export const FILE_NAME = 'state.json';

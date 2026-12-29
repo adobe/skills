@@ -16,6 +16,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // The HTML reader lives with the spec skill: the plugin tree or the stardust/scripts/ copy.
 const READER = ['../../spec/scripts/lib.mjs', '../spec/lib.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
