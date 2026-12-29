@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, needsLook, openNotes, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -251,6 +251,15 @@ check('pickDetails: worst first, every template before a second page of one', ()
 check('freezeOrder: one page of every type first', () => {
   assert.deepEqual(freezeOrder([['a', 't'], ['b', 't'], ['c', 't'], ['d', 'u'], ['e']].map(([slug, type]) => ({ slug, type }))).map((p) => p.slug), ['a', 'd', 'e', 'b', 'c']);
   assert.deepEqual(freezeOrder([['a', '/x'], ['b', '/y'], ['home', '/']].map(([slug, p]) => ({ slug, type: 't', url: `https://s.example${p}` })), '/').map((p) => p.slug), ['home', 'a', 'b']);
+});
+check('a page that fails again: final before its looks is only what no look of the live page can change', () => {
+  const row = (missing, more = {}) => ({ pass: false, pct: 2, missing: missing.map((text) => ({ text })), content: [], reasons: ['2 % of the pixels differ', `missing text ${missing.length}: …`], ...more }); const what = (x) => x.map((r) => `${r.widths.join('+')} ${r.what}`);
+  const base = { 360: row(['Our team', 'Open until 17', 'News of today']), 768: row(['Our team', 'Open until 17', 'News of today']), 1024: row(['Our team', 'Open until 17', 'News of today']), 1440: { pass: true }, 2560: { pass: false, owed: true, reasons: ['owed'] } };
+  let r = finalNow(base, [360, 768, 1024], { changing: ['News of today'] }); assert.deepEqual(what(r.now), ['360+768+1024 missing text "Our team"']); assert.deepEqual(what(r.again).sort(), ['360+768+1024 2 % of the pixels differ', '360+768+1024 missing text "News of today"', '360+768+1024 missing text "Open until 17"']);
+  r = finalNow(base, [360, 768, 1024], { late: [768] }); assert.deepEqual(r.now, [], 'two widths are not enough'); assert.match(finalLine('a', r), /^a fails again\. The live page is looked at again for: /);
+  r = finalNow({ ...base, 768: { ...base[768], reasons: ['missing text 3: x', 'overflow +40px (div)'] }, 1024: row([]) }, [360, 768]); assert.deepEqual(what(r.now), ['768 overflow +40px (div)', '1024 2 % of the pixels differ']);
+  const link = { kind: 'link', text: 'Shop', build: '/a', live: '/b' }; const act = '360 px: the menu does not open'; r = finalNow(Object.fromEntries([360, 768, 1440].map((w) => [w, row([], { content: [link, { kind: 'smoothing', text: 'type is smoothed' }], reasons: [act, 'type is smoothed'] })])), [360, 768, 1440]); assert.deepEqual(what(r.now), ['360+768+1440 link "Shop" goes to /a, on the live page to /b', '360+768+1440 type is smoothed']); assert.deepEqual(what(r.again), [`360+768+1440 ${act}`]);
+  assert.match(finalLine('a', r), /^NOW: a fails again\. Repair now, no look changes it: 360, 768, 1440: link "Shop".*Not judged yet, no round is used$/);
 });
 check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more); the summary lists failures first', () => {
   assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(5000, 4, 3), 21600); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));

@@ -9,13 +9,13 @@ import { siteFixture } from './lib/check-fixture.mjs';
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:1200px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
 const part = (h) => (h ? `<section style="height:${h}px;background:#f7ede8"></section>` : '');
 const extra = { build: { fixed: 60, wrong: 60, moved: 60, tall: 0 }, live: {} }; // px that each side is too high
-const t = await siteFixture('check-once-looks', { slugs: ['fixed', 'wrong', 'moved', 'tall'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p></section>${part(extra[side][p])}</main>` });
+const t = await siteFixture('check-once-looks', { slugs: ['fixed', 'wrong', 'moved', 'tall', 'gone'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p>${p === 'gone' && side === 'live' ? '<p>A sentence that is not in ours</p><p>Open until 17</p>' : ''}</section>${part(extra[side][p])}</main>` });
 if (!t) process.exit(0);
 let r; const looks = (slug) => t.steps('second look').filter((x) => x.slug === slug).length;
 const S = 'stardust/state.json'; const C = 'stardust/rollout/coverage/pages.json';
 await t.check('nothing is recorded as delivered: every page whose document is here is checked, and the output says so', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out); const was = t.get(C); t.put(C, '{"pages":[]}');
-  r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /4 of 4 page\(s\) are not recorded as delivered and are checked too, their documents are here: fixed, wrong, moved, tall/); assert.match(r.out, /1 of 4 page\(s\) pass/); t.put(C, was);
+  r = await t.run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /5 of 5 page\(s\) are not recorded as delivered and are checked too, their documents are here: fixed, wrong, moved, tall, gone/); assert.match(r.out, /1 of 5 page\(s\) pass/); t.put(C, was);
   assert.equal(t.steps('second look').length, 0); for (const p of ['fixed', 'wrong', 'moved']) assert.equal(t.record(p).fails, 1);
 });
 await t.check('nothing to check: one line says why, exit 1', async () => {
@@ -37,5 +37,10 @@ await t.check('still another page than the frozen one, because the live page cha
 await t.check('too high at three widths: that is no layout by chance, so one second look a width and no more', async () => {
   const wide = ['--widths', '360,768,1440']; r = await t.freeze(...wide, '--only', 'tall'); assert.equal(r.code, 0, r.out); for (const px of [60, 90]) { extra.build.tall = px; r = await t.run('--only', 'tall', ...wide); assert.equal(r.code, 2, r.out); }
   assert.deepEqual(t.steps('second look').filter((x) => x.slug === 'tall').map((x) => x.width).sort((a, b) => a - b), [360, 768, 1440]); assert.ok(Object.values(t.file('tall').widths).every((x) => !x.pass && x.fails === 2), r.out);
+});
+await t.check('it fails again: before the looks one line says what no look can change, and what is looked at; a pass is never said', async () => {
+  const wide = ['--widths', '768,1024,1440']; r = await t.freeze(...wide, '--only', 'gone'); assert.equal(r.code, 0, r.out); r = await t.run('--only', 'gone', ...wide); assert.equal(r.code, 2, r.out); assert.doesNotMatch(r.out, /fails again/, 'the first failure waits for no look');
+  extra.build.gone = 5; r = await t.run('--only', 'gone', ...wide); const all = r.out.split('\n'); const line = all.findIndex((l) => l.startsWith('NOW: gone fails again. Repair now, no look changes it: ')); assert.ok(line >= 0, r.out); const [now, again] = all[line].split('The live page is looked at again for: ');
+  assert.match(now, /360, 768, 1024, 1440: missing text "A sentence that is not in ours"/); assert.match(again, /768, 1024, 1440: missing text "Open until 17"; .*\. Not judged yet, no round is used$/); assert.doesNotMatch(again, /A sentence|360/); assert.ok(line < all.findIndex((x) => /gone 768: the live page has not changed/.test(x)), 'before the looks'); assert.deepEqual(t.steps('fails again').map((x) => [x.slug, x.now > 0]).pop(), ['gone', true]);
 });
 t.end();

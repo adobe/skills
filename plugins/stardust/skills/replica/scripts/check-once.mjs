@@ -379,6 +379,29 @@ export function widthResult(row, read) {
   r.pass = r.reasons.length === 0;
   return r;
 }
+/**
+ * A page that fails again, before the second look at its live page: what of it no look can change, and what is looked at again. Final are: all reasons of a width
+ * that waits for no look; what only our page can cause (too wide, a hand-made mask, the smoothing of type); and a missing text, a changed word, a link or an alt
+ * text that is the same at three widths or more, for each width is a load of its own of the live page. Not one with a number in it, one the live page is
+ * known to change (`changing`: texts), nor at a width where some texts came late (`late`). In doubt: looked at again. Pure. → { now, again: [{ what, widths }] }
+ */
+export function finalNow(widths, waits, { changing = [], late = [] } = {}) {
+  const fails = Object.entries(widths).filter(([, r]) => !r.pass && !r.owed && r.pct != null).map(([w, r]) => [Number(w), r]); const waiting = new Set(waits.map(Number)); const by = { now: new Map(), again: new Map() }; const put = (k, what, w) => by[k].set(what, [...(by[k].get(what) || []), w]);
+  const partsOf = (r) => [...(r.missing || []).map((m) => ({ text: m.text, what: `missing text "${m.text.slice(0, 40)}"` })), ...(r.content || []).filter((c) => /^(words|link|alt)$/.test(c.kind)).map((c) => ({ text: c.text, what: say[c.kind](c) }))];
+  const count = new Map(); for (const [w, r] of fails) if (!late.map(Number).includes(w)) for (const what of new Set(partsOf(r).map((x) => x.what))) count.set(what, (count.get(what) || 0) + 1);
+  for (const [w, r] of fails) {
+    const sure = !waiting.has(w);
+    const parts = partsOf(r); const ours = /^(overflow \+|masks\.json )/; const smooth = (r.content || []).filter((c) => c.kind === 'smoothing').map((c) => say.smoothing(c));
+    for (const x of parts) put(sure || (count.get(x.what) >= 3 && !late.map(Number).includes(w) && !/\d/.test(x.text) && !changing.some((t) => t.includes(x.text) || x.text.includes(t))) ? 'now' : 'again', x.what, w);
+    for (const x of r.reasons) if (!/^missing text \d|^and \d+ more content/.test(x) && !parts.some((y) => y.what === x)) put(sure || ours.test(x) || smooth.includes(x) ? 'now' : 'again', x, w);
+  }
+  return Object.fromEntries(Object.entries(by).map(([k, m]) => [k, [...m].map(([what, ws]) => ({ what, widths: ws }))]));
+}
+/** That, as one line. It says NOW only where there is something to repair. */
+export function finalLine(slug, { now, again }) {
+  const l = (x) => `${x.slice(0, 6).map((r) => `${r.widths.join(', ')}: ${r.what.slice(0, 160)}`).join('; ')}${x.length > 6 ? `; and ${x.length - 6} more` : ''}`;
+  return `${now.length ? `NOW: ${slug} fails again. Repair now, no look changes it: ${l(now)}. ` : `${slug} fails again. `}The live page is looked at again for: ${l(again) || 'nothing else'}. Not judged yet, no round is used`;
+}
 export const OWED = 'pictures pass, actions owed';
 /** A width whose picture, text and links pass and whose actions were not used with the code of now: no pass, and no failed round. Pure. */
 export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons: [why] });
@@ -1385,7 +1408,10 @@ async function checkNow(o) {
     }
     const owes = Object.values(page.widths).some((r) => r.owed) && Object.values(page.widths).every((r) => r.pass || r.owed || r.away);
     page.rounds = roundsOf(prev) + Number(!owes && Object.values(page.widths).some((r) => r.pct != null) && !(prev.inputs && prev.inputs === page.inputs));
-    page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
+    page.at = new Date().toISOString(); if (wait.length) {
+      writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); const changing = [...(allow[slug] || []).map((x) => x.text), ...o.widths.flatMap((w) => { const l = liveSide(o, slug, w); return l ? l.items.filter((i) => i.text && (i.variable || l.variable.some((v) => i.y < v.y + v.h && i.y + i.h > v.y))).map((i) => i.text) : []; })];
+      const line = finalNow(page.widths, wait, { changing, late: o.widths.filter((w) => { const r = seen[w].read; return r && ((r.arrived || {}).came > 0 || (r.late || []).length); }) }); console.log(finalLine(slug, line)); log(o, 'fails again', { slug, now: line.now.length, again: line.again.length }); return wait;
+    }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, left: chosen.size - pages.length }); if (back) console.log(back);

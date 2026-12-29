@@ -22,7 +22,8 @@ never run a check in the foreground: the shell's time limit stops it half way. A
 
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
-first failures while the others are still being judged. A page whose check has not ended passes nowhere. Every
+first failures while the others are still being judged. Where a page fails again, a `NOW` line names what you can repair at
+once, before the live page is looked at again for the rest. A page whose check has not ended passes nowhere. Every
 page type gets its first result before any page gets a second round, and every page before any but the home page
 gets a third: with `--only` too, the check takes along what was built and never judged, and says so.
 
