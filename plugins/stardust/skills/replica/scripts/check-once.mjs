@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
+import { ONCE_MORE, RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -88,7 +88,7 @@ detail: loads one failing page at one width and lists, part by part, what the li
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
   action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
-  sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is listed as not used, and fails where the live page used it
+  sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is used again, alone, in another ${ACTION_LIMIT_MS / 1000} s; what is left then is no fault and no pass: the page stays open
   (where the live page's time was over, ours has up to twice the time, to try as many). What the live page had no time for is named in a note.
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
   without a result, then a changed home page, then in turn a
@@ -343,7 +343,13 @@ export function fittedRules(css, widths = WIDTHS) {
 const fittedFiles = () => ['blocks', 'styles'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.css')).flatMap((f) => fittedRules(readFileSync(join(d, f), 'utf8')).map((x) => `${join(d, f)}:${x.line} ${x.rule}`)));
 
 // ---- pure: rows ------------------------------------------------------------------------------------------
-const actionReasons = (a) => (a.error ? [a.error] : [...a.problems.slice(0, 6).map(sayAction), ...(a.problems.length > 6 ? [`and ${a.problems.length - 6} more actions`] : [])]);
+const actionReasons = (a) => { if (a.error) return [a.error]; const l = a.problems.filter((p) => !p.time); return [...l.slice(0, 6).map(sayAction), ...(l.length > 6 ? [`and ${l.length - 6} more actions`] : [])]; };
+/** What ours had no time for, twice: no fault of the page, and no pass. */
+export const TIME_UP = 'not judged, no fault of the page and no round used: there was no time left for';
+/** The width with that: alone it is owed, beside a failure it is said. `timeUp` = in how many checks in a row (timesUp). Pure. */
+function withTime(r) { const l = ((r.actions || {}).problems || []).filter((p) => p.time); if (!l.length) return r; const line = `${TIME_UP} ${l.slice(0, 3).map(sayAction).join('; ')}${l.length > 3 ? ` … (${l.length})` : ''}`; return r.reasons.length ? { ...r, reasons: [...r.reasons, line] } : { ...owe(r, line), timeUp: l.some((p) => p.what === ONCE_MORE) ? 0 : 1 }; }
+/** After two checks in which nothing of the page changed another one does not help: the check cannot see it (close-run.mjs). Pure. */
+export const timesUp = (old, now, same) => (now.timeUp && same && old && old.timeUp ? { ...now, timeUp: old.timeUp + 1 } : now);
 /**
  * Did the machine lose the picture of our page, and not the page itself? `said` = what the capture said (eds.json). A capture that was ended because it took
  * too long, or a browser that died: it is taken once more, alone. An answer of the host (404, 500) is the page's own. → why, or null. Pure.
@@ -379,7 +385,7 @@ export function widthResult(row, read) {
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error }; }
   r.reasons.push(...r.content.slice(0, 6).map((p) => say[p.kind](p))); if (r.content.length > 6) r.reasons.push(`and ${r.content.length - 6} more content differences`);
   r.pass = r.reasons.length === 0;
-  return r;
+  return withTime(r);
 }
 /**
  * A page that fails again, before the second look at its live page: what of it no look can change, and what is looked at again. Final are: all reasons of a width
@@ -410,7 +416,7 @@ export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons:
 /** Where the live page's own were never recorded: there is nothing to compare with, the pictures are judged all the same. */
 export const UNRECORDED = `${OWED}: the live page's are not recorded`;
 /** The same width once they were used. Pure. */
-export function withActions({ owed, ...r }, actions) { const reasons = actionReasons(actions); return { ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }; }
+export function withActions({ owed, timeUp, ...r }, actions) { const reasons = actionReasons(actions); return withTime({ ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }); }
 export const UNJUDGED = 'not judged yet: its check is running or was stopped, run check again';
 /** A page's row in the shape update-coverage.mjs --gate reads: the worst width decides, an error never passes. */
 export function pageRow(page) {
@@ -659,9 +665,11 @@ async function freeze(o) {
       dropReference(dir); const m = join(GATES, 'menus'); if (acts && existsSync(m)) for (const f of readdirSync(m)) if (f.startsWith(`${w}-`) && (readJson(join(m, f)) || {}).page === p.slug) rmSync(join(m, f));
       log(o, 'other site', { slug: p.slug, width: w, host }); if (!again) say(p, w, `NOT captured yet: the live server answered with a page of ${host}. It is asked for again after the others; until then the page is not judged, do not wait for it`); return { host };
     }
-    if (r.code === 0 && acts && !actionRecord(join(dir, 'actions')) && was && was === at()) { // a reference from before actions were recorded: one load for them alone
+    // a reference from before actions were recorded, or one in which an arrow had not had its time and ours does nothing there: one load for them alone
+    const first = acts && actionRecord(join(dir, 'actions')); const unseen = first && !first.again && ((((readJson(join(outDir(o), 'pages', `${p.slug}.json`)) || {}).widths || {})[w] || {}).actions?.problems || []).some((x) => x.what === ONCE_MORE);
+    if (r.code === 0 && acts && (!first || unseen) && was && was === at()) {
       const aside = join(dir, 'actions-only'); rmSync(aside, { recursive: true, force: true }); const x = await capture(aside, false); said = x.err;
-      if (x.code === 0 && actionRecord(join(aside, 'actions'))) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(aside, 'actions'), join(dir, 'actions')); later += 1; } rmSync(aside, { recursive: true, force: true });
+      if (x.code === 0 && actionRecord(join(aside, 'actions'))) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(aside, 'actions'), join(dir, 'actions')); later += 1; const f = join(dir, 'actions', 'record.json'); if (unseen) writeJson(f, { ...readJson(f), again: true }); } rmSync(aside, { recursive: true, force: true });
     }
     const noActions = r.code === 0 && acts && !actionRecord(join(dir, 'actions'));
     if (!again && (r.code === 124 || (noActions && /actions not recorded: STUCK/.test(said)))) {
@@ -863,7 +871,7 @@ export async function readInTime(front, browser, url, width, asks, newer = [], {
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock, first }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 3 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock, first }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     const gone = n === 1 && (r.error || (r.used || {}).error) && browser.isConnected && !browser.isConnected(); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
@@ -1205,12 +1213,12 @@ async function checkNow(o) {
     const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
     return async (p, read, files) => {
       const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // ours tries as many controls as the live page's record did, in at most twice the time: where that one used the menus as well, it had twice the time
-      const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 2 * ACTION_LIMIT_MS + 60000) }); return null; };
+      const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 3 * ACTION_LIMIT_MS + 60000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
         const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); };
         if (!o.pass.includes('--no-dismiss')) { const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null; await front.dismissOverlays(p, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false }); }
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, more: () => ({ made: made(build, doc, files()) }) });
+        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, more: () => ({ made: made(build, doc, files()) }) });
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); used.set(key, { error: last(e.message.split('\n')[0]) }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);
@@ -1406,7 +1414,7 @@ async function checkNow(o) {
         if (!again) { wait.push(w); page.widths[w] = { ...now, look: old.look, fails: old.fails || 0 }; continue; }
         if (read && !read.reference) { read.reference = NO_LOOK; now = result(); }
       }
-      now = lostAgain(old, now, prev.build === build && prev.inputs === page.inputs);
+      now = timesUp(old, lostAgain(old, now, prev.build === build && prev.inputs === page.inputs), prev.build === build && prev.inputs === page.inputs);
       // a round is a failed check of a page that was changed since the last one
       const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
@@ -1474,7 +1482,7 @@ async function checkNow(o) {
       const local = entries(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); const build = buildOf(p); const doc = docOf(build);
       const judgedNow = now && pages.some((r) => r.slug === slug) && x.inputs === gateAll.digest(Object.entries(now).sort());
       if (!now || !(judgedNow || o.widths.every((w) => x.widths[w].away || (recordOf(o, { p, w, prev: x, now, build, gateAll, doc }) || {}).same))) { why('changed since it was judged'); continue; }
-      const owed = o.widths.filter((w) => x.widths[w].owed); if (owed.length) todo.push({ slug, p, x, owed });
+      const owed = o.widths.filter((w) => x.widths[w].owed && x.widths[w].timeUp === undefined); if (owed.length) todo.push({ slug, p, x, owed });
     }
     if (repairs.length && !stillOpen.length) todo.splice(0, todo.length, ...todo.filter((t) => isHome(t.p))); stillOpen.push(...repairs); if (stillOpen.length > repairs.length || !todo.length) return;
     const follows = (slug) => Number(todo.find((t) => t.slug === slug).owed.some((w) => (liveActions(o, slug, w) || {}).first?.header.same)); todo.sort((a, b) => follows(a.slug) - follows(b.slug)); // the page its menus are used on goes first
@@ -1509,7 +1517,8 @@ async function checkNow(o) {
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Repair photos with the next change of their block, not one by one`);
-  const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
+  const slow = owing.filter((r) => Object.values(r.widths).some((x) => x.timeUp !== undefined)); for (const r of slow) { const n = Object.values(r.widths).map((x) => x.timeUp).filter((x) => x !== undefined); console.log(`${r.slug} — ${r.reasons.join('; ')}. ${n.includes(0) ? 'Start check-once.mjs freeze: it uses the live page once more, then check' : n.every((x) => x > 1) ? 'So it was in the check before: it stays open, list it in the report' : 'The next check uses them again; nothing to repair'}`); }
+  const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug) && !slow.includes(r)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
   const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); sayClosed();
   if (older.size) console.log(`not checked with the code of now: ${some([...older])}. They passed before it changed: when these pages pass, one check without --only, before you finish`);
@@ -1598,7 +1607,7 @@ function referenceOf(o, slug, w) {
   const looks = dir && readJson(join(dir, 'rechecks.json'));
   return base ? { dir, base, pending: base.captures === 1 && !looks, picturesOnly: !!looks && looks.length > 0 && looks.every((x) => x.actions === false) } : null;
 }
-const actionFails = (r) => (((r || {}).actions || {}).problems || []).some((p) => !p.on);
+const actionFails = (r) => (((r || {}).actions || {}).problems || []).some((p) => !p.on && !p.time); // a look at the live page tells nothing about our time
 /** Has this failure still to wait for a look at the live page? One for its picture and texts; one with the actions, when an action fails and no look had them. */
 export function needsLook(ref, r) { return !!ref && (ref.pending || (ref.picturesOnly && actionFails(r))); }
 const lockOf = (out) => join(out, 'recheck.lock');

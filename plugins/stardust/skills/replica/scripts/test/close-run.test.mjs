@@ -116,6 +116,11 @@ await check('rounds_used: only when every page that fails has every check used, 
   assert.equal(await run([row], [{ ...good[0], pass: false }]), 2, 'a feature is open'); process.env.LEFT = 'failed: 1 — /a|not live: 1 — /z'; assert.equal(await run([row], good), 2, 'a page is not live'); process.env.LEFT = 'failed: 1 — /a';
   record({ late: undefined }); assert.equal(await run([row], good), 2, 'its late check is still to come'); rmSync('stardust/replica/gates/check/pages/a.json'); assert.equal(await run([row], good), 2, 'no record');
 });
+await check('a page with no fault but actions nobody had time for, in two checks in a row: check_cannot_see, by name; after one check, or beside a fault, open', async () => {
+  const line = 'not judged, no fault of the page and no round used: there was no time left for action "slider at 800" cannot be used: no time left for 6 of its 6 dots'; const row = (n, more = {}) => ({ slug: 't', path: '/t', url: `${site}/t`, pass: false, widths: { 360: { pass: false, owed: true, timeUp: n, reasons: [line] }, 1440: { pass: true, reasons: [] }, ...more } });
+  process.env.LEFT = 'failed: 1 — /t'; assert.equal(await run([row(2)], good), 4, said.join('\n')); assert.match(said.join('\n'), /^the check cannot see — \/t at 360: not judged, no fault[^\n]*"slider at 800"/m); assert.match(last(), /check_cannot_see 1,/);
+  assert.equal(await run([row(1)], good), 2); assert.equal(await run([row(0)], good), 2); assert.equal(await run([row(2, { 1440: { pass: false, reasons: ['overflow +9px'] } })], good), 2); process.env.LEFT = '';
+});
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);
 });

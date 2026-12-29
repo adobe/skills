@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, max-len */
+/**
+ * skills/replica/scripts/test/actions-time.test.mjs — what a side had no time for is no answer: a picture that comes late on the live page, a long slider of ours.
+ *   node test/actions-time.test.mjs
+ */
+import assert from 'node:assert/strict';
+import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { UNUSED, compareActions, sayAction, tellNotes } from '../actions-compare.mjs';
+import { unusedOf, useActions } from '../actions-use.mjs';
+import { TIME_UP, nothingLeft, roundsUsed, timesUp, widthResult, withActions } from '../check-once.mjs';
+
+let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1500)}`); } };
+const time = { control: ['slider at 800'], what: 'cannot be used', detail: 'no time left for 2 of its 9 dots', time: true }; const fault = { control: ['Menu'], what: 'does nothing', detail: '' };
+const width = (...problems) => widthResult({ pass: true, pct: 0.1 }, { overflow: 0, missing: [], actions: { key: 'k', problems, notes: [] } });
+await check('nothing but time: no pass, no failed round, named; beside a fault it is said and the fault counts', () => {
+  const r = width(time); assert.deepEqual([r.pass, r.owed, r.timeUp, r.reasons], [false, true, 1, [`${TIME_UP} action "slider at 800" cannot be used: no time left for 2 of its 9 dots`]]); assert.equal(roundsUsed({ fails: 1 }, r), 1);
+  const two = width(fault, time); assert.deepEqual([two.pass, two.owed, two.reasons.length], [false, undefined, 2]); assert.match(two.reasons[0], /^action "Menu" does nothing/); assert.equal(roundsUsed(null, two), 1); assert.equal(width().pass, true);
+  assert.equal(withActions(r, { key: 'k', problems: [], notes: [] }).pass, true); assert.equal(withActions(r, { key: 'k', problems: [], notes: [] }).timeUp, undefined);
+});
+await check('twice in a row, with nothing changed, is counted; after a change it starts again', () => {
+  const page = (...w) => ({ widths: Object.fromEntries(w.map((x, i) => [i, x])) }); const pass = { pass: true }; const once = width(time); const twice = timesUp(once, width(time), true); assert.equal(twice.timeUp, 2); assert.equal(timesUp(once, width(time), false).timeUp, 1); assert.equal(timesUp(once, pass, true), pass);
+  assert.equal(nothingLeft([{ slug: 'a', ...page(pass, twice) }]), null, 'no round was used');
+  const open = { ...time, what: 'has to be used on the live page once more' }; assert.equal(timesUp(width(open), width(open), true).timeUp, 0, 'as long as the live page was not used once more it does not count');
+});
+
+let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions-time (no browser: ${e.message.split('\n')[0]})`); process.exit(failed ? 1 : 0); }
+const N = 12; const ALL = Array.from({ length: N }, (_, i) => `Story number ${i + 1}`); const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#36c"/></svg>';
+const html = (body, code) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title><style>body{margin:0;font:16px/24px Arial}main{padding:20px;height:1600px}#stage{width:300px;height:200px}button{font:14px Arial;width:26px;height:26px;padding:0}.arrow{width:90px}</style><main><h1>Stories</h1>${body}</main><script>${code}</script></html>`;
+const arrow = (code) => html('<div id="stage"><img src="/one.svg" width="300" height="200" alt="The harbour"></div><button class="arrow">Previous</button>', `const S=document.querySelector('#stage');document.querySelector('button').onclick=()=>{${code}};`);
+const next = (wait) => `S.innerHTML='';const i=new Image(300,200);i.alt='The island';i.onload=()=>S.append(i);i.src='/two.svg?${wait}'`;
+/** Dots, the first is the current one; `dead` = its last dot does nothing. Every title stands in a list below as well. */
+const dots = (dead) => html(`<h2></h2><div>${ALL.map((_, i) => `<button aria-label="Slide ${i + 1} of ${N}"></button>`).join('')}</div><ul>${ALL.map((t) => `<li>${t}</li>`).join('')}</ul>`, `const H=document.querySelector('h2');const T=${JSON.stringify(ALL)};H.textContent=T[0];document.querySelectorAll('button').forEach((b,n)=>{b.onclick=()=>{if(${dead ? `n!==${N - 1}` : 'true'})H.textContent=T[n];};});`);
+const use = async (page, options = {}) => {
+  const c = await newContext(browser, { viewport: { width: 360, height: 700 } }); const p = await c.newPage();
+  await p.route('**/*', async (r) => { const u = new URL(r.request().url()); if (!u.pathname.endsWith('.svg')) { await r.fulfill({ contentType: 'text/html', body: page }); return; } await new Promise((ok) => { setTimeout(ok, Number(u.search.slice(1)) || 0); }); await r.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => {}); });
+  await p.goto('http://a.test/'); const r = await useActions(p, { width: 360, ...options }); await c.close(); return r;
+};
+const judge = (live, ours) => { const r = compareActions(live, ours, { place: (h) => h }); return { problems: r.problems.map(sayAction), time: r.problems.map((p) => !!p.time), notes: tellNotes(r.notes).join('\n') }; };
+
+const dead = await use(arrow('')); const [late, never, empty] = await Promise.all([use(arrow(next(3000))), use(arrow(next(20000))), use(arrow("S.innerHTML=''"))]);
+await check('the next picture comes three seconds later on the live page: it is waited for, and a dead arrow of ours fails', () => { const { did } = late.controls[0]; assert.equal(did.settled, undefined); assert.ok(did.appeared.length > 0, JSON.stringify(did)); assert.match(judge(late, dead).problems.join(), /"Previous" does nothing/); });
+await check('it had not come when the wait ended: open until the live page was used once more, and open and named after that; never "it leaves an empty place"', () => {
+  const { did } = never.controls[0]; assert.ok(did.gone.length > 0 && !did.settled, JSON.stringify(did)); const r = judge(never, dead); assert.match(r.problems.join(), /^action "Previous" has to be used on the live page once more: [^\n]*ours does nothing$/); assert.deepEqual(r.time, [true]); assert.doesNotMatch(r.notes, /bring none/);
+  assert.match(judge({ ...never, again: true }, dead).problems.join(), /^action "Previous" not judged: [^\n]*in two looks/); assert.deepEqual(judge(never, late).problems, [], 'ours does something there');
+});
+await check('nothing is asked for and nothing comes: the place is empty on the live page, a note', () => { assert.equal(empty.controls[0].did.settled, true); const r = judge(empty, dead); assert.deepEqual(r.problems, []); assert.match(r.notes, /1 arrow\(s\) take a picture away on the live page and bring none/); });
+
+const live = await use(dots(false)); const [good, bad, slow] = await Promise.all([use(dots(false), { limitMs: 2500, extraMs: 60000 }), use(dots(true), { limitMs: 2500, extraMs: 60000 }), use(dots(false), { limitMs: 2500, extraMs: 4500 })]);
+await check('the live page\'s first dot was the current one: pressed again after another one it shows its story', () => { assert.equal(live.late, 0); assert.ok(live.controls.every((c) => c.did && !c.did.none), JSON.stringify(live.controls.map((c) => c.did))); });
+await check('dots the time did not suffice for are used after all: a good copy passes', () => { assert.equal(good.late, 0); assert.deepEqual(judge(live, good).problems, []); });
+await check('the last dot is dead, though every word is in the page: found', () => { assert.equal(bad.controls.at(-1).did.sure, true); const r = judge(live, bad); assert.deepEqual(r.problems, [`action "slider at ${live.controls[0].y}" does nothing: 1 of its ${N} dots`]); assert.deepEqual(r.time, [false]); });
+await check('the time was not enough twice: only that is said', () => { assert.ok(unusedOf(slow.controls, UNUSED.time) > 0); const r = judge(live, slow); assert.equal(r.problems.length, 1); assert.match(r.problems[0], /no time left for \d+ of its 12 dots/); assert.deepEqual(r.time, [true]); });
+await browser.close(); console.log(failed ? `\nactions-time: ${failed} check(s) failed` : '\nactions-time: all checks passed'); process.exit(failed ? 1 : 0);

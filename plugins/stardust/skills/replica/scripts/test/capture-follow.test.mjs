@@ -6,7 +6,8 @@
  *   node test/capture-follow.test.mjs
  */
 import assert from 'node:assert/strict';
-import { followRepairs, onlyOurs, stoodStill } from '../capture-follow.mjs';
+import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { followRepairs, followStep, onlyOurs, stoodStill } from '../capture-follow.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 const f = (more) => ({ name: 'svg.kiss', text: '', x: 30, top: 100, w: 48, h: 60, from: 900, to: 5100, ...more });
@@ -50,6 +51,12 @@ await t.check('no position at all, a box that ends with it, a transform around i
   assert.match(why('fixed'), /header [^\n]*ours stands: a transform, filter or contain on div\.top makes its position: fixed stand/); assert.doesNotMatch(why('fixed'), /kiss/);
 });
 await t.check('what follows on ours only is a line to look at, no failure', () => { assert.equal(t.record('extra').pass, true, why('extra')); assert.match(r.out, /REPAIR extra — b\.note follows the reader from y \d+ to \d+: on the live page nothing does there/); assert.doesNotMatch(r.out, /REPAIR same/); });
+await t.check('what a step costs on a page of 6,000 elements, 40 of them sticky', async () => {
+  const b = await openBrowser({ mode: 'chrome' }); const c = await newContext(b, { viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+  await p.setContent(`<main>${Array.from({ length: 40 }, (_, i) => `<section style="height:500px"><b style="position:sticky;top:${i}px">Part ${i}</b>${'<div><i><a href="/x">word</a></i></div>'.repeat(50)}</section>`).join('')}</main>`);
+  const ms = []; const n = await p.evaluate(() => document.querySelectorAll('*').length); for (let y = 0; y < 18000; y += 300) { await p.evaluate((to) => window.scrollTo(0, to), y); const from = performance.now(); await p.evaluate(followStep); ms.push(performance.now() - from); }
+  await b.close(); ms.sort((x, y) => x - y); console.log(`  ${n} elements: ${ms[30].toFixed(1)} ms a step, at most ${ms.at(-1).toFixed(1)}`); assert.ok(ms[30] < 100, String(ms[30]));
+});
 const at = 'stardust/replica/gates/all-360/cut/baseline.json'; const old = JSON.parse(t.get(at)); delete old.follows; t.put(at, JSON.stringify(old)); t.put('content/cut.html', '<main><div>again</div></main>');
 await t.check('a live record from before this says nothing about it', async () => { r = await t.run('--only', 'cut'); assert.equal(t.record('cut').pass, true, why('cut')); });
 t.end();

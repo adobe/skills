@@ -11,6 +11,8 @@ export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
 export const MORE = /\b(load|show|see|view) (more|all)\b|mehr (anzeigen|laden)|voir plus|ver más|mostra altro|toon meer/i;
 const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguiente|anterior|volgende|vorige)\b|\b(slide|carousel|page|item)\b.*\d|^\d+$/i;
+/** A slider's arrow, or one of its dots. Pure. */
+export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
 export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', gone: 'no longer there', header: 'same header as an earlier page' };
 export const PLACE_TOL = 8; // px an open panel may be away from its place
@@ -112,7 +114,7 @@ export function compareActions(live, build, { place, eyes = null }) {
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
   const addresses = (rows, spell) => new Set(rows.filter((r) => r.href).map((r) => spell(r.href)));
   // a slider is judged as a whole: which slide a dot or an arrow brings depends on the one before
-  const sliders = []; const isDot = (c) => /\d/.test(nameOf(c));
+  const sliders = [];
   for (const l of live.controls) {
     if (!STEP.test(nameOf(l)) || l.kind === 'page' || l.foreign) continue; const s = sliders.find((x) => Math.abs(x.y - l.y) < 60 && x.at === l.at);
     if (s) s.of.push(l); else sliders.push({ y: l.y, at: l.at, of: [l], dead: 0, open: 0 });
@@ -144,7 +146,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d?.unclear) { note(UNCLEAR, `${b ? '' : 'not found here; '}on the live page only ${told(d.unclear)} changed`); return; }
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
       if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
-      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : ''); else note('not found here', `not used on the live page: ${l.unused}`); return;
+      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : {}); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
@@ -157,14 +159,14 @@ export function compareActions(live, build, { place, eyes = null }) {
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
-    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e && b.unused === UNUSED.time) { slider.open += 1; return; } const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
+    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e && b.unused === UNUSED.time) { slider.open += 1; return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
       if (b.there === null) say('leads nowhere', `there is no #${b.to} on the page`); else if (Math.abs(b.toY - d.stands) > far + 100) say('scrolls elsewhere', `to ${b.toY} px, on the live page to ${d.stands}`, { by: { scroll: b.toY - d.stands } }); return;
     }
     // an arrow that takes a picture away and brings none leaves an empty place: a fault of the live page, not to be copied. A filter, and what closes, are no arrows
-    if (slider && !isDot(l) && !CLOSE.test(nameOf(l)) && d.gone.length && !d.appeared.length && !d.dx && !d.dy && !d.goes && !d.media.length && Math.abs(d.scroll) < 3 && (!e || e.none)) { note(EMPTIES, `it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')} and nothing comes in its place; here it stays`); return; }
-    if (!e) { say('cannot be used', b.unused); return; }
+    if (slider && !isDot(l) && !CLOSE.test(nameOf(l)) && d.gone.length && !d.appeared.length && !d.dx && !d.dy && !d.goes && !d.media.length && Math.abs(d.scroll) < 3 && (!e || e.none)) { if (!d.settled) say(live.again ? 'not judged' : ONCE_MORE, `on the live page it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')}, and nobody saw whether something comes in its place${live.again ? ', in two looks' : ''}; ours does nothing`, { time: true, live: true }); else note(EMPTIES, `it hides ${some(d.gone.map((g) => (g.t || g.k || '').slice(0, 40)), 2, ' / ')} and nothing comes in its place; here it stays`); return; }
+    if (!e) { say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : {}); return; }
     if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}${e.unclear ? `; here only what also moves by itself changed: ${told(e.unclear)}` : ''}`); return; }
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
     if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes && stands) { /* the address already named the chapter: the same link was used before */ } else if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
@@ -201,18 +203,18 @@ export function compareActions(live, build, { place, eyes = null }) {
     const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
     const there = rows(mine.map(([l]) => l)); const here = rows(mine.map(([, b]) => b));
     if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
+    if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`, { time: true }); continue; } // what those bring is neither missing nor there
     const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
     const missing = said(there).filter((w) => !known.has(w)); const other = new Set(said(there));
     // our page has the link, in a slide that our presses did not reach: the two sides may start on different slides
     const have = new Set([...addresses(here, B), ...(build.links || []).map((x) => B(x.href))]); const asked = addresses(there, L); const gone = [...asked].filter((x) => !have.has(x));
-    if (s.open && (missing.length > 1 || gone.length)) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`); continue; } // what those bring is neither missing nor there: they are used again by the next check
     if (missing.length > 1) say('words missing', some(missing, 14), { of: missing, instead: said(here).filter((w) => !other.has(w)).length });
     if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...have].filter((x) => !asked.has(x)).length });
   }
   return { problems, notes, compared };
 }
 /** The faults of a header are listed on the page its menus were used on: one line stands for them on the others, and fails them too. Pure. */
-export const headerOnce = (problems, page) => { const n = problems.filter((p) => p.header).length; return n ? [{ control: ['header'], what: `see ${page}`, detail: `${n} fault${n > 1 ? 's' : ''} of the header they share`, on: page }] : []; };
+export const headerOnce = (problems, page) => { const n = problems.filter((p) => p.header).length; return n ? [{ control: ['header'], what: `see ${page}`, detail: `${n} fault${n > 1 ? 's' : ''} of the header they share`, on: page, ...(problems.every((p) => !p.header || p.time) ? { time: true } : {}) }] : []; };
 /** A problem in one line. */
 export const sayAction = (p) => `action "${p.control.join(' › ')}" ${p.what}${p.detail ? `: ${p.detail}` : ''}`;
 /**
@@ -225,9 +227,10 @@ export function bothSay(first, second, secondLive) {
   const less = (p) => p.instead !== undefined && p.instead < INSTEAD * (p.of ? p.of.length : 1);
   const same = (p, q) => less(p) || less(q) || (p.of && q.of ? p.of.some((w) => q.of.includes(w)) : p.by && q.by ? Object.keys(p.by).some((k) => p.by[k] * q.by[k] > 0) : true); const stands = (p) => (again.get(key(p)) || []).some((q) => same(p, q));
   const unused = new Set(); const walk = (list, way) => list.forEach((c) => { const w = [...way, nameOf(c).slice(0, 40)]; if (c.unused) unused.add(w.join(' › ')); walk(c.inside || [], w); }); walk(secondLive.controls, []);
-  return first.filter((p) => stands(p) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
+  const at = (p) => p.control.join(' › '); // what the first look could not tell is what the second one says of the same control
+  return first.flatMap((p) => (p.live ? second.filter((q) => at(q) === at(p)) : [p])).filter((p) => p.live || stands(p) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
 }
-const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
+export const ONCE_MORE = 'has to be used on the live page once more'; const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
 const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices

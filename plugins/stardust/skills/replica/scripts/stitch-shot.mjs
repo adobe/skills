@@ -557,12 +557,17 @@ export async function turnsInPage({ settle = 1200 } = {}) {
   }
   return found;
 }
-/** turnsInPage with the network shut: no request leaves the page, no dialog stays open, and a page that was to be left, or opened a window, says nothing. Never throws. */
+/** Runs IN EVERY FRAME: what a route does not see. An open socket sends nothing, a beacon and a worker are asked for nothing; `off` false gives them back. */
+export function muteInPage(off) {
+  const all = [[window.WebSocket && WebSocket.prototype, 'send'], [window.RTCDataChannel && RTCDataChannel.prototype, 'send'], [window.Navigator && Navigator.prototype, 'sendBeacon'], [window.Worker && Worker.prototype, 'postMessage']];
+  const was = window.__sdMute || (window.__sdMute = all.map(([o, k]) => o && o[k])); all.forEach(([o, k], i) => { if (o) o[k] = off ? () => true : was[i]; }); if (!off) delete window.__sdMute;
+}
+/** turnsInPage with the network shut: no request leaves the page, by no way, no dialog stays open, and a page that was to be left, or opened a window, says nothing. Never throws. */
 async function turnsByHand(page, alive) {
   let other = false; const shut = (r) => { if (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame()) other = true; return r.abort().catch(() => {}); };
   const dialog = (d) => { other = true; d.dismiss().catch(() => {}); }; const popup = (p) => { other = true; p.close().catch(() => {}); };
-  const beat = setInterval(alive, 5000); page.on('dialog', dialog); page.on('popup', popup); await page.context().route('**/*', shut);
-  try { const found = await page.evaluate(turnsInPage); return other ? [] : found; } catch { return []; } finally { clearInterval(beat); await page.context().unroute('**/*', shut).catch(() => {}); page.off('dialog', dialog); page.off('popup', popup); }
+  const beat = setInterval(alive, 5000); page.on('dialog', dialog); page.on('popup', popup); await page.context().route('**/*', shut); const mute = (off) => Promise.all(page.frames().map((f) => f.evaluate(muteInPage, off).catch(() => {}))); await mute(true);
+  try { const found = await page.evaluate(turnsInPage); return other ? [] : found; } catch { return []; } finally { clearInterval(beat); await mute(false); await page.context().unroute('**/*', shut).catch(() => {}); page.off('dialog', dialog); page.off('popup', popup); }
 }
 // What the capture read back from the captured document (win.__sdTimerHold) → the record's `timers`. A document
 // without the state, or with another threshold, is not a held capture: throws (exit 1, nothing written).

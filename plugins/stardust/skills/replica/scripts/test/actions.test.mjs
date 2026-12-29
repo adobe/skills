@@ -304,9 +304,11 @@ await check('a slider whose dots ours had no time for: that is said and fails, a
   assert.match(judge(shows(1), none, none, none, shows(5)).join('\n'), /does nothing: 3 of its 5 dots\n[^\n]*words missing[^\n]*\n[^\n]*links missing/);
 });
 await check('an arrow that takes a picture away on the live page and brings none: ours need not, that is a note; an arrow that brings one, a filter, and what closes, have to', () => {
-  const arrow = (name, more) => c(name, { x: name === 'Next' ? 200 : 20, y: 800, did: did(more) }); const pic = { gone: [{ k: 'img', t: '', x: 1, y: 700, w: 300, h: 200 }] }; const none = { none: true };
+  const arrow = (name, more) => c(name, { x: name === 'Next' ? 200 : 20, y: 800, did: did(more) }); const pic = { gone: [{ k: 'img', t: '', x: 1, y: 700, w: 300, h: 200 }], settled: true }; const none = { none: true };
   const theirs = (prev) => [arrow('Previous', prev), arrow('Next', { appeared: [row('Two')] })]; const ours = (prev) => [arrow('Previous', prev), arrow('Next', { appeared: [row('Two')] })];
   const r = compareActions(rec(theirs(pic)), rec(ours(none)), { place }); assert.deepEqual(r.problems, []); assert.match(tellNotes(r.notes).join('\n'), /^1 arrow\(s\) take a picture away on the live page and bring none, [^\n]*"Previous"$/);
+  const early = (more, b = ours(none)) => compareActions(rec(theirs({ ...pic, settled: undefined }), more), rec(b), { place }); assert.deepEqual(early().problems.map((p) => [p.what, p.time]), [['has to be used on the live page once more', true]], 'its next picture may have been on the way'); assert.deepEqual(early({ again: true }).problems.map((p) => [p.what, p.time]), [['not judged', true]]); assert.deepEqual(early({}, ours(pic)).problems, [], 'ours does something there');
+  assert.deepEqual(bothSay(early().problems, [], rec(theirs(pic))), [], 'the second look saw that it stays empty'); assert.deepEqual(bothSay(early().problems, [{ control: ['Previous'], what: 'does nothing' }], rec(theirs(pic))).map((p) => p.what), ['does nothing'], 'or what comes there');
   assert.match(said(theirs({ ...pic, appeared: [row('One')] }), ours(none))[0].join(), /"Previous" does nothing/); assert.match(said(theirs(pic), [])[0].join('\n'), /"Next" missing/);
   assert.match(said([c('Only sea', { did: did(pic) })], [c('Only sea', { did: did(none) })])[0].join(), /"Only sea" does nothing/); for (const name of ['Close', 'Cancel']) assert.match(said([c(name, { did: did(pic) })], [c(name, { did: did(none) })])[0].join(), new RegExp(`"${name}" does nothing`), name);
 });
@@ -321,9 +323,10 @@ await check('a slider that starts on another slide here: a link of a slide our p
   const arrow = (n) => c('Next', { x: 200, y: 800, did: did({ appeared: [row(`Bar ${n}`, { href: `http://a/${n}` })] }) }); const judge = (links) => compareActions(rec([arrow(1)]), rec([arrow(2)], { words: ['Bar 1'], links }), { place }).problems.map((p) => p.what);
   assert.deepEqual(judge([{ t: 'Bar 1', href: 'http://b/1' }]), []); assert.deepEqual(judge([]), ['links missing']);
 });
-await check('dots ours had no time for, and nothing missing without them: no fault', () => {
-  const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`)] }) }); const open = { unused: UNUSED.time };
-  const judge = (words) => compareActions(rec([1, 2, 3].map((n) => dot(n, shows(n)))), rec([dot(1, shows(1)), dot(2, open), dot(3, open)], { words }), { place }).problems.map((p) => p.what); assert.deepEqual(judge(['Story 1 2 3']), []); assert.deepEqual(judge([]), ['cannot be used']);
+await check('dots ours had no time for: neither a fault nor a pass, also with every word in the page; a dead one at the end is found where it was pressed again', () => {
+  const dot = (n, more) => c(`Page ${n}`, { x: 20 * n, y: 800, ...more }); const shows = (n) => ({ did: did({ appeared: [row(`Story ${n}`)] }) }); const time = { unused: UNUSED.time }; const none = (sure) => ({ did: did({ none: true, ...(sure ? { sure } : {}) }) });
+  const judge = (last, words = ['Story 1 2 3']) => compareActions(rec([1, 2, 3].map((n) => dot(n, shows(n)))), rec([dot(1, shows(1)), dot(2, shows(2)), dot(3, last)], { words }), { place }).problems.map((p) => [p.what, !!p.time]);
+  assert.deepEqual(judge(time), [['cannot be used', true]]); assert.deepEqual(judge(time, []), [['cannot be used', true]]); assert.deepEqual(judge(none(true)), [['does nothing', false]]); assert.deepEqual(judge(none()), [], 'the current one, or a record from before'); assert.deepEqual(judge(shows(3)), []);
 });
 await check('time: markers that lie under another or outside the map cost none; where the live page ran out of it, ours tries as many controls, in at most twice the time', async () => {
   const [whole, first, more, less] = await all([() => use('map', 360, 'many', { limitMs: 30000 }), () => use('map', 1440, 'many', { limitMs: 3500 }), () => use('map', 1440, 'many', { limitMs: 3500, tries: 1000, earlier: () => 'home' }), () => use('map', 1440, 'many', { limitMs: 3500, earlier: () => 'home' })]);

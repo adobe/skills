@@ -31,6 +31,7 @@
 // page whose content arrives through one-shot timeouts.
 // Run: node plugins/stardust/skills/replica/scripts/test/stitch-shot.test.mjs
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -848,7 +849,7 @@ if (pwProbe.status !== 0) {
   pages['/carousel-interval'] = hero('setInterval(next, 5000);');
   pages['/carousel-chain'] = hero('const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000);');
   // a service that asks again every 3 s and moves nothing; a chain whose second link leaves the page, and one that asks a question: none is a slider
-  pages['/asks-again'] = hero("const ask = () => { fetch('/pinged', { method: 'POST' }); setTimeout(ask, 3000); }; setTimeout(ask, 3000);");
+  pages['/asks-again'] = hero("const line = new WebSocket(`ws://${location.host}/line`); const ask = () => { fetch('/pinged', { method: 'POST' }); navigator.sendBeacon('/beacon', 'still here'); if (line.readyState === 1) line.send('still here'); setTimeout(ask, 3000); }; setTimeout(ask, 3000);"); let said = 0; // what came over the open socket
   pages['/leaves'] = hero("let n = 0; const go = () => { n += 1; if (n > 1) { next(); document.location.href = '/ok'; } setTimeout(go, 3000); }; setTimeout(go, 3000);");
   pages['/question'] = hero("let n = 0; const go = () => { n += 1; if (n > 1) { next(); alert('Still here?'); } setTimeout(go, 3000); }; setTimeout(go, 3000);");
   // a slider on a page that moves as a whole a moment after it is back at the top
@@ -862,6 +863,7 @@ if (pwProbe.status !== 0) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(path === '/csp' ? { 'content-security-policy': CSP } : {}) });
     res.end(body);
   });
+  server.on('upgrade', (req, socket) => { socket.on('error', () => {}); socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}\r\n\r\n`); socket.on('data', (d) => { if ((d[0] & 15) === 1) said += 1; }); }); // eslint-disable-line no-bitwise
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const work = mkdtempSync(join(tmpdir(), 'stitch-e2e-'));
@@ -950,7 +952,7 @@ if (pwProbe.status !== 0) {
     });
     await check('e2e: a chain that moves nothing is a service: one load, `turns: []`, and running it by hand sends nothing', () => {
       assert.equal(asks.status, 0, asks.stderr); assert.equal(asked['/asks-again'], 1); assert.deepEqual(asks.cap.timers.turns, []); assert.equal(asks.cap.timers.chains, 1);
-      assert.equal(asked['/pinged'], 1, 'the page itself asked once, in its own time'); assert.equal(hex(asks.out, 400, 150), SLIDES[0]);
+      assert.deepEqual([asked['/pinged'], asked['/beacon'], said], [1, 1, 1], 'the page itself asked once by each way, in its own time'); assert.equal(hex(asks.out, 400, 150), SLIDES[0]);
     });
     await check('e2e: a slider is found on a page that moves once as a whole when it is back at the top', () => { assert.equal(shifts.status, 0, shifts.stderr); assert.equal(asked['/shifts'], 2); assert.equal(shifts.cap.timers.turns[0].every, 3000); });
     await check('e2e: a chain that leaves the page or asks a question is let alone', () => {

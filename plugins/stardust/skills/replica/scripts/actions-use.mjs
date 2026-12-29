@@ -10,13 +10,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, installActions, withAnswers } from './actions-in-page.mjs';
-import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf, told } from './actions-compare.mjs';
+import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 6; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
-const FORMS = ['field', 'choice', 'send']; const CHOICES = 8; // how many entries of one list outside a form are used; the others are listed
+const EMPTY_MS = 5000; const FORMS = ['field', 'choice', 'send']; const CHOICES = 8; // how many entries of one list outside a form are used; the others are listed
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const near = (a, b, d = 3) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
 const most = (list) => { const n = new Map(); list.forEach((v) => n.set(v, (n.get(v) || 0) + 1)); return ([...n].sort((p, q) => q[1] - p[1])[0] || [0])[0]; };
@@ -50,9 +50,10 @@ async function lockForms(page) {
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
- * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time.
+ * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
+ * suffice for is used in as much time again, a slider's dots first.
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, alive = () => {} }) {
   const start = Date.now(); let limit = limitMs; let attempts = 0; const left = () => (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) - (Date.now() - start); const mouse = width >= MOUSE_FROM;
   const act = (name, ...args) => page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]);
   const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
@@ -61,6 +62,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   await page.route('**/*', (route) => { const q = route.request(); if (q.isNavigationRequest() && q.frame() === main && q.method() === 'GET') { nav = q.url(); return route.abort('aborted'); } return route.fallback(); });
   page.context().on('page', (p) => { if (p !== page) { popup = p.url(); p.close().catch(() => {}); } });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
+  const open = new Set(); page.on('request', (q) => { if (/^(image|fetch|xhr)$/.test(q.resourceType())) open.add(q); }); for (const end of ['requestfinished', 'requestfailed']) page.on(end, (q) => open.delete(q)); let emptied = 0;
   await page.evaluate(withAnswers(installActions));
 
   // ---- looking
@@ -93,9 +95,15 @@ export async function useActions(page, { width, shot = async () => null, earlier
     // a film that starts by itself starts when enough of it has come
     const film = async () => (await act('state')).media.some((m) => m.waits && !a.state.media.some((o) => o.id === m.id && o.waits));
     for (let i = 0; i < 6 && await film(); i += 1) { await sleep(500); if (!await film()) d = changes(a, await still(), restless); }
+    // an arrow that took a picture away and brought none: is that all, or is the next one on its way? `settled` = it had its time, and nothing is asked for any more
+    let settled = false; if (d.gone.length && !d.appeared.length && !nav && !popup && isArrow(c)) {
+      emptied += 1; const from = Date.now(); const least = emptied > 3 ? 300 : 1500; // three such arrows had it in full: the others are asked whether something is still to come
+      while (Date.now() - from < EMPTY_MS && !d.appeared.length && !settled) { await sleep(250); const late = open.size > 0; d = changes(a, await see(), restless); settled = !late && Date.now() - from >= least; }
+      if (d.appeared.length) { d = changes(a, await still(), restless); settled = false; }
+    }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
-    return { by, d, unclear };
+    return { by, d, unclear, settled };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -126,9 +134,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [] }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [], settled = false }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
@@ -196,6 +204,15 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
     for (const c of await list()) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; await useOne(c); }
+  }
+  // what the time did not suffice for, once more and alone: that nothing was seen of it is neither a fault nor a pass
+  const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs);
+  for (const c of due) { tried.splice(tried.indexOf(c), 1); for (const k of ['unused', 'did', 'after', 'closed', 'inside']) delete c[k]; await useOne(c); }
+  // the first or last dot of a slider did nothing: it was the current one, or it is dead. Pressed again after another one, it tells
+  const rows = []; for (const c of tried.filter((x) => isDot(x) && x.did && x.kind !== 'page')) { const r = rows.find((x) => Math.abs(x[0].y - c.y) < 60 && x[0].at === c.at); if (r) r.push(c); else rows.push([c]); }
+  for (const r of rows) for (const c of new Set([r[0], r.at(-1)])) {
+    const other = c.did.none && r.find((x) => !x.did.none); if (!other || left() < 4000) continue; const again = await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) continue;
+    const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; c.did.picture = await shot(String(c.n)); } rest = await still(900);
   }
   const sent = (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__sdActions?.sent || []).catch(() => [])))).flat();
   return {
