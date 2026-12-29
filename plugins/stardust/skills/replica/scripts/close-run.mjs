@@ -23,10 +23,12 @@
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working
  * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link). They change no answer.
+ * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
+ * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
  * "Differs only there": both pictures of the check are compared again with that place covered, by the same rule. They have to be here: check the page
  * again when they are not. Exit 1: an error.
  * Prints the first lines of the report: page, width, cause, what the owner has to do; then the line for stardust/status.jsonl.
- * Writes: stardust/replica/closing.json.
+ * Writes: stardust/replica/closing.json, and before-the-domain-moves.md beside it.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,11 +36,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
 import { pictureRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json';
+const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json'; const MOVE = 'stardust/replica/before-the-domain-moves.md';
 /** A picture that is broken on the live page and works here is the owner's to decide. This line is the only place that says so. */
 const BROKEN_ON_LIVE = { todo: 'put the file back on the live site, or accept that the new page shows the picture' };
 const AROUND = 8; // px: a frame or a shadow around the place
@@ -182,10 +185,12 @@ export async function closeRun(argv, tools = TOOLS) {
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind, person: f.person, used });
   const repair = [...checked.rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
+  const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
+  if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of f.blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
   const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${f.blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
   if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...f.blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, owner, cannotSee: f.blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, owner, ...(beforeMove && { beforeMove }), cannotSee: f.blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

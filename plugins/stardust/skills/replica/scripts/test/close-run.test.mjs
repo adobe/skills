@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline, no-await-in-loop */
 /** The closing command: which word a run may end with. A made-up site, a small server for the live page's files, real pictures, no browser.   node test/close-run.test.mjs */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -69,6 +69,11 @@ await check('what is still to repair and fails nothing is named, and changes no 
   const small = { slug: 'n', path: '/n', pass: true, widths: { 360: { pass: true, pictures: { first: null, soft: [{ src: `${site}/card.jpg`, ours: 'https://x.test/media_1.jpg?width=750', shown: 300, live: 2400, px: 750 }] } } } };
   assert.equal(await run([small], [...good, { feature: 'map', id: 'map', type: 'link-without-data', pass: true, repair: true, detail: 'no link to it' }]), 0, said.join('\n'));
   assert.match(said.join('\n'), /^REPAIR — \/n: photo \/card\.jpg: ours has 750 px, the live page's 2400/m); assert.match(said.join('\n'), /^REPAIR — map: no link to it$/m); assert.match(last(), /^close-run: done · .*, to repair 2$/);
+});
+await check('what still leads to the old site is one line for the owner with its list in a file, and changes no answer; gone when nothing does', async () => {
+  put('content/index.html', `<a href="${site}/team">Team</a><a href="${site}/">Home</a>`); assert.equal(await run([], good), 0, said.join('\n'));
+  assert.match(said.join('\n'), /^for the owner's list — before 127\.0\.0\.1:\d+ points to the new site: 1 address in it still leads .*links in pages 1 \(\/team\)/m); assert.match(readFileSync('stardust/replica/before-the-domain-moves.md', 'utf8'), /\| \/team \| content\/index\.html \|/);
+  put('content/index.html', ''); assert.equal(await run([], good), 0); assert.doesNotMatch(said.join('\n'), /owner's list/); assert.ok(!existsSync('stardust/replica/before-the-domain-moves.md'));
 });
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);

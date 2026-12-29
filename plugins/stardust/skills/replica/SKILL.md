@@ -139,7 +139,8 @@ the part you need.
   n, "verdict": "…" } } }`, updated as each type finishes. Commit after each; a new session continues from there.
 - `stardust/replica/report.md` at the end. First the pages that do not pass, with width, numbers and cause, or "none";
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
-  reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do.
+  reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do. The line `for the
+  owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it.
 
 **Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
 answers with one word.

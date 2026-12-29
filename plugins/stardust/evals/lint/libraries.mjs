@@ -28,6 +28,7 @@ export const LIBRARIES = {
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
   'replica/scripts/failing-rows.mjs': 'library: the rows of a page that fail kept as one small picture, imported by pixel-compare and check-once; no CLI',
+  'replica/scripts/old-address.mjs': 'library: what in the build still leads to the old site and stops when the domain moves, imported by close-run; no CLI',
   'replica/scripts/page-states.mjs': 'library: what a live page shows on some loads only, from its snapshots, imported by check-once; no CLI',
   'replica/scripts/picture-size.mjs': 'library: which photos need more than the 750 px copy, and which of ours lack it, imported by page-file, check-once and close-run; no CLI',
   'replica/scripts/png-fast.mjs': 'library: full-page PNGs read and written fast, imported by pixel-compare and stitch-shot; no CLI',
