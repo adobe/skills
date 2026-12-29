@@ -1321,7 +1321,8 @@ async function main() {
   const refFor = (p, has) => (opts.liveOrigin ? null : [join('stardust/replica/gates', `${p.slug}-${opts.width}`), dir(p)].map((d) => join(d, 'baseline.json')).find((f) => (readJsonSafe(f) || {})[has]) || null);
   const clockFor = (p) => (opts.liveOrigin ? null : clockArg([join('stardust/replica/gates', `${p.slug}-${opts.width}`), dir(p)].map((d) => readJsonSafe(join(d, 'baseline.json'))).find((b) => b && b.clock)?.clock));
   // Every child that opens a browser holds a unit of the job's budget (`browsers`, sized below once the reuse is decided).
-  const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail), tail.includes('--still') ? { timeoutMs: STILL_LIMIT_MS * (tail.includes('--moving') ? 2 : 1) } : {})); };
+  const drawn = (tail) => { const i = tail.indexOf('--moving'); return i >= 0 && ((readJsonSafe(tail[i + 1]) || {}).moves || []).length > 0; }; // drawings of the live page to look for take longer; an empty list does not
+  const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail), tail.includes('--still') ? { timeoutMs: STILL_LIMIT_MS * (drawn(tail) ? 2 : 1) } : {})); };
   // Before a side is captured again its previous PNG, record and diff go: a capture that fails leaves no picture, so
   // the row is a missing capture (an error, no percentage) — never a diff of the old PNG against the other side.
   const forgetCapture = (d, out) => { for (const f of [out, captureRecordOf(out), readOf(out), join(d, 'diff.png')]) rmSync(f, { force: true }); };
