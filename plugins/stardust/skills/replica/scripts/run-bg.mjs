@@ -59,7 +59,10 @@
  *        request), then prints
  *        one line per job and, for ended jobs, its verdict lines: log lines
  *        matching --grep (default: the gate instruments' verdict vocabulary),
- *        else the last --tail (8) lines. A job that still runs shows its last
+ *        else the last --tail (8) lines. Of check-once.mjs, whose every line
+ *        is for the reader, the last 24, whatever words stand in them. A line
+ *        that starts with "NEXT: ", a "NOW: " that no wait has shown yet, and
+ *        the last line of a log are always shown. A job that still runs shows its last
  *        line that starts with "NOW: ": something to act on before it ends. A
  *        new one ends the wait at once; each ends one wait only. So does a job
  *        that wrote nothing for five minutes: "no sign of life since <time>".
@@ -164,6 +167,7 @@ export const SILENT_SEC = 300; // a job that runs and wrote nothing for longer i
 export const LOOP_SEC = Number(process.env.RUN_BG_LOOP_SEC) || 240;
 const LOOP_GAP_MS = 2000;
 export const DEFAULT_TAIL = 8;
+export const CHECK_TAIL = 24; // lines of an ended check-once.mjs: a page that failed has one, and eight were too few
 export const STILL_RUNNING_EXIT = 75;
 // With nothing going and no names given, `wait`/`status` report the latest batch: jobs that ended
 // within this window of the newest ending. Earlier sessions' jobs stay on disk (their logs are
@@ -188,7 +192,7 @@ const SELF = fileURLToPath(import.meta.url);
 
 const HELP = `Usage:
   node run-bg.mjs start --name <job> [--timeout <s>=${DEFAULT_TIMEOUT_SEC}] [--slots <n>=${DEFAULT_SLOTS}] -- <cmd> [args…]
-  node run-bg.mjs wait   [--max <s>=${DEFAULT_MAX_SEC}] [--tail <n>=${DEFAULT_TAIL}] [--grep <re>] [--all] [<job>…]
+  node run-bg.mjs wait   [--max <s>=${DEFAULT_MAX_SEC}] [--tail <n>=${DEFAULT_TAIL}, of a check ${CHECK_TAIL}] [--grep <re>] [--all] [<job>…]
   node run-bg.mjs wait --commit [--max <s>] [<job>…]   until a commit arrives that this wait did not make: a helper has finished
   node run-bg.mjs status [--tail <n>] [--grep <re>] [--all] [<job>…]
   node run-bg.mjs log    <job> [--tail <n>=40] [--grep <re>]
@@ -352,16 +356,18 @@ async function runWrapper(dir, name) {
 }
 
 // ---- report ------------------------------------------------------------------------------------
-export function verdictLines(p, { tail = DEFAULT_TAIL, grep = null } = {}) {
+export function verdictLines(p, { tail, grep = null, check = false, untold = false } = {}) {
   let text; try { text = readFileSync(p, 'utf8'); } catch { return ['(no log)']; }
   const own = /^run-bg: /;
   const all = text.split('\n').filter((l) => l.trim() && !own.test(l));
-  const re = grep || VERDICT_RE;
-  const hits = all.filter((l) => re.test(l));
-  const pick = hits.length ? hits : all;
-  const out = pick.slice(-tail).map((l) => (l.length > 240 ? `${l.slice(0, 237)}…` : l));
-  if (pick.length > tail) out.unshift(`… ${pick.length - tail} earlier ${hits.length ? 'verdict ' : ''}lines in ${p}`);
-  if (!hits.length && all.length) out.unshift(`(no verdict-vocabulary line; last ${Math.min(tail, all.length)} lines — \`log --grep <re>\` for more)`);
+  const re = grep || (check ? /^/ : VERDICT_RE); const n = tail ?? (check ? CHECK_TAIL : DEFAULT_TAIL); const cut = check ? 400 : 240;
+  const hits = all.filter((l) => re.test(l)); const pick = hits.length ? hits : all; const shown = new Set(pick.slice(-n));
+  // one line with a word like "error" would hide all the others: what tells the reader what to do is never left out. A NOW line only when no wait has
+  // shown it (`untold`): in a job that ended it can be long done
+  const always = new Set([...all.filter((l) => l.startsWith('NEXT: ')), ...(untold ? all.filter((l) => l.startsWith('NOW: ')).slice(-1) : []), all.at(-1)]);
+  const out = all.filter((l) => shown.has(l) || always.has(l)).map((l) => (/^(NEXT|NOW): /.test(l) || l.length <= cut ? l : `${l.slice(0, cut - 3)}…`));
+  if (pick.length > n) out.unshift(`… ${pick.length - n} earlier ${hits.length && !(check && !grep) ? 'verdict ' : ''}lines in ${p}`);
+  if (!hits.length && all.length) out.unshift(`(no verdict-vocabulary line; last ${Math.min(n, all.length)} lines — \`log --grep <re>\` for more)`);
   return out;
 }
 
@@ -387,14 +393,14 @@ function tell(dir, names, opts) {
   return r;
 }
 
-export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
+export function report(dir, names, { tail, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
   const lines = []; let pending = 0;
   for (const name of names) {
     const { st, ph } = jobNow(dir, name); const going = ph === 'queued' || ph === 'running';
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
     if (going) pending += 1;
     lines.push(describe(st, ph));
-    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else {
+    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep, untold: nowLines(logPath(dir, name)).length > toldOf(dir, name).lines, check: [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x)) })) lines.push(`  ${l}`); else {
       const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); const silent = ph === 'running' && silentSince(dir, name);
       if (silent) lines.push(`  no sign of life since ${new Date(silent).toISOString().slice(11, 16)} UTC (${Math.round((Date.now() - silent) / 60000)} min without a line): it may wait for something that never comes. \`log ${name}\` shows its last lines, \`clean --all\` stops all jobs`);
     }
