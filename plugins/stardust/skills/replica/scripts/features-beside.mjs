@@ -13,9 +13,10 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DYNAMICS = ['../../dynamics/scripts', '../dynamics'].map((p) => join(HERE, p)).find((d) => existsSync(join(d, 'used.mjs')));
 const TAIL_MS = 180000; // the pages are judged: so long the check still waits for features, the next one does the rest
-export const NO_LIST = 'NOW: the first page of every type is on the host, and the feature list is not there: write stardust/dynamics/parity.json now, beside the repairs. Every check then uses the features by itself. Has the site none? { "features": [] }';
+/** An empty list is offered only where the capture shows nothing (`seen`). Pure. */
+export const noList = (seen) => `NOW: the first page of every type is on the host, and the feature list is not there: write stardust/dynamics/parity.json now, beside the repairs. Every check then uses the features by itself. ${seen.length ? `The live pages have ${seen.join(', ')}` : 'The capture shows no feature. Has the site none? { "features": [] }'}`;
 const some = (l, n) => `${l.slice(0, n).join('; ')}${l.length > n ? `; ${l.length - n} more in summary.md` : ''}`;
-const failing = (u, broken, say) => `${broken.length} feature(s) do not work on this host: ${some(broken.map(say), 6)}. Repair them with the faults of the pages and publish once. No page loses a round by it; the next check uses them again`;
+const failing = (u, broken, say) => `${broken.length} feature(s) do not work on this host: ${some(broken.map(say), 6)}. Repair them with the faults of the pages and publish once. No page loses a round by it; the next check after a change uses them again`;
 
 /** What of the features does not work, for the summary. */
 export async function brokenFeatures(origin) { if (!DYNAMICS) return []; const u = await import(join(DYNAMICS, 'used.mjs')); return u.featuresNow(origin).broken.map(u.sayBroken); }
@@ -29,18 +30,18 @@ export function featuresBeside({ origin, first, ready, home, browsers, children,
   let child = null; let over = false; const from = Date.now();
   const work = (async () => {
     await first; if (over || !await ready()) return; const u = await import(join(DYNAMICS, 'used.mjs')); const now = u.featuresNow(origin);
-    if (!now.list) { console.log(NO_LIST); return; } if (!now.due.length) return;
+    if (!now.list) { console.log(noList(u.seenOnSource())); return; } if (!now.due.length) return;
     const code = await new Promise((ok) => {
       child = spawn(process.execPath, [join(DYNAMICS, 'dynamics-check.mjs'), '--origin', origin, '--open', ...(home ? ['--home', home] : [])], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, STARDUST_MAX_BROWSERS: String(browsers) } });
       let said = ''; child.stderr.on('data', (d) => { said = (said + d).slice(-2000); }); children.add(child); child.on('error', () => ok(1)); child.on('close', (c) => { children.delete(child); if (![0, 1, 143].includes(c)) console.log(`the features were not used: ${said.trim().split('\n').pop()}`); ok(c); });
     });
-    const then = u.featuresNow(origin); log('features', { due: now.due.length, left: then.due.length - then.broken.length, broken: then.broken.length, exit: code, took: Math.round((Date.now() - from) / 1000) });
+    const then = u.featuresNow(origin); log('features', { due: now.due.length, left: then.never.length, broken: then.broken.length, exit: code, took: Math.round((Date.now() - from) / 1000) });
     if (!over && then.broken.length) console.log(`NOW: ${failing(u, then.broken, u.sayBroken)}`);
   })().catch((e) => { console.log(`the features were not used: ${e.message.split('\n')[0]}`); });
   return async () => {
     over = true; let timer; await Promise.race([work, new Promise((ok) => { timer = setTimeout(ok, tailMs); })]); clearTimeout(timer);
     if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await work; }
-    const u = await import(join(DYNAMICS, 'used.mjs')); const { list, due, broken, works, persons } = u.featuresNow(origin); if (!list || !list.length) return [];
-    const never = due.length - broken.length; return [...(broken.length ? [failing(u, broken, u.sayBroken)] : []), `features: ${works} of ${list.length} worked when they were used${persons ? `, ${persons} a person has to look at` : ''}${never ? `, ${never} not used yet: the next check goes on` : ''}. Once more all of them after the last change`];
+    const u = await import(join(DYNAMICS, 'used.mjs')); const { list, never, broken, works, persons } = u.featuresNow(origin); if (!list || !list.length) return [];
+    return [...(broken.length ? [failing(u, broken, u.sayBroken)] : []), `features: ${works} of ${list.length} worked when they were used${persons ? `, ${persons} a person has to look at` : ''}${never.length ? `, ${never.length} not used yet: the next check goes on` : ''}. Once more all of them after the last change`];
   };
 }

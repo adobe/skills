@@ -28,12 +28,17 @@ try {
     await withBrowser(async () => { mid = Date.now(); await new Promise((ok) => { setTimeout(ok, 1500); }); }, { slots: 1, dir }); const x = await c; writeFileSync(file, was);
     assert.equal(x.code, 0, x.out); const [first, second] = ['/p1', '/p2'].map((p) => seen.filter((s) => s.url === p)); assert.ok(first[0].at < mid && second[0].at >= mid + 1500, JSON.stringify({ mid, first, second })); assert.match(second[0].cookie || '', /seen=1/);
   });
+  await check('a form in the second part gets a browser that knows nobody, as in one part', async () => {
+    const form = { id: 'form', feature: 'form', class: 'x', status: 'open', checks: [{ type: 'form-flow', path: '/form', submit: 'button', fill: { mail: 'a@example.com' } }] }; const file = join(cwd, 'stardust/dynamics/parity.json'); const was = readFileSync(file, 'utf8');
+    const first = { id: 'p1', feature: 'p1', class: 'x', status: 'open', checks: [{ type: 'dom-count', path: '/p1', selector: 'h1', min: 1 }] }; writeFileSync(file, JSON.stringify({ features: [first, form, { ...first, id: 'p3', feature: 'p3' }] })); seen.length = 0; const c = run({ STARDUST_MAX_BROWSERS: '1', STARDUST_PART_MS: '1' });
+    while (!seen.length) await new Promise((ok) => { setTimeout(ok, 20); }); await withBrowser(async () => {}, { slots: 1, dir }); await c; writeFileSync(file, was); const asked = seen.filter((s) => s.url === '/form'); assert.ok(asked.length > 0); assert.ok(!asked[0].cookie, JSON.stringify(asked)); assert.match(seen.filter((s) => s.url === '/p1').pop().cookie || '', /seen=1/);
+  });
   await check('--open: the home page goes first, what worked is not used again, what failed is, and no report is written', async () => {
     const home = join(cwd, 'home.json'); writeFileSync(home, JSON.stringify({ pending: '360', by: process.pid })); seen.length = 0; let free1 = 0; setTimeout(() => { free1 = Date.now(); writeFileSync(home, '{}'); }, 2500);
     const file = join(cwd, 'stardust/dynamics/parity.json'); writeFileSync(file, JSON.stringify({ features: [{ id: 'p1', feature: 'p1', class: 'x', status: 'open', checks: [{ type: 'dom-count', path: '/p1', selector: 'h1', min: 1 }] }] }));
     rmSync(join(cwd, 'stardust/qa'), { recursive: true, force: true }); let x = await run({}, '--open', '--home', home); assert.equal(x.code, 0, x.out); assert.ok(seen[0].at >= free1); assert.ok(!existsSync(join(cwd, 'stardust/qa/dynamics-report.json')));
     seen.length = 0; x = await run({}, '--open'); assert.equal(x.code, 0, x.out); assert.equal(seen.length, 0);
-    const l = JSON.parse(readFileSync(file, 'utf8')); l.features[0].checks[0].min = 5; writeFileSync(file, JSON.stringify(l)); for (const n of [1, 2]) { seen.length = 0; x = await run({}, '--open'); assert.equal(x.code, 1, `${n} ${x.out}`); assert.ok(seen.length > 0); }
+    const l = JSON.parse(readFileSync(file, 'utf8')); l.features[0].checks[0].min = 5; writeFileSync(file, JSON.stringify(l)); for (const n of [1, 2, 3]) { seen.length = 0; x = await run({}, '--open'); assert.equal(x.code, n < 3 ? 1 : 0, `${n} ${x.out}`); assert.equal(seen.length > 0, n < 3); } x = await run({}, '--open', '--again'); assert.equal(x.code, 1, x.out); // not a third time on one build, unless asked
     l.features[0].checks[0].min = 1; writeFileSync(file, JSON.stringify(l)); x = await run(); assert.equal(x.code, 0, x.out); assert.equal(Object.values(JSON.parse(readFileSync(join(cwd, 'stardust/qa/features-used.json'), 'utf8')))[0].pass, true); // the full check notes too
   });
   await check('nobody there: it starts at once and says nothing', async () => { const x = await run(); assert.equal(x.code, 0, x.out); assert.doesNotMatch(x.out, /waited/); });

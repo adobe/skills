@@ -12,7 +12,7 @@
  *
  *   node dynamics-check.mjs --origin https://main--site--org.aem.live [--parity stardust/dynamics/parity.json]
  *        [--require-operated [--live <published host>] [--source <source site>]]
- *        [--open [--home <record of the home page>]]
+ *        [--open [--again] [--home <record of the home page>]]
  *        [--contract stardust/martech-contract.json] [--out stardust/qa] [--auth-header "token …" | --token-env SITE_TOKEN] [--headed]
  *
  * Writes (under --out, default stardust/qa):
@@ -21,7 +21,7 @@
  * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error, 64 when
  * --require-operated was not started as a job of run-bg.mjs: it prints that command and does nothing (STARDUST_DIRECT=1 starts it directly).
  *
- * --open uses only the features no check has used yet or that failed, and notes them in stardust/qa/features-used.json: no report, no answer about the build.
+ * --open uses only the features no check has used yet or that failed (not a third time on one build, but with --again), and notes them in stardust/qa/features-used.json: no report, no answer about the build.
  * The page check (check-once.mjs) starts it by itself, beside the pages. Exit 1 when one of them does not work.
  *
  * Check types (* = required). Selectors and texts are read through open shadow roots:
@@ -105,7 +105,7 @@ import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
-import { USED, featuresDue, noteUse } from './used.mjs';
+import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -619,14 +619,14 @@ const inTime = (run) => { let timer; const end = new Promise((_, no) => { timer 
 
 /**
  * replay every check of every feature; returns results with per-check third-party statuses. `enough()` is asked before every feature but the first: true =
- * the others are left for another call, in `session.left`, which gets the cookies of this one in `session.state`.
+ * the others are left for another call, in `session.left`, whose first browser session gets the cookies of this one (`session.state`), as if it went on. One asked for clean stays clean.
  */
 export async function replay({ enough = () => false, session = {}, origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const used = { hosts: [] }; const open = []; const state = session.state ? { storageState: session.state } : {}; session.left = [];
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...state, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
-  let ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
+  const used = { hosts: [] }; const open = []; session.left = [];
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  let ctx = await context(session.state && { storageState: session.state }); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const [i, f] of features.entries()) {
     if (i && enough()) { session.left = features.slice(i); session.state = await ctx.storageState().catch(() => undefined); break; }
@@ -731,14 +731,14 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const live = arg('live') ? String(arg('live')).replace(/\/$/, '') : /\.aem\.(page|live)$/.test(origin) ? origin.replace(/\.aem\.page$/, '.aem.live') : null;
   const deliver = flag('require-operated'); const authHeader = resolveAuthHeader(); const headed = flag('headed'); const state = readJSON('stardust/state.json', {});
   const watch = deliver ? { ours: [origin, live].filter(Boolean).map(hostOf), source: hostOf(arg('source') || state.site?.originUrl) || null } : null;
-  const build = deliver ? buildDigest(parityFile) : null; const code = buildDigest(''); const out = arg('out', 'stardust/qa'); const source = arg('source') || state.site?.originUrl || null;
+  const build = deliver ? buildDigest(parityFile) : null; const code = codeNow(); const out = arg('out', 'stardust/qa'); const source = arg('source') || state.site?.originUrl || null;
   const urlOf = (path) => (state.pages || []).find((p) => p.url && !p.duplicateOf && herePath(p.url) === herePath(`http://x${path}`))?.url || (source ? new URL(path, source).href : null); const films = filmsOf({ report: readJSON(join(out, 'dynamics-report.json'), null), code, origin, urlOf });
   // one browser at a time, in the queue of the page checks (replica/run-queue.mjs) where that skill is here: both can run beside each other
   const queue = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { withBrowser, waiting = () => 0 } = queue ? await import(queue.href) : { withBrowser: (fn) => fn() };
   const inTurn = (fn) => withBrowser(fn, { slots: Number(process.env.STARDUST_MAX_BROWSERS) || 3, told: ({ waited }) => { if (waited >= 1) console.error(`[dynamics-check] waited ${waited} s for a browser: a page check had them all`); } });
   // no browser is held from the first feature to the last while pages wait for one: after a minute, with --open after each feature, the pages go first
   const missing = (f) => [...(notOperated([f]).length ? [`no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`] : []), ...(notGoneThrough([f]).length ? ['a form that is not connected yet, and no form-flow check goes through it'] : []), ...notUpdated([f]).map((x) => x.why)];
-  const open = flag('open'); let stopping = false; const note = (features, rows, more) => writeJSON(USED, noteUse(readJSON(USED, {}), features, rows, { origin, at: new Date().toISOString(), ...more }));
+  const open = flag('open'); let stopping = false; const note = (features, rows, more) => writeJSON(USED, noteUse(readJSON(USED, {}), features, rows, { origin, code, at: new Date().toISOString(), ...more }));
   if (open) process.on('SIGTERM', () => { stopping = true; setTimeout(() => process.exit(143), 5000).unref(); });
   const inParts = async (features) => {
     const rows = []; const session = {};
@@ -751,7 +751,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
     return rows;
   };
   if (open) { // the note is all it writes: no report, and no answer about the build
-    const due = featuresDue(parity.features || [], readJSON(USED, {}), origin); await inParts(due); const used = readJSON(USED, {}); const bad = due.filter((f) => { const u = used[f.id || f.feature]; return u && !u.pass && !u.person; });
+    const due = featuresDue(parity.features || [], readJSON(USED, {}), { origin, code: flag('again') ? null : code }); await inParts(due); const used = readJSON(USED, {}); const bad = due.filter((f) => { const u = used[f.id || f.feature]; return u && !u.pass && !u.person; });
     console.error(`[dynamics-check] ${due.length} feature(s) never used or failed, ${bad.length} of them do not work → ${USED}`); process.exit(stopping ? 143 : bad.length ? 1 : 0);
   }
   // before the pages are loaded: what changes meanwhile was not judged
