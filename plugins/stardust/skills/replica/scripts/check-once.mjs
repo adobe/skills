@@ -29,6 +29,7 @@ import { watchScript } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone } from './capture-clock.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
+import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
@@ -357,7 +358,7 @@ export function lostAgain(old, now, same) {
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.late) r.late = read.late; // pictures that had not come when the page was read
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.late) r.late = read.late; // pictures that had not come when the page was read
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -401,8 +402,8 @@ const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/];
 export function openNotes(pages) {
   const all = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).map((n) => ({ rank: OPEN.findIndex((k) => k.test(n)), line: `${r.slug} — ${w}: ${n}` })))); return all.filter((x) => x.rank >= 0).sort((a, b) => a.rank - b.rank).map((x) => x.line);
 }
-/** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each. → lines */
-export const openRepairs = (rows) => rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `REPAIR ${r.slug} — ${l}`));
+/** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each; data for search engines that the live page has and ours has not. → lines */
+export const openRepairs = (rows) => [...dataRepairs(rows).map((d) => `REPAIR ${d.line}`), ...rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `REPAIR ${r.slug} — ${l}`))];
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -724,8 +725,8 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       });
       const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
       const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-      const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null;
-      return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
+      const type = smoothing ? await page.evaluate(smoothing).catch(() => null) : null; const pictures = smoothing ? await page.evaluate(picturesInPage).catch(() => null) : null; const blocks = smoothing ? await page.evaluate(searchDataInPage).catch(() => null) : null;
+      return { ...said, ...seen, ...(late.length ? { late } : {}), ...(type ? { smoothing: type } : {}), ...(pictures ? { pictures } : {}), ...(blocks ? { data: kindsIn(blocks) } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts };
     };
     let read = await take(); const lacked = lacks ? lacks(read) : [];
     if (lacked.length) {
@@ -811,7 +812,7 @@ export function liveSide(o, slug, w) {
 export function textRead(live, read, allowed = []) {
   const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const held = haystack(read.held || ''); const missing = missingText(live.items, read.text, but).map((m) => (held.spaced.includes(` ${words(m.text).join(' ')} `) ? { ...m, held: true } : m));
   const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-  return { overflow: read.overflow, wide: read.wide, look: read.look, ...(read.late ? { late: read.late } : {}), ...(read.pictures && live.pictures ? { pictures: tooFewPixels(live.pictures, read.pictures, live.width) } : {}), missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
+  return { overflow: read.overflow, wide: read.wide, look: read.look, ...(read.late ? { late: read.late } : {}), ...(read.pictures && live.pictures ? { pictures: tooFewPixels(live.pictures, read.pictures, live.width) } : {}), ...(read.data ? { data: read.data } : {}), missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
 }
 /**
  * Was a page fixed after its last round? Only then it gets one more check: at every width that failed it draws something else now,
@@ -1242,7 +1243,7 @@ async function checkNow(o) {
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures }; if (!again) kept += 1; } else if (got[w]) {
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, data: old.data }; if (!again) kept += 1; } else if (got[w]) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
@@ -1385,7 +1386,7 @@ async function checkNow(o) {
   if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : 'Start check-once.mjs freeze again, it takes only what is missing'}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
-  const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} photo(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Repair them with the next change of their block, not one by one`);
+  const mend = openRepairs(pages); mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Repair photos with the next change of their block, not one by one`);
   const styled = owing.filter((r) => !silent.some((x) => x.slug === r.slug)); if (styled.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(styled.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${passing} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
   const later = o.stage !== 'prototype' && dueAgain(passing, pages.length); if (later) console.log(later); sayClosed();

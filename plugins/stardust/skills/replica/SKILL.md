@@ -79,6 +79,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
   lists every page where this differs.
+- Data for search engines (`application/ld+json` in the captured pages): ours has the same kinds, from one script written
+  before the first check. Its fields are those of the live page, filled from the page's own metadata and visible text:
+  never a fact the page does not show. What is the same on every page stands in one file; addresses are the new site's.
 - Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the

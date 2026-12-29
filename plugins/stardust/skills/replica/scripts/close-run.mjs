@@ -22,7 +22,7 @@
  *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working
- * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link). They change no answer.
+ * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link, data for search engines that only the live page has). They change no answer.
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
  * Lines `not in the feature list` name what the live pages ask of a service and neither parity.json's features nor its `leftOut` name (services.mjs of the dynamics
@@ -41,6 +41,7 @@ import { fileURLToPath } from 'node:url';
 import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
 import { pictureRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
+import { dataRepairs } from './search-data.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json'; const MOVE = 'stardust/replica/before-the-domain-moves.md';
@@ -185,7 +186,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { nothingLeft } = await import('./check-once.mjs'); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind, person: f.person, used });
-  const repair = [...checked.rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
+  const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...checked.rows.flatMap((r) => pictureRepairs(r.widths).map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
