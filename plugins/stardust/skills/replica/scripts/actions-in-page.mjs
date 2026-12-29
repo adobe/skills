@@ -157,6 +157,14 @@ export function installActions() {
   const S = { ids: new WeakMap(), els: [], ignore: new Set() };
   const id = (e) => { if (!S.ids.has(e)) { S.ids.set(e, S.els.length); S.els.push(e); } return S.ids.get(e); };
 
+  /**
+   * Words in a drawing made of elements: the page itself says that nobody reads them, by aria-hidden or as one picture (role="img"). → its name, true without one, null for
+   * words a visitor reads: with a heading, a paragraph, a label, a table or a control in it or around it, it is content that is only marked so.
+   */
+  const drawn = (e) => {
+    const box = e.closest('[role="img"],[aria-hidden="true"]'); const real = 'h1,h2,h3,h4,h5,h6,[role="heading"],p,label,table,blockquote,figcaption,a[href],button,input,select,textarea'; if (!box || box.querySelector(real) || box.closest(real)) return null;
+    return (box.getAttribute('role') === 'img' && clean(box.getAttribute('aria-label') || (box.getAttribute('aria-labelledby') || '').split(/\s+/).map((k) => (k && document.getElementById(k)?.textContent) || '').join(' ')).slice(0, 400)) || true;
+  };
   // ---- what can be seen: words, pictures, fields, players, and layers with a colour of their own
   const row = (e) => {
     const tag = e.tagName.toLowerCase(); const t = own(e); let k = null; let words = t; let b;
@@ -167,8 +175,8 @@ export function installActions() {
     else return null;
     if (!shown(e)) return null;
     if (k === 'text') { const range = document.createRange(); range.selectNodeContents(e); b = range.getBoundingClientRect(); if (b.width < 2) b = e.getBoundingClientRect(); } else b = e.getBoundingClientRect();
-    const a = link(e);
-    return { id: id(e), k, t: words.slice(0, 400), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
+    const a = link(e); const of = k === 'text' ? drawn(e) : null; // a picture's alternative text can hold all the words of a drawing
+    return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
   };
   S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) m[r.id] = r; } return m; };
   S.state = () => ({

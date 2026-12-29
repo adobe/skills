@@ -136,7 +136,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
   const result = ({ by, d: all, unclear = [], settled = false }) => { const d = seenThere(all); return {
-    by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.href ? { href: g.href } : {}) })),
+    by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
     dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup, ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed

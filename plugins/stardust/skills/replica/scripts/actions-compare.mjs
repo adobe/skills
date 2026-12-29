@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 11; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 12; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -36,6 +36,18 @@ const sameChapter = (a, b) => { const [x, y] = [a, b].map((t) => words(t).join('
 /** Where a control is now: a panel that opened may have moved it. */
 const now = (c) => (c.after?.shows ? c.after.y : c.y);
 
+/**
+ * What the live page shows, without the words of its drawings (`drawn`: actions-in-page.mjs) that stand in the alternative text of a picture of ours in the same place: a drawing is
+ * one picture here (SKILL.md), and a word that is not in it stays asked for. With a name, the drawing's name counts for all its words. down = px ours stands lower. Pure.
+ */
+export function asPicture(rows, ours, down = 0) {
+  const pictures = ours.filter((r) => r.k === 'img' && words(r.t).length).map((r) => ({ ...r, has: new Set(words(r.t)) })); if (!pictures.length || !rows.some((r) => r.drawn)) return rows;
+  const on = (r, p) => r.x === undefined || p.x === undefined || [0, down].some((d) => { const x = r.x + r.w / 2; const y = r.y + r.h / 2 + d; return x >= p.x - PLACE_TOL && x <= p.x + p.w + PLACE_TOL && y >= p.y - PLACE_TOL && y <= p.y + p.h + PLACE_TOL; });
+  return rows.flatMap((r) => {
+    const its = r.k === 'text' && r.drawn && !r.href ? pictures.filter((p) => on(r, p)) : []; if (!its.length) return [r]; if (typeof r.drawn === 'string' && its.some((p) => words(r.drawn).every((w) => p.has.has(w)))) return [];
+    const left = its.map((p) => words(r.t).filter((w) => !p.has.has(w))).sort((a, b) => a.length - b.length)[0]; return left.length ? [{ ...r, t: left.join(' ') }] : [];
+  });
+}
 /** Pairs the controls of the two sides: first by their words, then by their place, measured from the nearest pair already found. → { got: Map live index → build index, extra } */
 export function pairs(L, B) {
   const got = new Map(); const taken = new Set();
@@ -123,7 +135,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
 
   /** What an action shows, on both sides. */
   const opened = (l, b, say) => { // the last argument of say = what a second look at the live page is held against (bothSay)
-    const d = l.did; const e = b.did;
+    const e = b.did; const d = { ...l.did, appeared: asPicture(l.did.appeared, e.appeared, now(b) - now(l)), gone: asPicture(l.did.gone, e.gone) };
     // a word that was there before as well says nothing
     const less = (p, q, r, s) => { const n = new Set(lost(r, s)); return lost(p, q).filter((w) => n.has(w)); };
     const missing = less(bag(d.appeared), bag(e.appeared), net(d.appeared, d.gone), net(e.appeared, e.gone)); const more = less(bag(e.appeared), bag(d.appeared), net(e.appeared, e.gone), net(d.appeared, d.gone));
@@ -179,7 +191,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
       if (!e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
       // one level up: how much was open below depends on what was used before. What counts is the level it stands on, as it was when it opened (`over`)
-      else if (!hides) { const up = BACK.test(nameOf(l)) && over?.length ? new Set(over.map((r) => r.t)) : null; const p = net(up ? d.gone.filter((r) => up.has(r.t)) : d.gone, d.appeared); const q = net(e.gone, e.appeared); const stays = lost(p, q); const more = BACK.test(nameOf(l)) ? [] : lost(q, p); if (stays.length || more.length) say('hides something else', [stays.length ? `stays: ${some(stays, 8)}` : '', more.length ? `is gone: ${some(more, 8)}` : ''].filter(Boolean).join('; '), { of: [...stays.map((w) => `stays ${w}`), ...more.map((w) => `gone ${w}`)], instead: 2 * Math.min(stays.length, lost(q, p).length) }); }
+      else if (!hides) { const up = BACK.test(nameOf(l)) && over?.length ? new Set(over.map((r) => r.t)) : null; const p = net(asPicture(up ? d.gone.filter((r) => up.has(r.t)) : d.gone, e.gone), d.appeared); const q = net(e.gone, e.appeared); const stays = lost(p, q); const more = BACK.test(nameOf(l)) ? [] : lost(q, p); if (stays.length || more.length) say('hides something else', [stays.length ? `stays: ${some(stays, 8)}` : '', more.length ? `is gone: ${some(more, 8)}` : ''].filter(Boolean).join('; '), { of: [...stays.map((w) => `stays ${w}`), ...more.map((w) => `gone ${w}`)], instead: 2 * Math.min(stays.length, lost(q, p).length) }); }
     } else if (hides && d.gone.length && !e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
     if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`, { by: { dx: e.dx - d.dx }, instead: Math.abs(e.dx / d.dx) });
     if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
@@ -215,7 +227,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   for (const s of sliders) { // all that its steps bring, together
     const mine = s.of.map((l) => [l, build.controls[got.get(live.controls.indexOf(l))]]).filter(([, b]) => b); if (!mine.length || !s.of.some((l) => l.did && !l.did.none)) continue;
     const say = (what, detail, more = {}) => problems.push({ control: [`slider at ${s.y}`], what, detail, ...more }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
-    const there = rows(mine.map(([l]) => l)); const here = rows(mine.map(([, b]) => b));
+    const there = mine.flatMap(([l, b]) => ['appeared', 'gone'].flatMap((k) => asPicture(l.did?.[k] || [], b.did?.[k] || [], now(b) - now(l)))); const here = rows(mine.map(([, b]) => b));
     if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
     if (s.open) { say('cannot be used', `${UNUSED.time} for ${s.open} of its ${s.of.filter(isDot).length} dots`, { time: true }); continue; } // what those bring is neither missing nor there
     const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
