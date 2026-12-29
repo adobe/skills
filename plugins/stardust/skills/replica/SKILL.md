@@ -98,10 +98,9 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 | For | Script |
 |---|---|
-| Capture pages: text, HTML, screenshots, and the URLs of images, fonts and linked style sheets (you download those files, the sheets under their own names to `stardust/current/assets/css/`) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
+| Capture pages: text, HTML, screenshots, and the URLs of images, fonts and linked style sheets (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
 | Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
 | One page of the source on one text file: words, pictures, type and boxes at every width. And what is off in ours, as a short list | `replica/page-file.mjs <slug>` (after its freeze) → `stardust/replica/page-files/<slug>.md`, whose head names what it leaves out; `page-file.mjs off <slug> <our url>`. It finds causes, it judges nothing |
-| How one part of the source is built: layout, spacing, borders, shadows, transitions, hover, `::before`/`::after`, and the width at which each switches | `replica/page-file.mjs styles <slug> <part>`, before you write that block's CSS. A draft of measured values: the block is written fresh, in the project's own names and on its base styles; what it does not need is left out |
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
 | Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
@@ -129,7 +128,7 @@ that were never used or failed, and names what does not work: repair that with t
 Helpers (agents that build beside you) are fine where many page types have little in common. The first gets the home page as
 soon as its design stands, the others start when theirs does; each when the page file of its first page is there
 (`page-file.mjs`, right after that page's freeze), and it gets the others as they come. Give it these files, a long one to
-be read part by part, and the block list (`stardust/blocks.md`), not the captured pages; for each block it asks `page-file.mjs styles`. Each builds and publishes its
+be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
 pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
 that is published by then, and commit their records. While nothing runs but helpers, wait with
 `run-bg.mjs wait --commit`, one per step: it returns when one of them has committed. Pages that fail go to a new helper, with the check's lines, each

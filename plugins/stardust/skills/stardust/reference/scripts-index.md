@@ -59,7 +59,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/measure.mjs` — rects, computed values — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
 - `replica/motion-compare.mjs` — live vs build motion — `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion — `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
-- `replica/page-file.mjs` — frozen page as text — `[<slug>]`; `off <slug> <url>`; `styles <slug> <part>`
+- `replica/page-file.mjs` — frozen page as text — `[<slug>]`; `off <slug> <url>`
 - `replica/page-groups.mjs` — pages built alike — `[<html dir>] [--out <f.md>]`
 - `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --mask yA:h]`
 - `replica/reference.mjs` — frozen origin, live snapshot — `freeze <url> <dir> --width <px>`; `status|mask <dir>`
