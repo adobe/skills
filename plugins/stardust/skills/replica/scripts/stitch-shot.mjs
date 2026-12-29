@@ -638,9 +638,9 @@ export const freezeLines = (freeze) => (freeze === 'applied' ? [] : [`stitch-sho
  * piece: a widget may start when it comes into view. → how many there are.
  */
 export function freezeRoots() {
-  const sheet = document.__sdFreeze; if (!sheet) return 0; const roots = [];
-  const walk = (root) => root.querySelectorAll('*').forEach(({ shadowRoot: r }) => { if (!r) return; if (!r.adoptedStyleSheets.includes(sheet)) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet]; roots.push(r); walk(r); });
-  walk(document); document.__sdRoots = roots; return roots.length;
+  const sheet = document.__sdFreeze; if (!sheet) return 0; const roots = []; let fresh = 0;
+  const walk = (root) => root.querySelectorAll('*').forEach(({ shadowRoot: r }) => { if (!r) return; if (!r.adoptedStyleSheets.includes(sheet)) { r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet]; fresh += 1; } roots.push(r); walk(r); });
+  walk(document); document.__sdRoots = roots; return fresh;
 }
 /**
  * Runs IN THE PAGE after the freeze: an animation that has an end is shown at its end, as a visitor sees it a moment later. Many sites start an entrance
@@ -1464,7 +1464,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
         });
         while (pend() && Date.now() - t0 < 3000) await new Promise((r) => { setTimeout(r, 150); });
       });
-      if (freeze === 'applied') { await page.evaluate(freezeRoots).catch(() => {}); const n = (await page.evaluate(endEntrances).catch(() => [])).length; if (n) { entrances += n; await frames(page); } } // before the height is read: an entrance can hold it open
+      // a widget made while it came into view answers the mouse until now: what lies under it lets go of its mouse-over state only at the mouse's next step
+      if (freeze === 'applied' && await page.evaluate(freezeRoots).catch(() => 0) && !opts.noDismiss) { await page.mouse.move(chunks.length % 2, opts.vh - 2).catch(() => {}); await frames(page); }
+      if (freeze === 'applied') { const n = (await page.evaluate(endEntrances).catch(() => [])).length; if (n) { entrances += n; await frames(page); } } // before the height is read: an entrance can hold it open
       const actualY = await page.evaluate(() => window.scrollY);
       // the document's height now, and this chunk's target clamped to it (heightNow; growth capped at heightCap)
       const measuredH = await measureH().catch(() => null);
