@@ -1004,6 +1004,14 @@ export async function newLiveContext(browser, {
 }
 
 /**
+ * For a page of ours, never for the source: its telemetry (sampleRUM in aem.js) counts about one page view in a hundred, by chance. That view loads one more
+ * script, waits for its timer of 10 s and can draw something else, and a check would be counted as a visitor. This is the switch of that code itself, as a
+ * script for the context: nothing is chosen, loaded or sent, so nothing is refused either. What the page sets there is ignored; no other telemetry is touched.
+ */
+export const uncountedScript = (url) => `if (location.origin === ${JSON.stringify(new URL(url).origin)}) Object.defineProperty(window, 'SAMPLE_PAGEVIEWS_AT_RATE', { get: () => 'off', set() {}, configurable: true });`;
+export const uncounted = (context, url) => context.addInitScript({ content: uncountedScript(url) });
+
+/**
  * Origin-scoped site auth (protected demo origins: access allow-list + site
  * secret). Resolve from `--auth-header "token …"` or `--token-env NAME`
  * (process.env, then a cwd `.env`; default SITE_TOKEN). Attach through a route

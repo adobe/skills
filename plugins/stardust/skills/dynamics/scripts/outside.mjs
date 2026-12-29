@@ -8,7 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathPattern, openBrowser, newContext, attachOriginAuth, goto } from './lib.mjs';
+import { pathPattern, openBrowser, newContext, attachOriginAuth, uncounted, goto } from './lib.mjs';
 
 const KINDS = ['Script', 'XHR', 'Fetch', 'EventSource', 'WebSocket', 'Frame'];
 /** The platform's own measuring script: it comes on some page views only. */
@@ -162,7 +162,7 @@ export async function withoutData({ origin, features, seen, authHeader = null, h
   if (!due.length) return []; const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const rows = [];
   try {
     for (const { f, o, hosts, at } of due) {
-      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); let refused = 0; let link = null; let why = ''; await attachOriginAuth(ctx, origin, authHeader);
+      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); let refused = 0; let link = null; let why = ''; await attachOriginAuth(ctx, origin, authHeader); await uncounted(ctx, origin);
       await ctx.route((u) => hosts.includes(u.host), (r) => { if (!['xhr', 'fetch'].includes(r.request().resourceType())) return r.fallback(); refused += 1; return r.abort('accessdenied'); });
       try {
         const page = await ctx.newPage(); await goto(page, origin + at.page, { waitUntil: 'load', timeout: 60000 });
@@ -183,7 +183,7 @@ export async function lookAtPages({ origin, paths, authHeader = null, ours, sour
   const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const documents = new Map(); const closed = []; const queue = [...paths];
   try {
     await Promise.all(Array.from({ length: 3 }, async () => {
-      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); await attachOriginAuth(ctx, origin, authHeader); const take = await watchOutside(ctx, { ours, source });
+      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); await attachOriginAuth(ctx, origin, authHeader); await uncounted(ctx, origin); const take = await watchOutside(ctx, { ours, source });
       while (queue.length) {
         const path = queue.shift(); const page = await ctx.newPage(); let named = [];
         try {

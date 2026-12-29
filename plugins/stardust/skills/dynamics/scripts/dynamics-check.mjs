@@ -101,7 +101,7 @@ import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
-import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
+import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -612,7 +612,7 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
   const used = { hosts: [] }; const open = [];
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   let ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const f of features) {

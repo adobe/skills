@@ -85,6 +85,7 @@ export function resolveAuthHeader({ authHeader = arg('auth-header'), tokenEnv = 
  * failures that real users never see (recorded on a video vendor's playback API).
  */
 export const attachOriginAuth = viaFrontDoor('attachOriginAuth');
+export const uncounted = viaFrontDoor('uncounted');
 
 /* ------------------------------------------------------------- hosts ---- */
 export function registrable(host) { return String(host || '').split(':')[0].split('.').slice(-2).join('.'); }

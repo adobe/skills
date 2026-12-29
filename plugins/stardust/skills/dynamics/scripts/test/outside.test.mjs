@@ -75,7 +75,8 @@ const pages = {
   '/packed': listed(packed), '/only': listed(only), '/unused': get(`${only}/list`).replace(/^/, '<script>').concat('</script>'),
   '/': `<a href="${old}/page">old page</a><div style="height:3000px"></div><picture><source media="(max-width: 400px)" srcset="${old}/small.gif 1x"><img src="/x.gif" loading="lazy"></picture><script src="${stray}/s.js"></script>`,
 };
-const ours = (q, r) => (pages[q.url] ? send(r, 'text/html', `<!doctype html><title>x</title>${pages[q.url]}`) : send(r, 'image/gif', gif)); const preview = await host(ours); const live = await host(ours);
+let counted = 0; const telemetry = "<script>if (window.SAMPLE_PAGEVIEWS_AT_RATE !== 'off') new Image().src = '/counted.gif';</script>"; // as aem.js decides whether it counts this page view
+const ours = (q, r) => { if (q.url === '/counted.gif') counted += 1; if (pages[q.url]) send(r, 'text/html', `<!doctype html><title>x</title>${telemetry}${pages[q.url]}`); else send(r, 'image/gif', gif); }; const preview = await host(ours); const live = await host(ours);
 const at = (u) => new URL(u).host; const use = (path) => [{ type: 'click-changes', path, trigger: 'button', watch: '.w' }]; const self = { source: 'nobody', here: 'nobody' };
 const feature = (id, out) => ({ id, feature: id, class: 'M', status: 'done', updates: self, checks: use(`/${id}`), outside: out.map(([u, kind]) => ({ host: at(u), kind, owner: `allow the new address at ${id}` })) });
 const entry = (id, u) => ({ ...feature(id, [[u, 'data']]), updates: { source: `${u}/list`, here: `${u}/list` }, checks: [{ type: 'new-entry', path: `/${id}`, index: `${u}/list`, rows: '' }] });
@@ -87,6 +88,7 @@ for (const [w, own] of [[360, '105'], [1440, '142']]) { const d = join(cwd, `sta
 const run = (parity) => new Promise((ok) => { const p = spawn(process.execPath, [fileURLToPath(new URL('../dynamics-check.mjs', import.meta.url)), '--origin', preview, '--live', live, '--require-operated', ...(parity ? ['--parity', parity] : [])], { cwd }); let err = ''; p.stderr.on('data', (d) => { err += d; }); p.on('close', (code) => ok({ code, err })); });
 const out = await run(); const { results } = JSON.parse(readFileSync(join(cwd, 'stardust/qa/dynamics-report.json'), 'utf8')); const md = readFileSync(join(cwd, 'stardust/qa/dynamics-report.md'), 'utf8');
 const row = (u) => results.find((x) => x.type === 'outside' && x.host === at(u)) || { detail: `no row\n${out.err}` };
+check('no load of our page is counted as a visit', () => assert.equal(counted, 0));
 check('a service and a frame that answer pass, in all four rounds', () => { for (const u of [good, film]) { assert.equal(row(u).pass, true, row(u).detail); assert.match(row(u).detail, /4 rounds: preview 1, preview 2, live 1, live 2/); } });
 check('an answer that depends on the place passes, says so, and stands before what simply works', () => {
   for (const [u, why] of [[store, /AmazonS3 gives the permission only/], [echo, /allows only http/]]) { assert.equal(row(u).pass, true, row(u).detail); assert.match(row(u).detail, /every request answered .* but it depends on the place: some visitors may see it empty/); assert.match(row(u).detail, why); }

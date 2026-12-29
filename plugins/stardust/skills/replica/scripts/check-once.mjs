@@ -816,11 +816,11 @@ const strollInPage = async (limit) => {
 };
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null, first = [], locale = 'en-US' } = {}) {
+export async function readPage({ newContext, newPage, goto, uncountedScript }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null, first = [], locale = 'en-US' } = {}) {
   const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', locale, ...clockZone(clock) }); // in the language of its picture and of the live record, not in this machine's: a page can show other boxes for another one
   try {
     const { timerHoldScript, stillScript, untilStill, watchRequests } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
-    await ctx.addInitScript({ content: `${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` });
+    await ctx.addInitScript({ content: `${uncountedScript(url)}${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS, first)}` });
     const page = await newPage(ctx); const net = lacks && watchRequests(page); const refused = new Set(); const parts = new Set(); const own = new URL(url).host;
     const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
     const code = new Set(); const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
