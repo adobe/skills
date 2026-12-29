@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as findings from '../lib/findings.mjs';
 import * as paths from '../lib/paths.mjs';
 import * as names from '../lib/names.mjs';
 import * as kinds from '../lib/kinds.mjs';
@@ -34,7 +35,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'foundation.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'findings.mjs', 'foundation.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -238,10 +239,10 @@ check('same-page: sitePage keeps an absolute URL of the origin whose path is not
 
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch, picture].flatMap((m) => Object.keys(m));
+  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch, picture, findings].flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch, picture]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch, picture, findings]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

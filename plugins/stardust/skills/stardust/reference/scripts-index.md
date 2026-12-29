@@ -94,7 +94,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/content-tree.mjs` — documents → page records
 - `rollout/record-delivery.mjs` — rollout records + gaps — `--source <u> --live <h>`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
-- `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
+- `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `content/ | --file <html> [--path </da/path> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
 - `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
 - `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`

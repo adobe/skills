@@ -16,7 +16,12 @@ to "the tool enforces".
 ```bash
 node skills/rollout/scripts/delivery-lint.mjs --file <content.html> \
   --path </da/target/path> [--type page|fragment|index] [--json]
+node skills/rollout/scripts/delivery-lint.mjs content/   # all pages in one call
 ```
+
+With a folder or several files each page's path is its place in the content tree. A
+fault with the same words is one line with its pages; clean pages are counted. Files
+under `drafts/` are not delivered: a folder leaves them out, one named by itself is judged.
 
 `--type` is inferred from the path when omitted (`/nav`, `/footer`, `*/fragments/*`
 → fragment; `*/query-index`, `*.json` → index; else page). Exit `1` on any

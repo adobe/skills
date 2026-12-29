@@ -21,7 +21,8 @@
  *
  * Exit codes: 0 = clean (🟡 advisories allowed — review, fix or justify in the
  * conversion log), 2 = at least one 🔴, 1 = usage/parse failure.
- * Writes: nothing — findings and the PASS/FAIL line go to stdout.
+ * Writes: nothing — findings and the PASS/FAIL line go to stdout. A finding with the same words is printed once, with its
+ * pages; --json has every one.
  *
  * 🔴 (block the write)                      🟡 (advisory)
  *   D1  wrapper block around default content   D1  block section with no repeating
@@ -56,6 +57,7 @@ if (!CONTRACTS) {
   process.exit(1);
 }
 const { KEY_VALUE_BLOCKS } = await import(CONTRACTS.href);
+const { eachOnce } = await import(CONTRACTS.href);
 // KEY_VALUE_BLOCKS (lib/kinds.mjs): metadata, section-metadata, library-metadata — linted as key/value rows, not content
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -378,7 +380,7 @@ const red = findings.filter((f) => f.sev === '🔴').length;
 if (asJson) {
   console.log(JSON.stringify({ red, advisories: findings.length - red, findings }, null, 2));
 } else {
-  for (const f of findings) console.log(`${f.sev} ${f.rule} ${f.file}: ${f.msg}`);
+  for (const l of eachOnce(findings, (f, at) => `${f.sev} ${f.rule} ${at}: ${f.msg}`)) console.log(l);
   console.log(`${red === 0 ? 'PASS' : 'FAIL'} — ${red} 🔴, ${findings.length - red} 🟡 (rules: ../davids-model.md)`);
 }
 process.exit(red ? 2 : 0);

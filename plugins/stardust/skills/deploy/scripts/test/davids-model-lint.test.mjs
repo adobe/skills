@@ -106,5 +106,12 @@ check("the pre-existing D15 checks still fire (markup as text, inline-script tex
   assert.equal(d15(out).filter((f) => f.sev === "🔴").length, 2, JSON.stringify(out.findings));
 });
 
+check("the same finding on many pages is one line with its pages; the counts and --json keep every one", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "model-lint-")); const bad = "<div><p>&lt;div class=\"x\"&gt; here</p></div>"; for (const n of ["a", "b", "c"]) writeFileSync(path.join(dir, `${n}.html`), page(n === "c" ? "<div><p>try { window.X.wcm = 1 }</p></div>" : bad));
+  const run = (...more) => spawnSync(process.execPath, [LINT, ".", ...more], { cwd: dir, encoding: "utf8" }); const r = run(); const lines = r.stdout.trim().split("\n"); assert.equal(r.status, 2, r.stderr);
+  assert.match(lines[0], /^🔴 D15 2× on 2 pages \(a\.html, b\.html\): code visible as text/); assert.match(lines[1], /^🔴 D15 c\.html: inline-script text/); assert.match(lines.at(-1), /^FAIL — 3 🔴/); assert.equal(lines.length, 3, r.stdout); assert.equal(JSON.parse(run("--json").stdout).findings.length, 3);
+  rmSync(dir, { recursive: true });
+});
+
 console.log(failed ? `\n${failed} failing` : "\nall passing");
 process.exit(failed ? 1 : 0);

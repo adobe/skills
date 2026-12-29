@@ -18,6 +18,7 @@ export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, s
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
 export const { pictureFault } = C;
+export const { eachOnce } = C;
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
