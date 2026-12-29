@@ -11,6 +11,7 @@
  *
  * Enter only what you have really compared. An entry counts for the code of the last check that was started (check-once.mjs keeps it): that is what is on the
  * host. What a repair changes after that is named, to be looked at again: a block by its name, a sheet by the rules that differ. It fails nothing.
+ * It follows blocks, styles and scripts only: after a repair in a page's content (where a link goes, the fields of a form) compare that place again yourself.
  * check-once.mjs and close-run.mjs say the same line, also to a session that begins later.
  * Writes: stardust/replica/gates/check/by-hand.json. Exit 1: nothing was entered.
  */
