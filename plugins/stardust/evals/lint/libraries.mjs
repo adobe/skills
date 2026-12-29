@@ -30,6 +30,7 @@ export const LIBRARIES = {
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
   'replica/scripts/failing-rows.mjs': 'library: the rows of a page that fail kept as one small picture, imported by pixel-compare and check-once; no CLI',
   'replica/scripts/old-address.mjs': 'library: what in the build still leads to the old site and stops when the domain moves, imported by close-run; no CLI',
+  'replica/scripts/other-state.mjs': 'library: loads of a live page that differ by chance, kept beside the frozen one, imported by check-once; no CLI',
   'replica/scripts/page-states.mjs': 'library: what a live page shows on some loads only, from its snapshots, imported by check-once; no CLI',
   'replica/scripts/page-styles.mjs': 'library: what is set on one part of a frozen page, worked out from its record and its saved sheets, imported by page-file; no CLI',
   'replica/scripts/picture-size.mjs': 'library: which photos need more than the 750 px copy, and which of ours lack it, imported by page-file, check-once and close-run; no CLI',

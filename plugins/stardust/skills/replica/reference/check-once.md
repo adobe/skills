@@ -99,6 +99,11 @@ the live page's own (text or a part it may have changed), look before you fix: `
 vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture confirms
 it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is in the
 build. No other way to excuse a difference exists; a written reason does not pass a page.
+**A live page that loads in two states by chance** (a share count that is there on some loads only and moves what is
+below it): both loads are kept, and yours, whole, may be right against either, by the same limits; never one part against one
+and another part against the other. Build one of them. A kept load is tried first; the live page is looked at once more in
+a later round, twice in all. `summary.md` names each such page, the load yours was right against and what differs: say it in
+the report too. It excuses nothing that changes while one looks: a card that turns on the live page turns on yours.
 A note that opens by itself is closed on both sides: on yours by the words of the one that was closed on the live page,
 whatever you call it. A note only yours has stays, and is a difference.
 
