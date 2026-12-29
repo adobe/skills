@@ -130,7 +130,8 @@ As soon as the first page of every type is published, write the feature list. Fr
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
 Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours: build it,
-check it, repair it and check it alone again until it passes, whatever else is open. Each helper gets another type, when its design
+check it, repair it and check it alone again until it passes. From its second check on, build the page type its first line names while it
+runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Each helper gets another type, when its design
 stands and the page file of its first page is there (`page-file.mjs`, right after that page's freeze), and the others as they come. Give it these files, a long one to
 be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
 pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all

@@ -1410,6 +1410,10 @@ async function checkNow(o) {
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
+  // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
+  const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
+  const again = o.stage !== 'prototype' && [...chosen.values()].some((p) => isHome(p) && Object.values((readJson(pageFile(p.slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null));
+  const meanwhile = again ? nextType((readJson(o.state) || {}).pages, documents()) : null; if (meanwhile) { console.log(meanwhileLine(meanwhile)); log(o, 'meanwhile', meanwhile); }
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set(); const sums = new Map();
@@ -1671,7 +1675,7 @@ async function checkNow(o) {
   // one order only: a home page that failed comes before the types that have no page yet. Another check may have passed it since
   const homeRow = o.stage === 'prototype' ? null : flagged.find((r) => isHome(chosen.get(r.slug))); const homeNow = homeRow && readJson(pageFile(homeRow.slug)); const next = homeNow && !pageRow(homeNow).pass ? homeNext({ slug: homeRow.slug, row: homeRow, fails: Math.max(...Object.values(homeNow.widths).map((r) => r.fails || 0)), again: !!homeNow.again, early: !!homeNow.early || !!homeNow.late }) : null;
   if (o.stage !== 'prototype' && !next && flagged.some((r) => !isHome(chosen.get(r.slug)))) {
-    const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
+    const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, documents(), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
   }
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
@@ -1779,6 +1783,13 @@ export function homeNext({ slug, row, fails, again, early = false }) {
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
+/** The page type to build next: of those without a page the one with the most pages. rows = state.json's pages; built = slugs with a document. → { type, pages, first } or null. Pure. */
+export function nextType(rows, built) {
+  const by = new Map(); for (const p of rows || []) if (p && p.slug && p.url && p.type && !p.duplicateOf) by.set(p.type, [...(by.get(p.type) || []), p.slug]);
+  const open = [...by].filter(([, slugs]) => !slugs.some((s) => built.includes(s))).sort((a, b) => b[1].length - a[1].length); return open.length ? { type: open[0][0], pages: open[0][1].length, first: open[0][1][0] } : null;
+}
+/** Its line, the first of a check that judges the home page again: run-bg.mjs ends its wait at it. Pure. */
+export const meanwhileLine = ({ type, pages, first }) => `NOW: do not wait for this check. Build the next page type meanwhile: ${type} (${pages} page${pages > 1 ? 's' : ''}, the first is ${first}). Its own blocks and documents only: shared styles, shared blocks, header and footer stay as they are until this check has ended, it judges them. What it then names on the home page comes first`;
 /** Two checks in a row may name the same page types: one that nobody builds was given up. */
 const UNBUILT_TIMES = 2;
 /**
