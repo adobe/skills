@@ -633,7 +633,8 @@ export function shownInPage() {
  * What a page draws, as one short string, or null when that cannot be told (a canvas). Runs in the browser. Every box that is
  * drawn: its place, all its computed styles, those of ::before and ::after, its text with the place of every line, the
  * file and state of its images, the address of films and frames; the fonts that loaded; the rules computed styles do not show.
- * Two equal looks draw the same picture. The host's own name does not count.
+ * What draws nothing by itself is left out: an element's margins (its place says it), in which order the families of @font-face came (within one
+ * family the order counts), and whether a font without a file is loaded where the one before it in every such text is. Two equal looks draw the same picture. The host's own name does not count.
  */
 export function lookInPage(refused = []) {
   let a = 0xdeadbeef; let b = 0x41c6ce57; const names = [...getComputedStyle(document.documentElement)].filter((n) => !n.startsWith('--')); // a variable counts where a style uses it
@@ -642,13 +643,13 @@ export function lookInPage(refused = []) {
   const box = (r) => [r.x + scrollX, r.y + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(' ');
   const all = (cs) => names.map((n) => cs.getPropertyValue(n)).join(';');
   for (const m of document.getAnimations()) { try { m.pause(); m.currentTime = 0; } catch { /* not ours to stop */ } }
-  let canvas = false; const range = document.createRange();
+  let canvas = false; const range = document.createRange(); const placed = names.filter((n) => !n.startsWith('margin-')); const texts = new Set(); // the font lists in use
   const walk = (node) => {
     for (const n of node.childNodes) {
       if (n.nodeType === 3) { if (n.data.trim()) { range.selectNodeContents(n); add(n.data); for (const r of range.getClientRects()) add(box(r)); } } else if (n.nodeType === 1 && !/^(script|style|link|meta|title|noscript|template)$/i.test(n.tagName)) {
         const cs = getComputedStyle(n); if (cs.display === 'none') continue;
-        add(n.tagName); add(box(n.getBoundingClientRect())); add(all(cs)); if (n.scrollTop || n.scrollLeft) add(`${n.scrollTop} ${n.scrollLeft}`);
-        for (const p of ['::before', '::after']) { const q = getComputedStyle(n, p); if (!/^(none|normal)$/.test(q.content)) { add(p); add(all(q)); } }
+        add(n.tagName); add(box(n.getBoundingClientRect())); add(placed.map((k) => cs.getPropertyValue(k)).join(';')); texts.add(cs.fontFamily); if (n.scrollTop || n.scrollLeft) add(`${n.scrollTop} ${n.scrollLeft}`);
+        for (const p of ['::before', '::after']) { const q = getComputedStyle(n, p); if (!/^(none|normal)$/.test(q.content)) { add(p); add(all(q)); texts.add(q.fontFamily); } }
         const tag = n.localName;
         if (tag === 'canvas') canvas = true;
         if (tag === 'img') add(`${n.currentSrc || n.src} ${n.complete && n.naturalWidth > 0}`);
@@ -661,9 +662,14 @@ export function lookInPage(refused = []) {
     }
   };
   walk(document.documentElement);
-  add([...document.fonts].map((x) => `${x.family} ${x.weight} ${x.style} ${x.unicodeRange} ${x.status}`).sort().join());
-  const rules = (list) => { for (const r of list) { if (r.constructor.name === 'CSSFontFaceRule' || /::?(?!before|after)(first-l|marker|placeholder|selection|backdrop|-webkit-|file-)/.test(r.selectorText || '')) add(r.cssText); if (r.cssRules) rules(r.cssRules); } };
+  const family = (t) => t.replace(/["']/g, '').trim().toLowerCase(); const faces = new Map(); // family → its rules, in order
+  const rules = (list) => { for (const r of list) { if (r.constructor.name === 'CSSFontFaceRule') { const f = family(r.style.getPropertyValue('font-family')); faces.set(f, [...(faces.get(f) || []), r.cssText]); } else if (/::?(?!before|after)(first-l|marker|placeholder|selection|backdrop|-webkit-|file-)/.test(r.selectorText || '')) add(r.cssText); if (r.cssRules) rules(r.cssRules); } };
   for (const sheet of document.styleSheets) { try { rules(sheet.cssRules); } catch { add(sheet.href || ''); } }
+  for (const f of [...faces.keys()].sort()) faces.get(f).forEach(add);
+  const fonts = [...document.fonts]; const lists = [...texts].map((t) => t.split(',').map(family)); const noFile = (f) => (faces.get(f) || ['url(']).every((t) => !t.includes('url('));
+  const stands = (f) => { const l = fonts.filter((x) => family(x.family) === f).map((x) => x.status); return !noFile(f) && l.includes('loaded') && !l.some((x) => x === 'error' || x === 'loading'); };
+  const unused = new Set([...faces.keys()].filter((f) => noFile(f) && lists.filter((l) => l.includes(f)).every((l) => l.slice(0, l.indexOf(f)).some(stands))));
+  add(fonts.map((x) => `${x.family} ${x.weight} ${x.style} ${x.unicodeRange} ${unused.has(family(x.family)) ? 'not drawn' : x.status}`).sort().join());
   add(refused.join()); add(`${document.documentElement.scrollWidth} ${document.documentElement.scrollHeight}`);
   return canvas ? null : `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
