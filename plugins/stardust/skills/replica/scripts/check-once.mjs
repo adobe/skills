@@ -1722,6 +1722,16 @@ export function stillInWork({ record, inputs, ready, busy, refused = false }) {
 /** The pages with a service that refuses our address, as dynamics-check.mjs measured it: they cannot pass before the owner allows it. → Set of paths. Pure. */
 export const refusedPages = (report) => new Set(((report && report.results) || []).filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => pathOf(`http://x${x.page}`))));
 const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
+const PICTURE = /^[\d, ]+: (pixel |nothing where the live page shows something at |something the live page does not show at )/;
+/**
+ * The causes of a page (pageRow's reasons) as one text for whoever repairs it: first each that is no picture, in its own words (a film, an action, a link, a text),
+ * for three lists of spots hide them; then at which widths the pictures differ and in how many places. Its ✗ line has the places. Pure.
+ */
+export function causesOf(reasons) {
+  const own = reasons.filter((r) => !PICTURE.test(r)); const at = []; let places = 0;
+  for (const r of reasons) if (PICTURE.test(r)) { const [, w, what] = /^([\d, ]+): (.*)$/s.exec(r); if (what.startsWith('pixel ')) at.push(`${w} (${(/[\d.]+%/.exec(what) || ['too much'])[0]})`); else places += (what.match(/ at x -?\d/g) || []).length + Number((/(\d+) more such spots?/.exec(what) || [0, 0])[1]); }
+  const pictures = at.length || places ? `the pictures differ${at.length ? ` at ${at.join(', ')}` : ''}${places ? `, ${places} place(s) named` : ''}` : ''; return [...own, pictures && own.length ? `then ${pictures}` : pictures].filter(Boolean).join('; ');
+}
 /**
  * Said as soon as the home page failed while this check still has other pages to judge: it does not wait for them, and run-bg.mjs ends its wait at
  * such a line. After its last round it names --again, which the home page gets as soon as it was changed. Not where that is used too, where it could
@@ -1729,12 +1739,12 @@ const closedText = (l) => `nothing left that this run may do: every page passes 
  */
 export function homeAgain({ slug, row, fails, again, left }) {
   const last = fails >= ROUNDS; if (!left || row.pass || row.owed || row.error || (last && again)) return null;
-  return `NOW: the home page failed${last ? `, its ${ROUNDS} rounds are used` : ''}, ${left} other page(s) are still being judged. Repair it first, all its causes, publish it, and check it beside this check, which goes on: run-bg.mjs start --slots 9 … --only ${slug}${last ? ' --again, once' : ''}. ${row.reasons.join('; ').slice(0, 600)}`;
+  return `NOW: the home page failed${last ? `, its ${ROUNDS} rounds are used` : ''}, ${left} other page(s) are still being judged. Repair it first, all its causes, publish it, and check it beside this check, which goes on: run-bg.mjs start --slots 9 … --only ${slug}${last ? ' --again, once' : ''}. ${causesOf(row.reasons)}`;
 }
 /** The last line of a check whose home page failed: it is repaired and checked by itself, before anything else is. → a line, or null when it has no check left. Pure. */
 export function homeNext({ slug, row, fails, again }) {
   const last = fails >= ROUNDS; if (row.pass || row.owed || row.error || (last && again)) return null;
-  return `NEXT: the home page. Repair all its causes, publish it and check it alone (--only ${slug}${last ? ' --again, once' : ''}), before you check anything else`;
+  return `NEXT: the home page. Repair all its causes in one go: ${causesOf(row.reasons)}. Then publish it and check it alone (--only ${slug}${last ? ' --again, once' : ''}), before you check anything else`;
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);

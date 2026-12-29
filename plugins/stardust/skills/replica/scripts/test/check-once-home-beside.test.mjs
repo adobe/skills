@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { siteFixture } from './lib/check-fixture.mjs';
-import { homeAgain, homeNext, ROUNDS } from '../check-once.mjs';
+import { causesOf, homeAgain, homeNext, ROUNDS } from '../check-once.mjs';
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:1200px;padding:20px;box-sizing:border-box;background:#e8eef7}\n'; let more = 60;
 const SLOW = [...'abcdefghij'].map((x) => `slow-${x}`);
@@ -20,6 +20,12 @@ await t.check('the line: only for a home page that failed, has a check left and 
   assert.match(homeAgain({ slug: 'index', row, fails: ROUNDS, left: 2 }), /^NOW: the home page failed, its 3 rounds are used, 2 other[^\n]*--only index --again, once\. 360: height$/);
   for (const x of [{ left: 0 }, { fails: ROUNDS, again: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }, { row: { ...row, error: 'not read' } }]) assert.equal(homeAgain({ slug: 'index', row, fails: 1, left: 2, ...x }), null, JSON.stringify(x));
   assert.match(homeNext({ slug: 'index', row, fails: 1 }), /^NEXT: the home page\. .*check it alone \(--only index\)/); assert.match(homeNext({ slug: 'index', row, fails: ROUNDS }), /--only index --again, once\)/); for (const x of [{ fails: ROUNDS, again: true }, { row: { ...row, pass: true } }, { row: { ...row, owed: true } }]) assert.equal(homeNext({ slug: 'index', row, fails: 1, ...x }), null, JSON.stringify(x));
+});
+await t.check('what to repair: first what is no picture, each in its own words, then where the pictures differ; nothing is left out', () => {
+  const film = '360, 768: film: hero.mp4 does not play on the live page'; const link = '1440: action "More" leads nowhere: there is no #more on the page'; const spots = '360: something the live page does not show at x 104, y 1256 (56×8 px); something the live page does not show at x 0, y 4248 (40×24 px); 6 more such spots';
+  const row = { pass: false, reasons: ['360: pixel aligned 9.18% (unaligned 24.04%) > 1%', spots, film, '768: pixel 7.88% > 1% (hint: a box; 20% of it)', link] };
+  assert.equal(causesOf(row.reasons), `${film}; ${link}; then the pictures differ at 360 (9.18%), 768 (7.88%), 8 place(s) named`); assert.equal(causesOf(['360: pixel 2% > 1%']), 'the pictures differ at 360 (2%)'); assert.equal(causesOf([film]), film);
+  assert.match(homeNext({ slug: 'index', row, fails: 1 }), /^NEXT: the home page\. Repair all its causes in one go: 360, 768: film: hero\.mp4 .* then the pictures differ .*\. Then publish it and check it alone \(--only index\), before/); assert.match(homeAgain({ slug: 'index', row, fails: 1, left: 2 }), /--only index\. 360, 768: film: /);
 });
 await t.check('it fails: said before the others are judged; repaired and checked beside them, it passes first and takes nobody along', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out); const all = t.run('--only', ['index', ...SLOW].join(','));
