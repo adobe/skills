@@ -603,13 +603,17 @@ export function filmsOf({ report = null, code = null, origin = null, urlOf = () 
   return { played: new Map((same ? report.results : []).filter((r) => r.pass && r.film && r.played).map((r) => [r.film, r.played])), looks: new Map(), urlOf };
 }
 
+/** One check takes this long at most, twice what a slow one needs. A page that is busy for ever answers nothing, and most questions to it have no end of their own. */
+const CHECK_MS = Number(process.env.STARDUST_CHECK_MS) || 240000;
+const inTime = (run) => { let timer; const end = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('late'), { late: true })), CHECK_MS); }); run.catch(() => {}); return Promise.race([run, end]).finally(() => clearTimeout(timer)); };
+
 /** replay every check of every feature; returns results with per-check third-party statuses */
 export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const used = { hosts: [] };
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
-  const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
+  const used = { hosts: [] }; const open = [];
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  let ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const f of features) {
     for (const c of f.checks || []) {
@@ -618,7 +622,10 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
       const asked = []; const take = (made) => { asked.push(...takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made }))); }; // what a check answers itself is made up; before that it can call real()
-      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), said, films: { played: films.played, source } }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      if (runner) { try { r = await inTime(runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), said, films: { played: films.played, source } })); } catch (e) {
+        r = { pass: false, detail: e.late ? `no end after ${Math.round(CHECK_MS / 1000)} s: the page stopped answering while it was used (a loop without an end?), or it never comes to rest` : `error: ${String(e.message).slice(0, 140)}` };
+        if (e.late) { take(false); takes.length = 0; await Promise.all(open.splice(0).map((x) => x.close().catch(() => {}))); ctx = await context(); } // its pages would stay busy beside the next check
+      } }
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
       results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
