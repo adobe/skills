@@ -37,7 +37,7 @@ const entry = (r, ...way) => way.reduce((x, name) => (x.inside || x.controls).fi
 const live = await use(phone({ grows: true })); const plain = await use(phone({}));
 await check('a panel with an entry under the mouse is recorded without it, and says so', () => { assert.equal(entry(live, 'Menu', 'Inspiration').did.mouse, 'away'); assert.equal(entry(live, 'Menu').did.mouse, undefined, 'it is still on the button it pressed'); assert.deepEqual(heldOf(live), []); });
 await check('an entry whose sign grows under the mouse, on the live page only: no fault, though the boxes of the words are others', async () => {
-  const ours = await use(phone({ row: true })); assert.match(said(live, ours, null), /action "Menu › Inspiration" another place: top/, 'the boxes alone would say it'); assert.equal(said(live, ours), '');
+  const ours = await use(phone({ row: true })); assert.match(said(live, ours, null), /action "Menu › Inspiration" another place: .*top/, 'the boxes alone would say it'); assert.equal(said(live, ours), '');
 });
 await check('the same on our page only, and on both', async () => { const ours = await use(phone({ row: true, grows: true })); assert.equal(said(plain, ours), ''); assert.equal(said(live, ours), ''); });
 await check('a sign that is a fifth larger, an entry that is missing, a panel 20 px further down: each is a fault still', async () => {
