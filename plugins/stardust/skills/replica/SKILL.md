@@ -151,7 +151,9 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; build the home page alone first: shared styles, header, footer and its blocks, publish that one document
-with `nav` and `footer`, check it, and repair it first when it fails. Where it lists other pages (the latest news), publish those
+with `nav` and `footer`, check it, and stay with it until it passes: when its check ends, put other work down as it is, repair what
+the check names on the home page, publish, and check it alone again. Only while that check runs (from its second on) build the page
+type its first line names: its own blocks and documents, no shared code. Where it lists other pages (the latest news), publish those
 it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
 then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`dynamics` skill, `reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
@@ -163,9 +165,7 @@ On a site with several designs build the home page's first and nothing of the ot
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
-Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours: build it,
-check it, repair it and check it alone again until it passes, each time as soon as its repairs are published, before you go on with another type. From its second check on, build the page type its first line names while it
-runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Each helper gets another type, when its design
+Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours. Each helper gets another type, when its design
 stands and the page file of its first page is there (`page-file.mjs`, right after that page's freeze), and the others as they come. Give it these files, a long one to
 be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
 pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
