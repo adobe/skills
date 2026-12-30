@@ -45,6 +45,7 @@ const ALLOW = [
   'youtube.com', 'youtube-nocookie.com', 'youtu.be', 'vimeo.com', 'x.com', 'twitter.com', 'linkedin.com', 'facebook.com', 'instagram.com',
   'google.com', 'shopify.com', 'linear.app', 'datawrapper.de', 'cloudflarestream.com', 'edgesuite.net',
   'akamaized.net', 'cloudfront.net', 'wp.com', 'hubspot.com', 'typeform.com', 'calendly.com',
+  'hcaptcha.com', 'challenges.cloudflare.com', // the frames live-session's captchaMarker knows a block page by
   'jwplayer.com', 'wistia.com', // player hosts qa's player-before-paint detects (posters live there too)
   'wistia.net', 'brightcove.net', // embed-player hosts reskin's embed identity (source-normalize) keys provider:id on
   // tag-manager and consent vendor hosts spec-martech reads public configuration from
