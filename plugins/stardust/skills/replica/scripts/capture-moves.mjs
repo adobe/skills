@@ -12,7 +12,7 @@
  *   our record:   moves [{ at, share, fields, moved, distance, limit, colour }] for each live one that moves; moved and colour only fail when two loads say so
  * The picture: a canvas shows another moment in every load. Where the live one stands still when a visitor asks for less motion (prefers-reduced-motion) and still
  * shows its drawing, that state is put into the picture, on both sides at the same place. Nothing is masked. Else the moment counts, and the record says why.
- * An animation without an end is shown at its first frame, on both sides (endlessAtStart).
+ * An animation without an end is shown at its first frame, on both sides (endlessAtStart), also one of SVG's own (<animate>). One in a picture file is out of reach.
  * Not seen: a drawing in SVG or HTML that a script moves, and what moves only under the mouse. Imported by stitch-shot.mjs and check-once.mjs.
  */
 import { readFileSync } from 'node:fs';
@@ -61,12 +61,19 @@ export function drawingsNow({ animations = true, keep = true } = {}) {
   }
   if (keep) { delete window.__sdOurs; window.__sdMoves = found.map((f) => f.all); window.__sdPlace = place; } return found.map(({ all: _, ...f }) => f);
 }
-/** Runs IN THE PAGE, once it is frozen: an animation without an end is shown at its start, on both sides. Frozen where it was, it stood at another moment in every load. One that began before the page (a negative delay) keeps that. */
+/** Runs IN THE PAGE, once it is frozen: an animation without an end is shown at its start, on both sides. Frozen where it was, it stood at another moment in every load. One that began before the page (a negative delay) keeps that.
+ * A drawing in SVG has a clock of its own (<animate>, begin="-3s"): it is set to its start as well, or to where the last of its animations that end has ended. */
 export function endlessAtStart() {
   const roots = [document]; for (const r of roots) for (const e of r.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot); let n = 0; const held = (window.__sdHeld ??= []);
   for (const a of new Set(roots.flatMap((r) => (r.getAnimations ? r.getAnimations() : [])))) {
     const t = a.effect && a.effect.getComputedTiming(); if (!t || t.iterations !== Infinity || a.timeline !== document.timeline || !(a.playState === 'running' || (a instanceof CSSAnimation && a.playState === 'paused'))) continue;
     try { if (a.playState === 'running') { a.pause(); held.push(a); } a.currentTime = Math.max(0, t.delay); n += 1; } catch { /* the page holds it: it stays where it is */ }
+  }
+  // where one that ends has ended, in s; one that waits for a press or for another one: 0. Its getStartTime throws once it is over
+  const ends = (a) => { const [, at, ms] = /^\s*(-?[\d.]+)(ms|s)?\s*$/.exec(a.getAttribute('begin') || '0') || []; try { return at === undefined ? 0 : at / (ms === 'ms' ? 1000 : 1) + a.getSimpleDuration() * (Number(a.getAttribute('repeatCount')) || 1); } catch { return 0; } };
+  for (const svg of roots.flatMap((r) => [...r.querySelectorAll('svg')])) {
+    if (svg.ownerSVGElement) continue; const own = [...svg.querySelectorAll('animate,animateTransform,animateMotion')]; const endless = own.filter((a) => [a.getAttribute('repeatCount'), a.getAttribute('repeatDur')].includes('indefinite')); if (!endless.length) continue;
+    if (!svg.animationsPaused()) { svg.pauseAnimations(); held.push({ play: () => svg.unpauseAnimations() }); } svg.setCurrentTime(Math.max(0, ...own.filter((a) => !endless.includes(a)).map(ends))); n += 1;
   }
   return n;
 }

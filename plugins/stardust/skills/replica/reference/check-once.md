@@ -191,6 +191,8 @@ without one the picture's own border is pulled in at the edge, and no check sees
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
 Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
+Nothing goes into a page only so that its picture compares better: no start further on, no other pace, no delay the source does not have. Both pictures show an
+endless movement at its start, `<animate>` in SVG too: where they still differ, yours begins at another place or has another shape.
 
 **A large drawing that is empty in the live picture is not seen** (`NOT SEEN`): a visitor's computer may draw it. The page does not
 pass without an answer. Read in the live page's script what it draws and when, then enter it with `not-seen.mjs` and the words of the script that say it:
@@ -284,7 +286,7 @@ that refuses our address is the owner's: write `dynamics-report.md`'s part "For 
 has to do in your report, and never call that feature done.
 An embedded widget has a link to the service's own page. Show it when the script does not load, and when what the widget
 should show (its list, its map entries: the block names the selector) is not there after 8 s: that covers data that is
-refused and data that never comes, however the widget words it. The check loads the page once more with the data refused
+refused and data that never comes, however the widget words it. Keep watching: take the link away when the widget comes late after all. The check loads the page once more with the data refused
 and lists a missing link as `REPAIR`: ours, repair it. Where the service refuses our address, a missing link fails the
 page's feature (`service-link`): it has to stand in that place and lead to the film, map or form itself, not to the
 service's home page. A service without a public page of it: `page: null` and `noPage: "why"` in `outside`, and it is
