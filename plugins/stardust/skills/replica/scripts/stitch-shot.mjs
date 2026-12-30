@@ -965,6 +965,11 @@ export async function meetFilms(page) {
  * markFilms before anything stops the films. object-position moves the film out of its own box: no layout and no layer changes.
  */
 export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.autoplay ? v.muted || v.defaultMuted : !v.paused || v.played.length > 0 || (window.__sdPlays || []).includes(v)) && (v.currentSrc || v.src || v.querySelector('source'))); });
+/** A film of these whose address answered with something else, or with nothing that can be played, is asked for once more, a second later. What follows waits for it (its first frame), 8 s at most. → how many. */
+export async function askFilms(page) {
+  const failed = () => page.evaluate(() => (window.__sdFilms || []).filter((v) => v.error || v.networkState === 3).length); if (!await failed()) return 0; await new Promise((r) => { setTimeout(r, 1000); });
+  return page.evaluate(() => (window.__sdFilms || []).filter((v) => v.error || v.networkState === 3).map((v) => v.load()).length);
+}
 export async function coverFilms(page, bytes = new Map()) {
   const films = await page.evaluate(() => (window.__sdFilms || []).flatMap((v) => {
     const b = v.getBoundingClientRect(); const cs = getComputedStyle(v); if (!v.isConnected || cs.visibility === 'hidden' || !b.width || !b.height) return [];
@@ -989,10 +994,10 @@ export async function coverFilms(page, bytes = new Map()) {
   }));
   return films.map((f) => ({ ...f, bytes: bytes.get(f.src) ?? null }));
 }
-/** Notes the whole length in bytes of every film the page asks for, under the address the page wrote. */
+/** Notes the whole length in bytes of every film the page asks for, under the address the page wrote. An answer of another type is no film: an error page has a length too. */
 export function filmBytes(page) {
   const bytes = new Map(); page.on('response', (r) => {
-    let q = r.request(); if (q.resourceType() !== 'media' || r.status() >= 300) return; const h = r.headers(); const n = Number((/\/(\d+)$/.exec(h['content-range'] || '') || [])[1] || (r.status() === 200 && !h['content-encoding'] ? h['content-length'] : 0));
+    let q = r.request(); if (q.resourceType() !== 'media' || r.status() >= 300) return; const h = r.headers(); if (h['content-type'] && !/^(video|audio)\/|octet-stream|mpegurl|\/mp4/i.test(h['content-type'])) return; const n = Number((/\/(\d+)$/.exec(h['content-range'] || '') || [])[1] || (r.status() === 200 && !h['content-encoding'] ? h['content-length'] : 0));
     if (n) for (; q; q = q.redirectedFrom()) bytes.set(q.url(), n);
   });
   return bytes;
@@ -1523,7 +1528,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // clear all pending timeouts/intervals so timer-driven UI stops mutating
     // mid-capture. Runs AFTER settle, so clearing timers can't starve
     // lazyload — the settle pass already ran.
-    await markFilms(page);
+    await markFilms(page); const unloaded = await askFilms(page); if (unloaded) console.log(`${unloaded} film(s) did not load and were asked for once more`);
     const late = await page.evaluate(async () => {
       if (window.__sdTimerHold) window.__sdTimerHold.mark();
       const vids = [...document.querySelectorAll('video')];

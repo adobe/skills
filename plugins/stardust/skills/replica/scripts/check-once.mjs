@@ -344,12 +344,20 @@ export function changing(loads) {
   return new Set([...seen].filter(([, l]) => new Set(l.map((x) => x.n)).size >= 3 && new Set(l.map((x) => x.v)).size === l.length).map(([id]) => id));
 }
 const filmName = (f) => { try { return new URL(f.src).pathname.split('/').pop() || f.src; } catch { return String(f.src); } };
+/** Nothing is known of it but its address and how long an answer was: it did not load. */
+const unloaded = (f) => !f.seconds && !f.size;
 /** Is it the same film? The same address, else the same file (length in bytes), else the same running time and shape. → true, false, or null = nothing to tell it by. */
 export function sameFilm(a, b) {
   if (embedKey(a.src) === embedKey(b.src)) return true;
   if (a.bytes && b.bytes && a.bytes === b.bytes) return true;
   if (a.seconds && b.seconds && a.size && b.size) return Math.round(Math.abs(a.seconds - b.seconds) * 100) <= 10 && Math.abs(a.size[0] / a.size[1] - b.size[0] / b.size[1]) <= 0.01;
-  return a.bytes && b.bytes ? false : null;
+  return a.bytes && b.bytes && unloaded(a) === unloaded(b) ? false : null; // the length of what did not load says nothing against a film
+}
+/** The live page's film did not load when its picture was taken, twice, and ours did: nothing says whether it is the same. No fault of ours. */
+const unlike = (live, ours) => unloaded(live) && !unloaded(ours) && sameFilm(live, ours) === null;
+export function filmNotes(live = [], build = []) {
+  const have = [...build]; const rest = (live || []).filter((f) => { const i = have.findIndex((x) => sameFilm(f, x)); if (i >= 0) have.splice(i, 1); return i < 0; });
+  return rest.flatMap((f) => { const x = have.shift(); return x && unlike(f, x) ? [`film not compared: ${filmName(f)} did not load on the live page when its picture was taken, asked for twice; ours plays ${filmName(x)}${x.seconds ? ` (${x.seconds} s)` : ''}. Nothing to repair here: look once whether it is the same film`] : []; });
 }
 /**
  * The films that play by themselves, live and build. Their moment is not in the pictures (stitch-shot coverFilms), so the film, its place and
@@ -362,7 +370,7 @@ export function filmProblems(live, build = [], height = Infinity) {
   const have = [...build]; const pairs = []; const rest = [];
   for (const f of live) { const i = have.findIndex((x) => sameFilm(f, x)); if (i >= 0) pairs.push([f, have.splice(i, 1)[0]]); else rest.push(f); }
   const out = []; const about = (f) => `${filmName(f)}${f.seconds ? ` (${f.seconds} s)` : ''}`;
-  for (const f of rest) { const x = have.shift(); out.push(bad(!x ? `${filmName(f)} does not play here: put its file into the site's own media, not into the service's player` : sameFilm(f, x) === null ? `${filmName(x)} did not load, so nothing says that it is the live page's ${filmName(f)}: use the same file` : `${about(x)} is not the live page's ${about(f)}`)); if (x) pairs.push([f, x]); }
+  for (const f of rest) { const x = have.shift(); if (!(x && unlike(f, x))) out.push(bad(!x ? `${filmName(f)} does not play here: put its file into the site's own media, not into the service's player` : sameFilm(f, x) === null ? `${filmName(x)} did not load, so nothing says that it is the live page's ${filmName(f)}: use the same file` : `${about(x)} is not the live page's ${about(f)}`)); if (x) pairs.push([f, x]); }
   out.push(...have.map((f) => bad(`${filmName(f)} does not play on the live page`)));
   for (const [a, b] of pairs) {
     const off = (p, q, tall) => { const near = (i, room) => Math.abs(p[i] - q[i]) <= room; const w = Math.max(OVERFLOW_TOL, p[2] * HEIGHT_TOL); return !(near(0, w) && near(2, w) && near(3, Math.max(OVERFLOW_TOL, p[3] * HEIGHT_TOL)) && near(1, tall)); };
@@ -1696,7 +1704,7 @@ async function checkNow(o) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const items = [...emptyItems(live.empty), ...stillItems(readJson(seenFile(outDir(o), slug)), w)]; const unseen = judgedUnseen(items, { slug, width: w, answers: answersNow(), now: items.length ? unseenState(w) : {} });
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
-          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), cards: deadCards(live, read), above: read.above, heads: lostHeads(live, read.heads), notes: [...embedNotes(live.embeds, here.embeds, how), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less, here.lessDiffers)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...unseen.problems, ...text.content], ...(unseen.unseen.length ? { unseen: unseen.unseen, unseenAt: { doc: docPath(p), dir: live.dir } } : {}) };
+          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), cards: deadCards(live, read), above: read.above, heads: lostHeads(live, read.heads), notes: [...embedNotes(live.embeds, here.embeds, how), ...filmNotes(live.films, here.films), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less, here.lessDiffers)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...unseen.problems, ...text.content], ...(unseen.unseen.length ? { unseen: unseen.unseen, unseenAt: { doc: docPath(p), dir: live.dir } } : {}) };
           const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live, px)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); read.steps = stepsOff(px); read.spaces = hardSpaces(live, got[w], px?.spots); // beside the percentage; and what no percentage shows
           const high = again ? { of: 0 } : heights(live.pictures, got[w].pictures); if (high.of) logStep(o, 'picture heights', { slug, width: Number(w), ...high, ...(px?.pictures ? { inside: px.pictures } : {}), ...(tall ? { hint: drift ? 'drift' : 'pictures' } : {}) });
         }

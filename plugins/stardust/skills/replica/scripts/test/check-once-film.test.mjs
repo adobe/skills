@@ -4,6 +4,9 @@
  * size and everything on it do. Real Chrome, local servers. Run: node check-once-film.test.mjs
  */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { askFilms, coverFilms, filmBytes, markFilms } from '../stitch-shot.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 import { A } from './lib/film.mjs';
 
@@ -33,5 +36,15 @@ await t.check('moved, smaller, or fitted differently: fails', () => {
 await t.check('another text on the film fails', () => { assert.equal(t.record('text').pass, false); assert.match(why('text'), /missing text/); });
 await t.check('a reference from before films were compared says that it has to be frozen again', async () => {
   const f = 'stardust/replica/gates/all-360/same/baseline.json'; const j = base('same'); delete j.films; t.put(f, JSON.stringify(j)); t.put('styles/styles.css', `${CSS}p{letter-spacing:0.01px}\n`); r = await t.run('--only', 'same'); assert.equal(t.record('same').pass, false, r.out); assert.match(why('same'), /delete its baseline\.json/);
+});
+await t.check('a film whose address answers with a page first is asked for once more; the length of that page is no film\'s, and one that never comes has none', async () => {
+  let asked = 0; const srv = createServer((q, a) => {
+    if (q.url === '/') { a.setHeader('content-type', 'text/html'); a.end('<!doctype html><video muted autoplay loop width="300" height="200" src="/late.webm"></video><video muted autoplay loop width="300" height="200" src="/never.webm"></video>'); return; }
+    if (q.url === '/late.webm' && (asked += 1) > 1) { a.setHeader('content-type', 'video/webm'); a.setHeader('content-length', A.length); a.end(A); return; } a.setHeader('content-type', 'text/html'); a.setHeader('content-length', 3038); a.end('x'.repeat(3038));
+  }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const b = await openBrowser({ mode: 'plain' });
+  try {
+    const p = await b.newPage(); const bytes = filmBytes(p); await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => [...document.querySelectorAll('video')].every((v) => v.error)); await markFilms(p); assert.equal(await askFilms(p), 2); await p.waitForFunction(() => document.querySelector('video').readyState >= 1 && document.querySelectorAll('video')[1].error);
+    const [x, y] = await coverFilms(p, bytes); assert.deepEqual([x.seconds, x.size, x.bytes], [4, [160, 90], A.length]); assert.deepEqual([y.seconds, y.size, y.bytes], [null, null, null]); assert.equal(asked, 2); assert.equal(await askFilms(p), 1, 'only what did not load');
+  } finally { await b.close(); srv.closeAllConnections(); srv.close(); }
 });
 t.end();
