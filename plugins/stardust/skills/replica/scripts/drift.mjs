@@ -49,9 +49,10 @@ export function firstDrift(live, ours) {
 }
 /** Where the comparison had to move ours by HIGH px or more to find the live page again: [[y on the live page, px ours has too much, or too little (-)]]. Pure. */
 export const stepsOff = (px) => (px?.aligned?.used ? (px.aligned.steps || []).filter((s) => Math.abs(s.shift) >= HIGH).map((s) => [s.y, s.shift]) : []);
-/** One line for a page, of its widths that pass, or null: with the verdict it has nothing to do. widths = { <w>: { pass, steps } }. Pure. */
+/** One line for a page, of its widths whose pictures pass (whatever else fails there), or null: with the verdict it has nothing to do. widths = { <w>: { pass, reasons, steps } }. Pure. */
+const drawnRight = (r) => r.pass || (!!(r.reasons || []).length && !r.error && !r.reasons.some((x) => /^(pixel|height|Δh|overflow)/.test(x)));
 export function heightLine(slug, widths) {
-  const l = Object.entries(widths || {}).filter(([, r]) => r.pass && (r.steps || []).length).map(([w, r]) => `${w}: ${r.steps.slice(0, 3).map(([y, by]) => `${Math.abs(by)} px too ${by > 0 ? 'much' : 'little'} at y ${y}`).join(', ')}${r.steps.length > 3 ? ` and ${r.steps.length - 3} more` : ''}`);
+  const l = Object.entries(widths || {}).filter(([, r]) => drawnRight(r) && (r.steps || []).length).map(([w, r]) => `${w}: ${r.steps.slice(0, 3).map(([y, by]) => `${Math.abs(by)} px too ${by > 0 ? 'much' : 'little'} at y ${y}`).join(', ')}${r.steps.length > 3 ? ` and ${r.steps.length - 3} more` : ''}`);
   return l.length ? `${slug}: ${l.join('; ')}` : null;
 }
 /** Does most of the difference go away once the strips may move by a pixel or two? Pure. */
