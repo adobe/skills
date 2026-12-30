@@ -263,6 +263,7 @@ const CONSENT_CONTAINER_OF = {
   '.iubenda-cs-accept-btn': '#iubenda-cs-banner',
   '.cmplz-accept': '.cmplz-cookiebanner',
   '.cky-btn-accept': '.cky-consent-container',
+  '#cc-main [data-role="all"]': '#cc-main',
 };
 await check('CONSENT_UI: one list in inventory, editableInventory (diff + deploy copies) and attributeInventory, covering exactly the vendors CONSENT_CANDIDATES dismisses', () => {
   const vendors = CONSENT_CANDIDATES.filter((sel) => !/^button:(has-text|text-matches)\(/.test(sel) && !sel.startsWith('[data-testid*='));
