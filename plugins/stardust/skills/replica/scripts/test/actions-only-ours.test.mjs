@@ -20,6 +20,8 @@ for (const live of [record([next, last]), record([next], ['Last']), record([next
 assert.deepEqual(said(record([next], ['Read the whole story of the village today']), record([next, control('the whole story', 10, 900)])), []);
 // nothing a visitor reads, not used, late, another company's, the header's, Close and the steps of a slider
 for (const more of [{ text: '' }, { did: undefined, unused: 'no time left' }, { late: true }, { foreign: true }, { at: 'header' }, { text: 'Close', says: 'Close' }, { text: 'Slide 3', says: 'Slide 3' }]) assert.deepEqual(said(record([next]), record([next, { ...last, ...more }])), [], JSON.stringify(more));
+// the live page's own has no name and is told as missing: ours may be its copy
+const mute = { ...control('', 40, 7497), href: '/news?page=9' }; const both = compareActions(record([next, mute]), record([next, { ...last, did: { ...last.did, goes: '/shop' } }]), { place, width: 360 }).problems; assert.deepEqual(both.map((p) => p.what), ['missing']);
 // a second look at the live page that has it takes the fault away; one that has it not leaves it
 const live2 = record([next, last]); assert.equal(bothSay([one], said(live2, record([next, last])), live2).length, 0); assert.equal(bothSay([one], said(record([next]), record([next, last])), record([next])).length, 1);
 console.log('actions-only-ours: all checks passed');

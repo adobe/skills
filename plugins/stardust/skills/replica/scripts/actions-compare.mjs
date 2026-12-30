@@ -125,11 +125,13 @@ const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, 
 /**
  * What a visitor can use on our page and not on the live one: a control of ours with words on it, which was used, belongs to none of the live page's, and whose words the live page shows
  * nowhere at this width: on a control, inside one, on a link, or as a text. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
- * Not told either: another company's, one that came only later, the header's (its page has it), arrows, dots and Close. Pure.
+ * Not told either: another company's, one that came only later, the header's (its page has it), arrows, dots and Close; and none of a kind of which the live page has one without
+ * a name that was not found here (`lost`): that one is told as missing, and ours may be its copy. Pure.
  */
-export function onlyOurs(live, build, taken) {
+export function onlyOurs(live, build, taken, lost = []) {
+  const mute = new Set(lost.filter((l) => !words(nameOf(l)).length).map((l) => l.kind));
   const flat = (c) => words(c).join(' '); const shown = new Set([...inner(live.controls), ...live.controls].flatMap((c) => [c.text, c.says, nameOf(c)]).concat((live.links || []).map((x) => x.t), live.words || []).map(flat)); const long = [...shown].join(' | ');
-  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && long.includes(n)); });
+  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !mute.has(b.kind) && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && long.includes(n)); });
 }
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
@@ -248,7 +250,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
-  for (const b of onlyOurs(live, build, new Set(got.values()))) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
+  for (const b of onlyOurs(live, build, new Set(got.values()), live.controls.filter((l, i) => !got.has(i) && l.did && !l.did.none))) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
   // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
   const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
   if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));
