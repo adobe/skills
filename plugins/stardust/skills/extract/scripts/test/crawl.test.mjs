@@ -757,7 +757,7 @@ await checkAsync('probeEntry: a 200 whose page is the "One moment, please…" in
   assert.equal(stuck.page.calls.reload, 3, 'the three-reload window');
   const edged = stubPage({ probes: [WALL_PROBE, CLEAN_PROBE], reload: CF_403 });
   assert.deepEqual(await probeEntry(edged.page, URL_, { solve: true }), { kind: 'interstitial', marker: 'interstitial page — "One moment, please..."' });
-  assert.deepEqual([edged.page.calls.reload, edged.page.calls.evaluate.length], [1, 1], 'an edge-challenged reload is not a clearance and the page is not re-read');
+  assert.deepEqual([edged.page.calls.reload, edged.page.calls.evaluate.length], [1, 2], 'an edge-challenged reload is not a clearance and the page is not re-read: one reading of the entry by each rule, this script\'s and the shared one');
   const challenged = stubPage({ responses: [CF_403] });
   assert.deepEqual(await probeEntry(challenged.page, URL_, { solve: true }), { kind: 'challenge', marker: 'HTTP 403 + Cloudflare edge signature (cf-ray/server)' });
   assert.deepEqual([challenged.page.calls.reload, challenged.page.calls.waits], [3, [4000, 4000, 4000]], 'clearChallenge\'s window, then the verdict');

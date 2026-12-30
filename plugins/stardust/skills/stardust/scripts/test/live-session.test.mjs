@@ -1976,7 +1976,7 @@ await checkAsync('shared storage state: host jars stay isolated and private, a f
   writeFileSync(stateFile, JSON.stringify(await cleared.storageState()));
   fs.utimesSync(stateFile, aged, aged);
   assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
-  assert.equal(statSync(stateFile).mtimeMs, aged.getTime(), 'the kept cookies keep the jar\'s age: the TTL still counts from there');
+  assert.equal(Math.round(statSync(stateFile).mtimeMs), aged.getTime(), 'the kept cookies keep the jar\'s age: the TTL still counts from there');
   assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot, ttlMs: 60000 }), true, 'a jar past its TTL keeps nothing');
   assert.equal(fs.existsSync(stateFile), false);
   // two workers of one crawl: both contexts made before the wall, a third (the retry's) after it
