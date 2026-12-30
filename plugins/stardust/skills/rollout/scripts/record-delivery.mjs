@@ -54,7 +54,7 @@ export function gaps({ pages = [], checked = null, p1 = null, noDocument = [] })
   const seen = new Set(((checked && checked.rows) || []).map((r) => r.slug));
   line('not checked', pages.filter((p) => !seen.has(p.slug)).map((p) => p.path));
   line('not checked at every width', ((checked && checked.rows) || []).filter((r) => (r.unchecked || []).length).map((r) => `${r.path || r.slug} (${r.unchecked.join(', ')})`));
-  line('document or code changed since it was checked (check-once.mjs without --only: a page that draws the same only gets its record moved)', ((checked && checked.rows) || []).filter((r) => r.older).map((r) => r.path || r.slug));
+  line('document, code or data changed since it was checked, or its index was new then (check-once.mjs without --only: a page that draws the same only gets its record moved)', ((checked && checked.rows) || []).filter((r) => r.older).map((r) => r.path || r.slug));
   const bar = checked && checked._provenance && checked._provenance.threshold;
   if (bar > MAX_PCT) out.push(`checked at ${bar} % instead of ${MAX_PCT} %: run check-once.mjs again without --threshold`);
   line('live, not verified', by('deployed'));
