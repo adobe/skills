@@ -371,7 +371,7 @@ export function moveProblems(live, ours, asked = true) {
     return b.colour === false ? [bad(`the drawing at ${placed(a)} moves here through other colours than on the live page: ${b.distance} apart at the nearest moment, ${b.limit} is allowed. With less motion it can look right and still be another drawing`)] : []; });
 }
 /** What nobody has seen: a large drawing that is empty in the live picture. The page does not pass on it. Pure. */
-export const emptyProblems = (empty) => (empty || []).map((a) => ({ kind: 'moves', text: `the drawing at ${placed(a)} is empty in the live picture, in two looks: NOT SEEN, a visitor may see one there. Read in the live page's script what it draws, build that, and tell the owner that no check has compared it` }));
+export const emptyItems = (empty) => (empty || []).map((a) => ({ kind: 'empty', name: a.name, text: `the drawing at ${placed(a)} is empty in the live picture, in two looks: NOT SEEN, a visitor may see one there. Read in the live page's script what it draws and when; if it draws something by itself, build that` }));
 /** What the owner and the builder are told, and what fails nothing. Pure. */
 export function moveNotes(live, ours, width = '', less = null, differs = null) {
   if (!live) return ['the live picture is from before movement was measured: nobody has checked whether its drawings move here too']; const out = [];

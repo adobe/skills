@@ -198,7 +198,7 @@ import { spawn } from 'child_process';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
-import { MOVE_WIDTHS, drawingsNow, emptyProblems, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
+import { MOVE_WIDTHS, drawingsNow, emptyItems, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 import { keepPoints, watchPoints } from './served-from.mjs';
 import { SHEETS_DIR, saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
@@ -1656,7 +1656,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.build && (opts.moving || opts.lessMotion)) drawings = [...(await page.evaluate(drawingsNow, { animations: false, keep: false })), ...endless];
     if (opts.lessMotion || (opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (moves || []).filter((a) => a.moves && a.kind === 'canvas')).some((a) => isBig(a, opts.build ? a.still.at : a.shown, opts.width, totalH, opts.vh))) opts.look = await page.evaluate(lookOf);
     const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
-    for (const p of emptyProblems(empty)) if (isLiveHttpUrl(url) || opts.freezeBaseline) console.log(p.text);
+    for (const p of emptyItems(empty)) if (isLiveHttpUrl(url) || opts.freezeBaseline) console.log(p.text);
     if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
 
     const outPng = { width: opts.width, height: totalH };

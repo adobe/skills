@@ -36,11 +36,11 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --dynamics]`; 3 = no page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height --max-bytes --min-share --offset]`
-- `migrate/migrate.mjs` — page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
+- `migrate/migrate.mjs` — render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
 - `qa/from-knowledge.mjs` — knowledge → template map, 404 list: `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
-- `replica/by-hand.mjs` — hand comparison: `--did <kinds> --widths <px>`
+- `replica/by-hand.mjs` — hand comparison: `--did --widths`
 - `replica/blocks-check.mjs` — build vs `stardust/blocks.md`: `[<project>] [--draft|--json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media`: `[--target 600,900 --dirs …]` | `--inventory <path…>`
 - `replica/cap-probe.mjs` — content caps: `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; exit 2 = FAIL
@@ -63,6 +63,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `replica/measure.mjs` — rects, computed values: `<url> --selectors "a,b" [--against <url> --width 1440,360]`
 - `replica/motion-compare.mjs` — live vs build motion: `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion: `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
+- `replica/not-seen.mjs` — answers `NOT SEEN`: `--page --name …`
 - `replica/page-file.mjs` — page as text: `[<slug>]`; `off <slug> … <url>`
 - `replica/page-groups.mjs` — pages built alike: `[<html dir>] [--out <f.md>]`
 - `replica/pixel-compare.mjs` — pixel diff + bands: `<a.png> <b.png> [--out diff.png --mask yA:h]`
@@ -70,7 +71,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `replica/reference-url.mjs` — live URL is the inventory page?: `<slug> <live-url>`; exit 7 = no
 - `replica/rounds.mjs` — round cap ledger, exit 6: `check|record|decide|status <dir> --stage <s>`; `count <root>`
 - `replica/row-profile.mjs` — row luminance profile: `<a.png> [<b.png> --color #rrggbb]`
-- `replica/run-bg.mjs` — background jobs, bounded wait: `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
+- `replica/run-bg.mjs` — background jobs: `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
 - `replica/run-capped.mjs` — deadline wrapper, exit 124: `--timeout <s> -- <cmd>`
 - `replica/section.mjs` — one Markdown section / outline: `<doc.md> --list | "<heading re>" [--all --max-lines]`
 - `replica/sibling-variance.mjs` — deltas across siblings: `<archetypeURL> <siblingURL>… --probe name=<sel>`

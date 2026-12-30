@@ -20,6 +20,7 @@
  *                       fault but actions the check had no time for, in two checks in a row: not judged, no round used, each control named
  *   look_once         exit 5   nothing is left but an outside service that takes this machine for a robot, on the source's page too, asked in the same
  *                       session (dynamics-check's LOOK ONCE): nobody's fault, a person presses play once. Beside the two answers above it is only counted
+ *                       Or a page that passes with something no check sees, which you built after the live page's script (not-seen.mjs --built)
  *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working. Only films that a player refuses to this machine on our page and plays on the source's:
@@ -51,6 +52,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handNow } from './by-hand.mjs';
+import { forClose } from './not-seen.mjs';
 import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
@@ -230,7 +232,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
-  const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const word = answer({ open, owner, blind, person: f.person, used });
+  const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const looked = forClose(checked.rows); const person = [...looked.person, ...f.person]; const word = answer({ open, owner, blind, person, used });
   const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...markRepairs(checked.rows), ...firstRepairs(checked.rows), ...wideRepairs(checked.rows), ...checked.rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths)].map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
   const hand = handNow(); console.log(hand);
@@ -238,16 +240,16 @@ export async function closeRun(argv, tools = TOOLS) {
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
-  for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
+  for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...looked.nothing, ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
   const tagged = report.results.filter((r) => r.type === 'tags'); if (tagged.length) { const { ownerTags } = await import(new URL(`file://${other('dynamics', 'tags-check.mjs')}`).href); for (const l of tagged.flatMap((r) => ownerTags(r, r.host))) console.log(`for the owner's list — ${l}`); }
   let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices({ carried: report.results.flatMap((r) => r.carries || []) }); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);
-  for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
+  for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of person) console.log(`a person looks once — ${l.text}`);
   const send = report.results.filter((r) => r.sendOnce).map((r) => `${r.feature}: ${r.detail}`); for (const l of send) console.log(`one person sends it once — ${l}`);
-  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
-  if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
+  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const once = new Set(looked.person.map((x) => x.page)).size; const counts = `${delivery.verified} of ${delivery.pages} pages pass${once ? ` (${once} of them after one look by a person)` : ''}, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
+  if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
   const film = word === 'open' ? onlyFilms(report.results, open, live) : null; if (film) console.log(`nothing more to try; write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(film)}`);
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: f.person, ...(send.length && { sendOnce: send }), proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: person, ...(send.length && { sendOnce: send }), proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

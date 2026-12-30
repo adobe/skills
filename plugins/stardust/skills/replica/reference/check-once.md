@@ -192,6 +192,12 @@ the same drawing. A page without the movement does not pass; what you cannot reb
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
 Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
 
+**A large drawing that is empty in the live picture is not seen** (`NOT SEEN`): a visitor's computer may draw it. The page does not
+pass without an answer. Read in the live page's script what it draws and when, then enter it with `not-seen.mjs` and the words of the script that say it:
+by itself it draws nothing (confetti after a press), and the page passes, the report names it; or it draws something, you build that with the same
+means (a canvas for a canvas) and name the block with `--built`, and a person looks at it once in an ordinary browser. An answer is for one drawing on
+one page and falls when the page, that block or the live picture is new.
+
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
 Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the box that
 causes most of it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. Where the rows

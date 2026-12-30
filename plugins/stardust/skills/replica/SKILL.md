@@ -207,8 +207,8 @@ answers with one word.
   the report and stop without those two lines: say that the site is not ready, and why. Where it prints a `blocked` line
   too, nothing is left for you: do as with the next answers.
 - `owner_needed`, `check_cannot_see`, `look_once` (an outside player takes the machine for a robot, on the live site too:
-  a person presses play once, more tries are of no use): nothing is left for you to do. Its lines come first in the
-  report, the site is not ready, no page and no feature passes by it. Add the `blocked` line it prints to
+  a person presses play once, more tries are of no use; or a drawing no check sees, built and entered with `not-seen.mjs --built`: a person looks once): nothing is left for you to do. Its lines come first in the
+  report, the site is not ready, and no feature passes by it. Add the `blocked` line it prints to
   `stardust/status.jsonl`, word for word, and stop. A session that finds this line last runs `close-run.mjs` once and
   nothing else: same answer, same line, end.
 - `rounds_used`: pages fail and every check they get is used. The same end as above, but the fault is ours: the report
