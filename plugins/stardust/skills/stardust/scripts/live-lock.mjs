@@ -18,8 +18,8 @@ const CART = '(shopping[- ]?)?(cart|basket|bag|trolley|wish ?list|favou?rites)';
 const NAMES = [
   // English: what the button does stands first in its name
   new RegExp(`^(add|put|move|save)\\b.*\\b${CART}\\b`, 'i'), /^add bundle\b/i,
-  /^((buy|purchase|pay|donate|subscribe|unsubscribe|check ?out|reserve|pre-?order|enrol|enroll|rsvp)\b|(order|book|register|give|apply|sign up)( (now|online|today|here|monthly|once|tickets?|for .*|to .*|(a|an|the|your|my) .*))?$)/i,
-  /^(make|set up|start|send|leave|place|post|write) (a|an|your|my) (.* )?(donation|gift|payment|booking|reservation|order|appointment|message|enquiry|inquiry|request|comment|review)\b/i,
+  /^((buy|purchase|pay|donate|subscribe|unsubscribe|check ?out|reserve|pre-?order|enrol|enroll|rsvp)\b|(order|book|register|give|sign up)( (now|online|today|here|monthly|once|tickets?|for .*|to .*|(a|an|the|your|my) .*))?$)/i,
+  /^apply( (now|online|here|today|for .*|to .*))$/i,   /^(make|set up|start|send|leave|place|post|write) (a|an|your|my) (.* )?(donation|gift|payment|booking|reservation|order|appointment|message|enquiry|inquiry|request|comment|review)\b/i,
   /^(submit|send|confirm|delete|remove)( (now|form|request|message|review|rating|comment|order|payment|booking|item|product|from .*|this .*|your .*|my .*))?$/i, /^place order\b/i,
   /^((un)?follow|(un)?like|dislike)( (us|me|this|it|page|post|comment|review))?( \(?\d+\)?)?$/i, /\b(un)?helpful\b/i, /^((up|down)?vote|cast (your|my) vote)\b/i, /^rate\b|\brate (this|the|it|our)\b|^\d( out of \d)? stars?$|^(one|two|three|four|five) stars?$/i,
   /^report( (this|a|an|abuse|review|comment|post|as|inappropriate|spam)\b.*)?$/i, /^((notify|remind|alert|e-?mail|text|call) me|set (a )?reminder)\b/i, /^(e-?|online )?tickets?( (now|online|shop))?$/i, /^((e-?mail )?newsletter|get (the|our) newsletter)( sign[- ]?up)?$/i, /^\+1$/,
