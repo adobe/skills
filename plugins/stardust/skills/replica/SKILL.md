@@ -39,8 +39,14 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - **Which blocks.** Before the first block of a page, write its rows in `stardust/blocks.md`, the home page's first: a table with one row per pattern (Pattern; Kind:
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
   what updates it on the source, and what does here. Read `stardust/dynamics/services.md` for these rows (`freeze` writes
-  it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason. Look in this order: plain content, a block of this project, the
-  Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
+  it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason.
+  A component visitors use that the live page loads as a file of its own from a host that stays (another company's, or a
+  service the owner runs beside the site) loads here from the same address, the same way, in a small block. Its row holds
+  the link shown when the service does not answer; its `outside` says `embedded`. Build it anew only when the file is part
+  of the old site's own code, when the owner asks, or when it fails on the preview host: open it there before you write
+  that it cannot run.
+  Look in this order: plain content, a block of this project, the Block Collection, a new block. A new variant needs its
+  reason. When the plan changes, change the file.
   `blocks-check.mjs` compares the build with it: the check that judges a page of every type runs it, and `close-run.mjs`.
 - **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
   one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source or, without
