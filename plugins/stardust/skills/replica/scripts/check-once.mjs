@@ -1169,16 +1169,25 @@ function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the pag
  * browser: whether such a change touches a page is what a check finds out. `rows` = page records or rows of summary.json. The key of a pass is read
  * without the parts the delivery records add by themselves: the copy of the document and the blocks they list. → [slug]
  */
-export function changedSince(rows, { gateAll, coverage = null, stage = 'published' }) {
+export const changedSince = (rows, opts) => [...changesOf(rows, opts).keys()];
+/** The same with what changed: Map slug → ['block carousel', 'shared code'], [] = its document, or nobody can tell. */
+export function changesOf(rows, { gateAll, coverage = null, stage = 'published' }) {
   const all = gateAll.localInputs({ stage, coverage }); const own = gateAll.localInputs({ stage });
-  return rows.filter((x) => {
-    const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return true;
+  const by = (x) => {
+    const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return [];
     const doc = gateAll.digest(readFileSync(f, 'utf8')); const [now, needed] = [a, b].map((i) => { const { 'page content': _, ...code } = gateAll.inputEntries(i); return code; });
-    return Object.entries(x.widths || {}).some(([w, r]) => {
-      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt || readOtherwise(r)) return true;
-      const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); return was.some(([k, v]) => now[k] !== v) || Object.keys(needed).some((k) => !(k in d.key));
-    });
-  }).map((x) => x.slug);
+    const parts = new Set(); let other = false; for (const [w, r] of Object.entries(x.widths || {})) {
+      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt || readOtherwise(r)) { other = true; continue; } // eslint-disable-line no-continue
+      const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); was.forEach(([k, v]) => { if (now[k] !== v) parts.add(k); }); Object.keys(needed).forEach((k) => { if (!(k in d.key)) parts.add(k); });
+    }
+    return other || parts.size ? [...parts].sort() : null;
+  };
+  return new Map(rows.map((x) => [x.slug, by(x)]).filter(([, l]) => l));
+}
+/** Said when a check of some pages starts: which passed pages a changed block reaches as well. → lines, one for each block. Pure. */
+export function reachedLines(changes) {
+  const by = new Map(); for (const [slug, l] of changes) for (const k of l) if (k.startsWith('block ')) by.set(k, [...(by.get(k) || []), slug]);
+  return [...by].map(([k, slugs]) => `${k} changed after ${slugs.length} other page(s) with it had passed: ${some(slugs)}. This check does not look at them. If the change is for one page only, tie it to that page (a class of its section or block)`);
 }
 /**
  * A page that passed is due again when its content, its code or its host changed. Most such changes do not touch it. It is loaded
@@ -1454,6 +1463,10 @@ async function checkNow(o) {
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
+  if (o.only && o.stage !== 'prototype') { // told now, not only at the end: a change for one page reaches the others with that block
+    const passed = pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => !chosen.has(p.slug)).map((p) => readJson(pageFile(p.slug))).filter((x) => x && Object.values(x.widths || {}).some((r) => r.pass || r.owed));
+    reachedLines(changesOf(passed, { gateAll, coverage: readJson(o.coverage) })).forEach((l) => console.log(l));
+  }
   // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
   const judged = (slug) => Object.values((readJson(pageFile(slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null);

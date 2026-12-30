@@ -14,7 +14,7 @@ const JS = "document.querySelectorAll('button').forEach((b) => b.addEventListene
 const CSS = 'body{margin:0;font:16px/24px sans-serif;color:#222}main{height:900px;background:#e8eef7}[hidden]{display:none}\n';
 const t = await siteFixture('check-once-aside', { slugs: ['index', 'blog', 'bad'], width: 1440, css: CSS, code: { 'scripts/scripts.js': JS }, body: (p) => `<main><h1>Page ${p}</h1><button>Hours of ${p}</button><p hidden>From nine to five.</p></main><script src="/scripts/scripts.js"></script>` });
 if (!t) process.exit(0);
-t.put('blocks/card/card.css', '.card { color: red; }\n');
+t.put('blocks/card/card.css', '.card { color: red; }\n'); t.put('content/index.html', '<main><div><div class="card"><div><div>index</div></div></div></div></main>');
 const state = JSON.parse(t.get('stardust/state.json')); state.site.originUrl = state.pages[0].url; t.put('stardust/state.json', JSON.stringify(state)); // the page called index is the home page
 const style = (more) => t.put('styles/styles.css', CSS + more); const acted = () => t.steps('actions').map((x) => x.slug); const rows = () => JSON.parse(t.get('stardust/replica/gates/check/summary.json')).rows; const pages = ['index', 'blog', 'bad'].map((slug) => ({ slug, path: `/${slug}`, delivery: { status: 'verified' } }));
 let r; const since = async (...args) => { const n = acted().length; r = await t.run(...args); return acted().slice(n).sort(); };
@@ -31,5 +31,9 @@ await t.check('a check with --only names what it did not judge with the code of 
 await t.check('its --again fails: it holds nobody up any more, the owed actions are used', async () => {
   const used = await since('--again'); assert.ok(['blog', 'index'].every((x) => used.includes(x)), r.out); assert.equal(t.file('bad').again, true); assert.equal(t.record('bad').pass, false); assert.equal(t.record('blog').pass, true, r.out); assert.equal(t.record('index').pass, true);
   assert.deepEqual(rows().filter((x) => x.older), []);
+});
+await t.check('a block changes for one page: the check says at its start which other passed page has it, and does not look at it', async () => {
+  t.put('blocks/card/card.css', '.card { color: blue; }\n'); const n = t.loads.build; await since('--only', 'blog'); assert.match(r.out, /block card changed after 1 other page\(s\) with it had passed: index\. This check does not look at them/); assert.ok(r.out.indexOf('block card changed') < r.out.indexOf('not checked with the code of now: index'), r.out);
+  assert.equal(t.record('index').pass, true); assert.ok(t.loads.build - n <= 2, 'only the page asked for is loaded');
 });
 t.end();
