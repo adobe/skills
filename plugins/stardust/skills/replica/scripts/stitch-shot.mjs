@@ -471,13 +471,34 @@ export function restlessInPage({ quiet, timers, since = Infinity, chainMs = 3000
   if ([document, ...st.roots].flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
   return Date.now() - st.changed < quiet ? 'it changed a moment ago' : null;
 }
-/** The page's own open requests: films, sockets and frames of others are not waited for. → { open(), since() } */
-export function watchRequests(page) {
-  const open = new Set(); let last = Date.now();
+/**
+ * Runs before the page's own scripts: which requests only report. A fetch with `keepalive` outlives its page, and with `no-cors` the page cannot read the
+ * answer: it is made to tell something, as a beacon is, and nothing on the page can come from it.
+ * Under Playwright's routes one that is sent on to another address never ends (its second step is not made), so that the wait for it always took its longest.
+ */
+export function installReports(win) {
+  const kept = new Set(); const native = win.fetch; if (!native) return kept; const doc = win.document;
+  win.fetch = function fetch(input, init) {
+    try { const how = (k) => (init && init[k] !== undefined ? init[k] : input && input[k]); if (how('keepalive') && how('mode') === 'no-cors') { const u = new win.URL(input && input.url ? input.url : input, doc.baseURI); u.hash = ''; kept.add(u.href); } } catch { /* the page hears of its mistake from its own call */ }
+    return native.apply(this, arguments); // eslint-disable-line prefer-rest-params
+  };
+  Object.defineProperty(win, '__sdReports', { value: kept }); return kept;
+}
+/** Is `host` another site than the one of `url`? Its subdomains are the site itself. Pure. */
+export const otherSite = (host, url) => { try { const own = new URL(url).hostname.replace(/^www\./, ''); return host !== own && !host.endsWith(`.${own}`); } catch { return false; } };
+/**
+ * The page's own open requests: films, sockets, beacons and frames of others are not waited for. With `url`, neither are the reports to other sites (installReports).
+ * → { open(), since(), oldest(), passed(): the reports still open, [{ host, kind, s }] }
+ */
+export function watchRequests(page, url = null) {
+  const open = new Set(); const reports = new Map(); let last = Date.now();
+  const asked = (q) => { let first = q; while (first.redirectedFrom()) first = first.redirectedFrom(); const u = new URL(first.url()); u.hash = ''; return u; };
+  const report = async (q) => { const u = asked(q); if (!otherSite(u.hostname, url) || !await page.evaluate((k) => !!window.__sdReports && window.__sdReports.has(k), u.href)) return; if (open.delete(q)) reports.set(q, Date.now()); };
   const ours = (q) => { try { return q.frame() === page.mainFrame() && !/^(media|websocket|eventsource|ping)$/.test(q.resourceType()); } catch { return false; } };
-  page.on('request', (q) => { if (ours(q)) { open.add(q); last = Date.now(); } });
-  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { if (open.delete(q)) last = Date.now(); });
-  return { open: () => open.size, since: () => Date.now() - last, oldest: () => { try { return new URL([...open][0].url()).hostname; } catch { return ''; } } };
+  page.on('request', (q) => { if (ours(q)) { open.add(q); last = Date.now(); if (url && q.resourceType() === 'fetch') report(q).catch(() => { /* it is waited for */ }); } });
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { reports.delete(q); if (open.delete(q)) last = Date.now(); });
+  return { open: () => open.size, since: () => Date.now() - last, oldest: () => { try { return new URL([...open][0].url()).hostname; } catch { return ''; } },
+    passed: () => { const by = new Map(); for (const [q, from] of reports) { const { hostname: host } = asked(q); by.set(host, Math.max(by.get(host) || 0, Math.round((Date.now() - from) / 100) / 10)); } return [...by].map(([host, s]) => ({ host, kind: 'keepalive, no-cors', s })); } };
 }
 /** One step of a scroll through a live page: at least `min` ms, and up to `max` while a request is open or just ended. */
 export async function loadedStep(page, requests, { min, max, quiet = 80 }) {
@@ -1100,8 +1121,8 @@ export async function untilCalm(page, net, { lookFrom, first, last, look, enough
     await page.waitForTimeout(Math.max(20, Math.min(everyMs, (busy ? last + spent : first) - at)));
   }
 }
-/** One wait for the record, in seconds since the load: what ended it and when, when the page changed last, and until when each thing kept it waiting. Pure. */
-export const waitRecord = (wait, loaded, { by, at, since, why, held }, latest) => { const s = (ms) => Math.max(0, Math.round((ms - loaded) / 100) / 10); return { wait, at: s(at), by, ...(by === 'latest' ? { why } : {}), latest: s(latest), changed: s(since), held: Object.fromEntries(Object.entries(held).map(([k, t]) => [k, s(t)])) }; };
+/** One wait for the record, in seconds since the load: what ended it and when, when the page changed last, until when each thing kept it waiting, and the reports that were still open. Pure. */
+export const waitRecord = (wait, loaded, { by, at, since, why, held, passed }, latest) => { const s = (ms) => Math.max(0, Math.round((ms - loaded) / 100) / 10); return { wait, at: s(at), by, ...(by === 'latest' ? { why } : {}), latest: s(latest), changed: s(since), ...(passed && passed.length ? { passed } : {}), held: Object.fromEntries(Object.entries(held).map(([k, t]) => [k, s(t)])) }; };
 
 /** The longest timer --when-still knows of: more than the picture without it would ever wait. */
 const LONGEST_MS = 60000;
@@ -1115,7 +1136,7 @@ function calmly(page, opts, net, loaded, url) {
     if (!full && tried !== null && (!now || now === tried || tries >= LOOKS)) { if (now && now !== tried) skipped += 1; tried = now; opts.looked = [at, at]; return false; }
     tries += 1; const d = await dismissAndLog(page, url, opts); tried = await liveSession.overlaysShowing(page, overlayExtras(opts)); if (d.seen.some((x) => x.what === 'note')) closed = true; return d.seen.length > 0;
   };
-  const until = async (name, how) => { const r = await untilCalm(page, net, { ...how, first: Math.min(how.first, how.last), look: () => look() }); spent += r.spent; opts.waits.push({ ...waitRecord(name, loaded, r, how.last + r.spent), looks: tries, ...(skipped ? { skipped } : {}) }); return r; };
+  const until = async (name, how) => { const r = await untilCalm(page, net, { ...how, first: Math.min(how.first, how.last), look: () => look() }); spent += r.spent; opts.waits.push({ ...waitRecord(name, loaded, { ...r, passed: net.passed() }, how.last + r.spent), looks: tries, ...(skipped ? { skipped } : {}) }); return r; };
   return {
     look: () => look(),
     // once a pop-up was closed the fixed pauses wait for no other: nor does this, so that no page takes longer than with them. A second one is closed during
@@ -1392,8 +1413,8 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
-    if (opts.holdTimers || opts.still || opts.whenStill || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : opts.whenStill ? stillScript(LONGEST_MS) : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
-    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const points = opts.build ? null : watchPoints(page); const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
+    if (opts.holdTimers || opts.still || opts.whenStill || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : opts.whenStill ? `${stillScript(LONGEST_MS)}(${installReports})(window);` : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
+    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const points = opts.build ? null : watchPoints(page); const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page, opts.whenStill ? url : null); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); }; opts.rest = net ? () => pause(CONSENT_MS, { timers: CONSENT_MS }) : null;
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
