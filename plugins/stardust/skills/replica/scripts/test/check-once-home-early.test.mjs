@@ -28,10 +28,10 @@ await t.check('it fails there: no second one, its last check is kept while the o
   set('index', 0); await home(); assert.equal(r.code, 2, r.out); assert.match(r.out, KEPT); assert.doesNotMatch(r.out, EARLY); assert.equal(t.record('index').pass, false); assert.equal(t.file('index').late, undefined);
 });
 await t.check('no other page is in work any more: its last check, and it passes', async () => {
-  set('calm', 0); r = await t.run('--only', 'calm'); assert.equal(t.record('calm').pass, true, r.out); await home(); assert.equal(r.code, 0, r.out); assert.match(r.out, /index: fixed after its last round, checked once more\. This is its last check/); assert.equal(t.record('index').pass, true); assert.equal(t.file('index').late, true);
+  set('calm', 0); r = await t.run('--only', 'calm'); assert.equal(t.record('calm').pass, true, r.out); await home(); assert.equal(r.code, 0, r.out); assert.match(r.out, /index: fixed after its last round, checked once more\n/); assert.equal(t.record('index').pass, true); assert.equal(t.file('index').late, true);
 });
 await t.check('nobody in work from the start: its next check is its last one, as for any other page', async () => {
-  t.put(FILE, spent); set('index', 105); await home(); assert.equal(r.code, 2, r.out); assert.match(r.out, /checked once more\. This is its last check/); assert.doesNotMatch(r.out, /beside the others/); assert.equal(t.file('index').late, true); assert.equal(t.file('index').early, undefined); assert.doesNotMatch(r.out, /^NEXT: /m);
+  t.put(FILE, spent); set('index', 105); await home(); assert.equal(r.code, 2, r.out); assert.match(r.out, /index: fixed after its last round, checked once more\n/); assert.doesNotMatch(r.out, /beside the others/); assert.equal(t.file('index').late, true); assert.equal(t.file('index').early, undefined); assert.doesNotMatch(r.out, /^NEXT: /m);
   set('index', 0); await home(); assert.equal(r.code, 2, r.out); assert.match(r.out, /failed after its last round, not measured: list it first in the report: index/); assert.equal(t.record('index').pass, false);
 });
 t.end();

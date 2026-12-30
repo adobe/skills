@@ -34,6 +34,8 @@
  *   D14 display copy in a key-value block     D10 block rows wider than 4 columns
  *   D15 code visible as text (tags/{{}}/CSS/   D5  complex nested list inside a cell
  *       inline-script text: window./try {)     D15 ALL_CAPS_TOKEN — tracking-token
+ *       (not where the paragraph stands so on
+ *       the page in stardust/current/pages/)
  *   D15 CSS as content (#134): a cell or           lookalike (advisory: legit acronyms exist)
  *       paragraph whose text IS a declaration   D15 a cell that is only a CSS length or a
  *       ("padding: 200px 10px") or a --token        lone hex colour (#134, advisory)
@@ -270,11 +272,27 @@ function lintSectionShape(file, section, kids, defaultContentText, flag) {
   // is legitimate (section heads, D1) so nothing to flag here today.
 }
 
+const signs = (t) => decodeEntities(t.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Math.min(n, 0x10ffff))).replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff))).replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&apos;/gi, "'"));
+const squash = (t) => signs(t).replace(/[\s\u00a0\u200b]+/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase();
+const CAPTURED = 'stardust/current/pages'; let captured = null;
+/** What a visitor reads on the captured live page of this document, without scripts and styles, squashed; null where the project has no capture of it. */
+function liveText(file) {
+  if (!captured) {
+    captured = new Map(); if (existsSync(CAPTURED)) for (const f of readdirSync(CAPTURED).filter((x) => x.endsWith('.json'))) { try { const d = JSON.parse(readFileSync(path.join(CAPTURED, f), 'utf8')); const html = path.join(CAPTURED, f.replace(/\.json$/, '.html')); if (d.url && existsSync(html)) captured.set(canonicalPath(new URL(d.url).pathname), html); } catch { /* not a page record */ } }
+  }
+  if (!captured.size) return null; const at = path.resolve(file).split(path.sep); const root = at.lastIndexOf('content'); const html = root < 0 ? null : captured.get(canonicalPath(`/${at.slice(root + 1).join('/')}`)); if (!html) return null;
+  return squash(stripTags(readFileSync(html, 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|template|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, ' ')));
+}
+
 function lintText(file, main, flag) {
   // D15 — code visible as text. In raw content HTML, author-visible "<tag>"
   // is entity-encoded, and template/binding syntax survives literally.
-  const text = stripTags(main);
-  const m = text.match(/&lt;\s*[a-z][a-z0-9-]*|\{\{[^}]*\}\}|<%|%>|\b[a-z-]+\s*:\s*[^;{}]+;\s*\}/i);
+  // Encoded in another way (&#60;) it is the same sign. An article about HTML may say <h1>: a paragraph
+  // that stands word for word on the captured live page (liveText) is the customer's own text.
+  const text = stripTags(main.replace(/&#(?:0*60|x0*3c);/gi, '&lt;'));
+  const own = liveText(file); const blocks = own ? main.split(/<\/?(?:p|h[1-6]|li|dt|dd|td|th|blockquote|pre|figcaption|div|br)\b[^>]*>/i).map((b) => squash(stripTags(b))) : [];
+  const notLive = (re) => [...text.matchAll(re)].find((m) => { const k = squash(m[0]); const at = blocks.filter((b) => b.includes(k)); return !at.length || !at.every((b) => own.includes(b)); });
+  const m = notLive(/&lt;\s*[a-z][a-z0-9-]*|\{\{[^}]*\}\}|<%|%>|\b[a-z-]+\s*:\s*[^;{}]+;\s*\}/gi);
   if (m) {
     flag('🔴', 'D15', `code visible as text in authored content ("${m[0].slice(0, 40)}…") — markup/bindings/CSS never appear as author-facing text`);
   }
@@ -282,7 +300,7 @@ function lintText(file, main, flag) {
   // textContent picks up analytics/`<script>` bodies ("try { window.X.wcm… }")
   // and renders them as body paragraphs — a D15 violation the importer itself
   // created, and it silently displaces real copy when a keep-first-N cap runs.
-  const js = text.match(/\bwindow\.[A-Za-z_$][\w$]*|\btry\s*\{|\bdocument\.(?:querySelector|getElementById|cookie|write)\b|\bfunction\s*\(|=>\s*\{/);
+  const js = notLive(/\bwindow\.[A-Za-z_$][\w$]*|\btry\s*\{|\bdocument\.(?:querySelector|getElementById|cookie|write)\b|\bfunction\s*\(|=>\s*\{/g);
   if (js) {
     flag('🔴', 'D15', `inline-script text visible as content ("${js[0].slice(0, 40)}…") — a scraper lifted <script> text as copy; filter code artifacts at capture time`);
   }

@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
-import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
+import { noteUnder } from './opened-words.mjs';
+import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
@@ -59,6 +60,13 @@ function settleStopped(controls, own) {
   for (const c of all) { c.did.stopped = c.did.stopped.filter((a) => !counts(a)); if (!c.did.stopped.length) delete c.did.stopped; else if (c.did.none && !c.did.unclear) { c.unused = UNUSED.stopped; c.stopped = c.did.stopped; delete c.did; delete c.after; } }
 }
 
+// a language to choose: by its code or by its own name. A script changes the page for it, and nothing can be used after that
+const TONGUE = /^((de|en|fr|it|es|pt|nl|pl|sv|da|fi|nb|cs|hu|ro|el|tr|ru|uk|ja|ko|zh|ar|he|rm|ca)([-_][a-z]{2,4})?|deutsch|english|français|italiano|español|português|nederlands|polski|svenska|dansk|suomi|norsk|čeština|magyar|română|türkçe|ελληνικά|русский|українська|rumantsch|català|日本語|한국어|中文|العربية|עברית)$/i;
+const isTongue = (c) => !c.href && !c.off && [c.text, c.says].some((n) => TONGUE.test((n || '').trim()));
+const DAYS = 25; const DAY = /^(0?[1-9]|[12]\d|3[01])\.?$/;
+/** The days of a calendar among these controls: they all do the same. Fewer than 25 numbers are none: a slider's dots, the pages of a list. Pure. */
+export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.test((c.text || '').trim())); return new Set(d.length >= DAYS ? d : []); };
+
 /**
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
@@ -76,6 +84,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const point = async (...a) => { if (!quit) await page.mouse.move(...a); }; const click = async (at, who) => { if (quit) return; clicks.push(who); touched = [who.way, 'pressed']; await page.mouse.click(...at); };
   // every change of the address, also one that is taken back: { ms, to, after: the control before it, how: pressed, pointed at or closing }. A fact, no verdict
   const addresses = []; let touched = [null, null]; let last = from; page.on('framenavigated', (f) => { if (f !== page.mainFrame() || f.url() === last) return; last = f.url(); const u = new URL(last); if (addresses.length < 60) addresses.push({ ms: Date.now() - start, to: (u.pathname + u.search + u.hash).slice(0, 200), after: touched[0], how: touched[1] }); });
+  const picture = async (c, name) => { c.did.picture = await shot(name); await noteUnder(page, c.did); };
   const act = (name, ...args) => (quit && name === 'point' ? Promise.resolve(null) : page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]));
   const lock = await lockForms(page, ours); const requestOf = (r) => `${r.method} ${r.to}`; let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
@@ -131,7 +140,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     await sleep(40); const a = await still(900); a.pin = await act('pin', c.id); await act('mark'); nav = null; popup = null; if (quit) return null; touched = [who.way, 'pointed at']; await point(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
-      if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };
+      if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) { who.hover = true; return { by: 'hover', d }; }
     }
     if (who.barred) { c.lies = true; c.barred = true; return null; }
     p = await act('point', c.id) || p; await click(p, who); await sleep(60); const link = await page.evaluate(() => window.__sdActions?.stopped?.()); if (link && !link.its && !nav) nav = link.to; let d = changes(a, await still(), restless); let by = 'press';
@@ -169,10 +178,12 @@ export async function useActions(page, { width, shot = async () => null, earlier
    */
   const back = async (id, d) => {
     if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing'];
-    await page.keyboard.press('Escape').catch(() => {}); await park(); let s = await still(1500); if (isRest(s, d)) return true;
+    // nothing moves while a menu waits before it goes: what the mouse opened, or what is not pressed again, is looked at until that time is over
+    const gone = async (ms) => { const from = Date.now(); s = await still(1500); while (!isRest(s, d) && !quit && Date.now() - from < ms) { await sleep(100); s = await still(300); } return isRest(s, d); };
+    let s; await page.keyboard.press('Escape').catch(() => {}); await park(); if (await gone(link || who.hover ? SHUT_MS : 0)) return true;
     const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); s = await still(1500); if (isRest(s, d)) return 'press'; }
     for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); s = await still(1500); if (isRest(s, d)) return true; }
-    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); s = await still(1500); if (isRest(s, d)) return true; } }
+    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); if (await gone(300)) return true; } }
     rest = s; return link && 'link';
   };
   /** Something lies over the page: Escape, else its own close button. */
@@ -222,13 +233,15 @@ export async function useActions(page, { width, shot = async () => null, earlier
     }
     return true;
   };
+  // a language is chosen after everything else, and the first one that leaves the page tells for the others. Of a calendar two days are used that can be chosen, and none in what a day has opened: there it is the same calendar
+  const leaves = []; const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
   /** Is nothing left of what the first control of this path had opened? */
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
     if (quit) quit.lost = true; const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id)); const out = [];
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
-    const inForm = path.some((p) => p.action); let free = 0; // the list of a form's own field often stands outside the form: then its button tells
+    const inForm = path.some((p) => p.action); let free = 0; const days = daysOf(found); const taken = { n: path.some((p) => p.day) ? DAYS_USED : 0 }; // the list of a form's own field often stands outside the form: then its button tells
     const useIn = async (c) => {
       delete c.unused; attempts += 1; alive();
       const shut = c.free && !await act('shows', c.id); // the choice before it has closed the list: it is opened again at once
@@ -241,26 +254,28 @@ export async function useActions(page, { width, shot = async () => null, earlier
       if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; return; }
       used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) return;
-      c.n = out.indexOf(c) + 1; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
+      c.n = out.indexOf(c) + 1; await picture(c, `${path.map((p) => p.n).join('-')}-${c.n}`);
       if (depth < 3 && !closes.has(c) && r.d.appeared.length > 1) c.inside = await explore([...path, { ...c, d: r.d }], r.d.appeared.map((x) => x.id), depth + 1);
     };
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
-      out.push(c); c.unused = skip(c) || (free > CHOICES && c.free ? UNUSED.like : null); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
+      out.push(c); c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
+      if (!c.unused && isTongue(c)) { c.unused = LATER; leaves.push({ c, path, use: () => useIn(c) }); continue; }
       if (!c.unused && mouse && c.kind === 'plain' && leads.has(c.among)) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; }
       if (!c.unused) await useIn(c);
     }
     return out;
   };
   const unsure = []; const tried = []; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
-  const useOne = async (c) => {
-    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; alive(); let r = null;
+  const useOne = async (c, atEnd = false) => {
+    tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return;
+    if (!atEnd && isTongue(c)) { c.unused = LATER; leaves.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c, true); } }); return; } delete c.unused; attempts += 1; alive(); let r = null;
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && quit) { c.unused = UNUSED.left; return; }
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
-    const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) c.did.picture = await shot(String(c.n));
+    const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const opens = d.appeared.length > 0 && (!swaps || asks) && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
@@ -286,10 +301,12 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y, w: x.w })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
   // the header first; what closes or lengthens the page last; a slider's way forward before its way back
   const late = (c) => (CLOSE.test(nameOf(c)) ? 2 : MORE.test(c.text) ? 1 : 0); const forward = (c) => Number(NEXT.test(c.says) && !c.off);
-  for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) await useOne(c);
+  const days = daysOf(all); const taken = { n: 0 };
+  for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; } else await useOne(c); }
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
-    for (const c of await list()) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; await useOne(c); }
+    const more = await list(); const newDays = daysOf(more);
+    for (const c of more) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; if (dayOver(c, newDays, taken)) { tried.push(c); c.unused = UNUSED.like; } else await useOne(c); }
   }
   // what the time did not suffice for, once more and alone: that nothing was seen of it is neither a fault nor a pass
   const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs - spare());
@@ -298,7 +315,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const rows = []; for (const c of tried.filter((x) => isDot(x) && x.did && x.kind !== 'page')) { const r = rows.find((x) => Math.abs(x[0].y - c.y) < 60 && x[0].at === c.at); if (r) r.push(c); else rows.push([c]); }
   for (const r of rows) for (const c of new Set([r[0], r.at(-1)])) {
     const other = c.did.none && r.find((x) => !x.did.none); if (!other || left() < 4000) continue; const again = await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) continue;
-    const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; c.did.picture = await shot(String(c.n)); } rest = await still(900);
+    const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; await picture(c, String(c.n)); } rest = await still(900);
   }
   // the same for a group of buttons that take each other's place (stories behind logos, tabs): the one that did nothing may be the one that stood there. `second` = it was
   // pressed after another one of its group. Two of a group at most
@@ -308,11 +325,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const group = tried.filter((c) => c.among === among && !isDot(c) && !isArrow(c) && c.kind !== 'page' && !c.href && !c.to); const other = group.find(swapsIt); if (!other) continue;
     for (const c of group.filter((x) => x.did?.none).slice(0, 2)) {
       const again = left() < 4000 ? null : await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) { c.did.untold = true; continue; } // whether it does nothing, or stood there already, nobody saw
-      const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; c.did.picture = await shot(String(c.n)); } rest = await still(900);
+      const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; await picture(c, String(c.n)); } rest = await still(900);
     }
   }
   // what was put aside, panel by panel: the way there once, then one after the other. Only what still stands in the record: a control that was used once more has a new list
-  const stands = (c, l = tried) => l.some((x) => x === c || stands(c, x.inside || [])); if (extraMs && !due.length && aside.length) limit += extraMs;
+  const stands = (c, l = tried) => l.some((x) => x === c || stands(c, x.inside || [])); if (extraMs && !due.length && aside.length + leaves.length) limit += extraMs;
   let at = null; for (let i = 0; i < aside.length; i += 1) { // using one may put more of them aside
     const { c, path, use } = aside[i]; if (!stands(c)) continue; c.unused = skip(c); if (c.unused) continue;
     if (at !== path) { if (at) await back(at[0].id, at[0].d); await wayTo(path); at = path; } await use();
@@ -324,6 +341,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const unstopped = (v) => page.evaluate((x) => { if (window.__sdActions) window.__sdActions.free = x; }, v); await unstopped(true); delete c.did; await use(); await unstopped(false).catch(() => {});
     if (quit || !c.did) { delete c.unused; Object.assign(c, was); } if (quit) c.unsure = true; // whether it opens something here nobody saw
   }
+  for (const { c, path, use } of leaves) {
+    if (!stands(c)) continue; c.unused = quit ? UNUSED.like : skip(c); if (c.unused) continue; if (path.length) await wayTo(path); await use();
+  }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   const lost = quit ? unusedOf(tried, UNUSED.left) : 0;
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
@@ -332,7 +352,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: lateOf(tried), restless: moving, forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, day, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */

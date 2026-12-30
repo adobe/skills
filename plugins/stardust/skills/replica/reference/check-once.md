@@ -97,7 +97,9 @@ them together, then one check.
    for the others**: rebuild and check it that way as soon as you know its cause. If it fails there too, it gets one more
    check at once, as soon as it is changed: `check --only <slug>`, this once only. When you find a page's cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
-   more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
+   more by the whole gate. The output says what still stands in the way. If it fails that one too and you change it since,
+   it gets **one final check**: with the check of all pages, without `--only`, when nothing else is open. So repair all its
+   causes in one go; nothing comes after it, pass or not. All of these are kept while
    another page is in work, and the output names it: fix all of them first, then check without `--only`. A page whose
    film, map or widget is refused to our address cannot pass: use the features before the last checks
    (`dynamics-check.mjs --require-operated`), then it holds up no other page. Its other faults are yours.
@@ -228,6 +230,8 @@ script can break without a pixel changing. When only `styles/` changed since the
 passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
 itself, but not while a page that was set aside still has its `--again` (the home page's it uses all the same). So end
 with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+`DRAWN DIFFERENTLY` is one of them: in an opened panel a word is right, but its button, colour or place is not. Look at the two pictures it names and
+repair what a visitor would see, with the next change of that code.
 What the time did not suffice for is used once more, alone. If that is not enough either, the page stays open: `no fault of the page`
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.

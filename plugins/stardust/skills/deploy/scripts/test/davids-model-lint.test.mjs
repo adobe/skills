@@ -6,7 +6,7 @@
 // Run: node plugins/stardust/skills/deploy/scripts/test/davids-model-lint.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +104,16 @@ check("ordinary 'Label: value' copy, variant keywords and section-metadata style
 check("the pre-existing D15 checks still fire (markup as text, inline-script text)", () => {
   const out = lint(page("<div><p>&lt;div class=\"x\"&gt; here</p><p>try { window.X.wcm = 1 }</p></div>"));
   assert.equal(d15(out).filter((f) => f.sev === "🔴").length, 2, JSON.stringify(out.findings));
+});
+
+check("words about code that stand so on the captured live page are its own text; lifted script, another sentence and a page without a capture are not", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "model-lint-")); mkdirSync(path.join(dir, "content")); mkdirSync(path.join(dir, "stardust/current/pages"), { recursive: true });
+  const live = (slug, body) => { writeFileSync(path.join(dir, `stardust/current/pages/${slug}.json`), JSON.stringify({ url: `https://www.example.com/${slug}/` })); writeFileSync(path.join(dir, `stardust/current/pages/${slug}.html`), `<html><head><title>x</title></head><body>${body}</body></html>`); };
+  const run = (slug, html) => { writeFileSync(path.join(dir, `content/${slug}.html`), page(`<div>${html}</div>`)); return d15(JSON.parse(spawnSync(process.execPath, [LINT, `content/${slug}.html`, "--json"], { cwd: dir, encoding: "utf8" }).stdout)).filter((f) => f.sev === "🔴").length; };
+  live("tags", "<p>Use one <b>&lt;h1&gt;</b> for your main title.</p><script>try { window.X.wcm = 1 }</script>");
+  assert.equal(run("tags", "<p>Use one &lt;h1&gt; for your main title.</p>"), 0); assert.equal(run("tags", "<p>Use one &#60;h1&#62; for your main title.</p>"), 0);
+  assert.equal(run("tags", "<p>Use one &lt;h1&gt; for your main title.</p><p>&lt;div class=x&gt; here</p>"), 1); assert.equal(run("tags", "<p>try { window.X.wcm = 1 }</p>"), 1); assert.equal(run("other", "<p>Use one &#60;h1&#62; for your main title.</p>"), 1);
+  rmSync(dir, { recursive: true });
 });
 
 check("the same finding on many pages is one line with its pages; the counts and --json keep every one", () => {

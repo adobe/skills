@@ -102,7 +102,8 @@ detail: loads one failing page at one width and lists, part by part, what the li
   round, or elsewhere: headings, links, buttons, counts of texts and images. For a page whose check does not say why it fails. Judges nothing
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
-  action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
+  action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes), and
+  ours has none with words on it that the live page does not show at that width. No form is
   sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is used again, alone, in another ${ACTION_LIMIT_MS / 1000} s; what is left then is no fault and no pass: the page stays open
   (where the live page's time was over, ours has up to twice the time, to try as many). What the live page had no time for is named in a note.
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
@@ -484,9 +485,9 @@ export function pageRow(page) {
     pass: ws.length > 0 && bad.length === 0, ...(owed ? { owed } : {}), pct: bad.length && !measured.length ? null : max('pct'), heightDelta: max('heightDelta'),
     reasons: [...why].map(([x, w]) => `${w.join(', ')}: ${x}`), failing: owed ? ['actions-owed'] : measured.length ? ['quick-check'] : bad.length ? ['capture'] : [],
     ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}), ...(bad.length && bad.every((r) => r.lost || r.owed) && !owed ? { lost: true } : {}),
-    unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at };
+    unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at, ...(page.final ? { final: true } : {}) };
 }
-const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/];
+const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/, /^DRAWN DIFFERENTLY/];
 /** What a person has to look at, for the output, which shows the first ones only: what can hide a dead button comes first. → lines */
 export function openNotes(pages) {
   const all = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).map((n) => ({ rank: OPEN.findIndex((k) => k.test(n)), line: `${r.slug} — ${w}: ${n}` })))); return all.filter((x) => x.rank >= 0).sort((a, b) => a.rank - b.rank).map((x) => x.line);
@@ -539,7 +540,7 @@ export function formatSummary(s) {
   return [...(s.state ? [`**${s.state}. The rows of pages it has not judged yet are from before.**`, ''] : []), `# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass${s.totals.owed ? `, ${s.totals.owed} more: ${OWED}` : ''}`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
-    ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
+    ...(s.closed ? [`${closedText(s.closed, s.finalLeft)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
     ...(noTimeLine(s.rows) ? [`${noTimeLine(s.rows)}.`, ''] : []), ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...s.rows.map((r) => spacesLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Hint, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
@@ -1059,7 +1060,7 @@ async function judgeActions(o, slug, w, old, why = null) {
   if (shared) { const k = `${on} ${w}`; judged.set(k, await judgeActions(o, on, w, judged.get(k))); header = headerOnce(judged.get(k).problems || [], on); }
   const without = shared || (here.header.same && there); const ours = without ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (without ? withoutHeader(r) : withHeader(r, live.owner));
   const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const moved = movedOf(o, live.first.url); const place = (href, side) => { const k = linkKey(href, side === 'live' ? live.first.url : here.url, own); return (side === 'live' && moved.get(k)) || k; };
-  const how = { place, eyes: await pictureEyes(), width: w, header: here.header.same ? menus || menusOf(o, here, w).record : null }; const a = compareActions(known(live.first), ours, how);
+  const how = { place, eyes: await pictureEyes(), width: w, header: here.header.same ? menus || menusOf(o, here, w).record : null, seen: ((liveSide(o, slug, w) || {}).items || []).filter((i) => i.state === 'visible').map((i) => i.text) }; const a = compareActions(known(live.first), ours, how);
   if (live.second && a.problems.length) { const all = a.problems; a.problems = bothSay(all, compareActions(live.second, ours, how).problems, live.second); a.notes.push(...livesOwn(all, a.problems)); }
   return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
 }
@@ -1098,12 +1099,12 @@ export function textRead(live, read, allowed = []) {
  * and what a read shows of the failure (text, links, overflow) is gone. The picture is judged by that check. `rows` = the failed
  * widths as recorded, `reads` = the page now. → null, or why not. Pure.
  */
-export function stillFailing(rows, reads) {
+export function stillFailing(rows, reads, ending = false) { // before a final check its faults are not named again: it is only asked whether it draws or does something else
   for (const [w, r] of Object.entries(rows)) {
     const read = reads[w]; if (!read || read.error) return `${w}: ${read ? read.error : 'not read'}`;
     const acts = r.actions && (r.actions.problems || []).length > 0; const moved = acts && read.actions && read.actions.key !== r.actions.key; // a script can be repaired without a pixel changing
     if (!read.look || (read.look === r.look && !moved)) return `${w}: it draws what it drew when it failed`;
-    const { reasons } = widthResult({ pass: true }, read); if (reasons.length) return `${w}: ${reasons[0]}`;
+    const { reasons } = ending ? { reasons: [] } : widthResult({ pass: true }, read); if (reasons.length) return `${w}: ${reasons[0]}`;
   }
   return null;
 }
@@ -1171,16 +1172,25 @@ function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the pag
  * browser: whether such a change touches a page is what a check finds out. `rows` = page records or rows of summary.json. The key of a pass is read
  * without the parts the delivery records add by themselves: the copy of the document and the blocks they list. → [slug]
  */
-export function changedSince(rows, { gateAll, coverage = null, stage = 'published' }) {
+export const changedSince = (rows, opts) => [...changesOf(rows, opts).keys()];
+/** The same with what changed: Map slug → ['block carousel', 'shared code'], [] = its document, or nobody can tell. */
+export function changesOf(rows, { gateAll, coverage = null, stage = 'published' }) {
   const all = gateAll.localInputs({ stage, coverage }); const own = gateAll.localInputs({ stage });
-  return rows.filter((x) => {
-    const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return true;
+  const by = (x) => {
+    const build = x.build || x.liveUrl; const p = { slug: x.slug, liveUrl: build }; const [a, b] = [all(p), own(p)]; const f = build && docFile(build); if (!f || !existsSync(f) || a.unresolved.length || b.unresolved.length) return [];
     const doc = gateAll.digest(readFileSync(f, 'utf8')); const [now, needed] = [a, b].map((i) => { const { 'page content': _, ...code } = gateAll.inputEntries(i); return code; });
-    return Object.entries(x.widths || {}).some(([w, r]) => {
-      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt || readOtherwise(r)) return true;
-      const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); return was.some(([k, v]) => now[k] !== v) || Object.keys(needed).some((k) => !(k in d.key));
-    });
-  }).map((x) => x.slug);
+    const parts = new Set(); let other = false; for (const [w, r] of Object.entries(x.widths || {})) {
+      const d = (readJson(join(tableDir({ stage }, w), x.slug, 'pixel.json')) || {}).capturesDropped; if (r.doc !== doc || !d || !d.key || d.at !== r.measuredAt || readOtherwise(r)) { other = true; continue; } // eslint-disable-line no-continue
+      const was = Object.entries(d.key).filter(([k]) => k === 'shared code' || k.startsWith('block ')); was.forEach(([k, v]) => { if (now[k] !== v) parts.add(k); }); Object.keys(needed).forEach((k) => { if (!(k in d.key)) parts.add(k); });
+    }
+    return other || parts.size ? [...parts].sort() : null;
+  };
+  return new Map(rows.map((x) => [x.slug, by(x)]).filter(([, l]) => l));
+}
+/** Said when a check of some pages starts: which passed pages a changed block reaches as well. → lines, one for each block. Pure. */
+export function reachedLines(changes) {
+  const by = new Map(); for (const [slug, l] of changes) for (const k of l) if (k.startsWith('block ')) by.set(k, [...(by.get(k) || []), slug]);
+  return [...by].map(([k, slugs]) => `${k} changed after ${slugs.length} other page(s) with it had passed: ${some(slugs)}. This check does not look at them. If the change is for one page only, tie it to that page (a class of its section or block)`);
 }
 /**
  * A page that passed is due again when its content, its code or its host changed. Most such changes do not touch it. It is loaded
@@ -1325,7 +1335,7 @@ async function checkNow(o) {
   }
   const aside = []; for (const slug of chosen.keys()) {
     const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!spent(p)) continue; const home = inWork.length > 0 && isHome(chosen.get(slug)); const changed = !!madeOf.get(slug) && madeOf.get(slug) !== p.inputs;
-    if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: `${madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed'}, its --again is not used up` } : {}), ...(p.again && !p.late && !p.early && home ? { early: true, ...(changed ? {} : { why: madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed' }) } : {}) });
+    if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, final: !!p.final, changed, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: `${madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed'}, its --again is not used up` } : {}), ...(p.again && !p.late && !p.early && home ? { early: true, ...(changed ? {} : { why: madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed' }) } : {}) });
   }
   for (const a of aside) chosen.delete(a.slug);
   // a page whose live side is not here yet is neither passed nor failed: capturing it is the freeze's work
@@ -1424,35 +1434,42 @@ async function checkNow(o) {
   // a page that was fixed after its last round gets one more check, once. The home page gets one at once, too, while others are in work (`early`): it
   // carries most of the shared code. If that one fails, its last one is kept like any other's
   const late = new Map(); const over = aside.filter((a) => a.last && !a.late && (inWork.length ? a.early && !a.why : true));
+  // and a page that was changed after all of these gets a final one, with all the others like it, when nothing else is open: whatever it draws, its faults are not told again
+  const ends = finalChecks({ aside, inWork, whole: !o.only, others: o.stage === 'prototype' ? [] : [...listed(o).keys()].map((slug) => { const record = readJson(join(out, 'pages', `${slug}.json`)); return { slug, record, refused: !!record && !!record.build && refused.has(pathOf(record.build)) }; }) }); over.push(...ends.now);
   if (over.length) {
     await browse(o, null, async () => {
       const b = await front.openBrowser({ mode: 'chrome' }); const allow = readJson(join(out, 'text-allow.json'), {});
       try {
         if (o.stage !== 'prototype') { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set(over.map((a) => new URL(buildOf(a.page)).origin))) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); }
         await pool(over, 3, async (a) => {
-          const build = buildOf(a.page); const files = late.get(new URL(build).origin) || new Map(); const failed = Object.fromEntries(Object.entries(a.widths).filter(([, r]) => !r.pass && !r.owed)); const reads = {};
+          const build = buildOf(a.page); const files = late.get(new URL(build).origin) || new Map(); const ending = ends.now.includes(a); const failed = Object.fromEntries(Object.entries(a.widths).filter(([, r]) => !r.pass && !r.owed)); const reads = {};
           for (const w of Object.keys(failed)) {
             const acts = (failed[w].actions || {}).problems; const state = acts && acts.length && wants(w) && liveActions(o, a.slug, Number(w)) ? await actsDue(a.slug, Number(w), build, docOf(build)) : null; // used only where they are what failed
             const live = liveSide(o, a.slug, w); const read = live ? await load(b, a.slug, build, Number(w), [], state && state !== 'still' ? use(a.slug, Number(w)) : null) : { error: 'no live snapshot' };
             reads[w] = read.error ? read : (read.code || []).some((f) => files.has(f)) ? { error: 'the host does not serve the code that is here yet' } : { ...textRead(live, read, allow[a.slug]), ...(state ? { actions: await actionsOf(a.slug, Number(w), null) } : {}) };
-            a.why = stillFailing({ [w]: failed[w] }, reads); if (a.why) return;
+            a.why = stillFailing({ [w]: failed[w] }, reads, ending); if (a.why && ending) a.why += ': its final check is not used up'; if (a.why) return;
           }
         });
       } finally { await b.close().catch(() => {}); }
     });
     for (const a of over.filter((x) => !x.why)) {
-      const f = pageFile(a.slug); const p = readJson(f); writeJson(f, { ...p, [a.early ? 'early' : 'late']: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) });
-      chosen.set(a.slug, a.page); aside.splice(aside.indexOf(a), 1); console.log(`${a.slug}: fixed after its last round, checked once more${a.early ? ' at once, beside the others: this once only. Its last check is kept until no other page is in work' : '. This is its last check'}`); log(o, a.early ? 'fixed early' : 'fixed late', { slug: a.slug });
+      const f = pageFile(a.slug); const p = readJson(f); const kind = ends.now.includes(a) ? 'final' : a.early ? 'early' : 'late'; writeJson(f, { ...p, [kind]: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) });
+      chosen.set(a.slug, a.page); aside.splice(aside.indexOf(a), 1); console.log(`${a.slug}: ${kind === 'final' ? 'changed after its last check: this is its final one' : `fixed after its last round, checked once more${kind === 'early' ? ' at once, beside the others: this once only. Its last check is kept until no other page is in work' : ''}`}`); log(o, `fixed ${kind}`, { slug: a.slug });
     }
   }
-  const closed = () => nothingLeft([...listed(o).keys()].map((slug) => readJson(pageFile(slug)))); const sayClosed = () => { const l = o.stage !== 'prototype' && closed(); if (l) console.log(`${closedText(l)}${o.only ? '. Changed something since the last check of all pages? Then that one once more, without --only' : ''}`); };
+  const closed = () => nothingLeft([...listed(o).keys()].map((slug) => readJson(pageFile(slug)))); const sayClosed = () => { const l = o.stage !== 'prototype' && closed(); if (l) console.log(`${closedText(l, l.filter((slug) => !(readJson(pageFile(slug)) || {}).final))}${o.only ? '. Changed something since the last check of all pages? Then that one once more, without --only' : ''}`); };
   const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
   say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it, then --again, once: the home page at once, any other when the others pass)`); say1(aside.filter((a) => a.last && (a.late || !inWork.length)), 'failed after its last round, not measured: list it first in the report');
   say1(aside.filter((a) => a.early), 'one more check at once, beside the others, when its cause is repaired');
   const keep = inWork.length ? aside.filter((a) => (a.last ? !a.late && !a.early : o.again && !a.why)) : []; say1(keep, 'keeps its last check until no other page is in work, because they share code'); if (keep.length) { console.log(`  in work: ${some(inWork)}. Check ${o.only ? 'without --only' : 'again'} when they pass${o.again ? ', with --again' : ''}`); log(o, 'last checks kept', { pages: keep.map((a) => a.slug), for: inWork }); }
+  if (ends.kept.length) console.log(`changed after ${ends.kept.length > 1 ? 'their' : 'its'} last check: ${some(ends.kept)}. One final check comes ${o.only ? 'with the check of all pages, without --only' : `when nothing else is open. Open: ${some(ends.open)}`}`);
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
   if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
+  if (o.only && o.stage !== 'prototype') { // told now, not only at the end: a change for one page reaches the others with that block
+    const passed = pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => !chosen.has(p.slug)).map((p) => readJson(pageFile(p.slug))).filter((x) => x && Object.values(x.widths || {}).some((r) => r.pass || r.owed));
+    reachedLines(changesOf(passed, { gateAll, coverage: readJson(o.coverage) })).forEach((l) => console.log(l));
+  }
   // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built
   const documents = () => pagesOf({ ...o, only: null }, gateAll).pages.filter((p) => existsSync(docFile(buildOf(p)))).map((p) => p.slug);
   const judged = (slug) => Object.values((readJson(pageFile(slug)) || {}).widths || {}).some((r) => r.pass || r.pct != null);
@@ -1498,7 +1515,7 @@ async function checkNow(o) {
   const summarize = () => {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now(); const busy = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).some((f) => { const p = readJson(join(out, 'pages', f)); return !!p && !!p.pending && !!p.by && p.by !== process.pid && alive(p.by); });
-    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(features.repairs.length ? { featureRepairs: features.repairs } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(features.repairs.length ? { featureRepairs: features.repairs } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed(), finalLeft: closed().filter((slug) => !(readJson(pageFile(slug)) || {}).final) } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
   summarize(); const pages = [];
@@ -1552,7 +1569,7 @@ async function checkNow(o) {
   const judge = async (slug, { prev, got, again = false }) => {
     const p = chosen.get(slug); const build = buildOf(p); const rows = rowsOf.get(slug); const files = lateFor(slug);
     const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
-    const away = awayOf(slug); const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.early ? { early: true } : {}), ...(prev.late ? { late: true } : {}), ...(sums.has(slug) ? { inputs: sums.get(slug) } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
+    const away = awayOf(slug); const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.early ? { early: true } : {}), ...(prev.late ? { late: true } : {}), ...(prev.final ? { final: true } : {}), ...(sums.has(slug) ? { inputs: sums.get(slug) } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
     const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
     for (const [w, what] of away) rows[w] = { slug, error: AWAY(what), away: true };
     const reuse = (w) => { if (away.has(w)) return false; const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && (old.pass || old.owed) && !readOtherwise(old) && at && old.measuredAt === at && prev.build === build; };
@@ -1627,10 +1644,10 @@ async function checkNow(o) {
     page.rounds = roundsOf(prev) + Number(!owes && Object.values(page.widths).some((r) => r.pct != null) && !(prev.inputs && prev.inputs === page.inputs));
     page.at = new Date().toISOString(); if (wait.length) {
       writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid, ...(o.stage !== 'prototype' && isHome(p) ? { looks: process.pid } : {}) }); const changing = [...(allow[slug] || []).map((x) => x.text), ...o.widths.flatMap((w) => { const l = liveSide(o, slug, w); return l ? l.items.filter((i) => i.text && (i.variable || l.variable.some((v) => i.y < v.y + v.h && i.y + i.h > v.y))).map((i) => i.text) : []; })];
-      const line = finalNow(page.widths, wait, { changing, late: o.widths.filter((w) => { const r = seen[w].read; return r && ((r.arrived || {}).came > 0 || (r.late || []).length); }) }); console.log(finalLine(slug, line)); log(o, 'fails again', { slug, now: line.now.length, again: line.again.length }); return wait;
+      const line = finalNow(page.widths, wait, { changing, late: o.widths.filter((w) => { const r = seen[w].read; return r && ((r.arrived || {}).came > 0 || (r.late || []).length); }) }); if (!page.final) console.log(finalLine(slug, line)); log(o, 'fails again', { slug, now: line.now.length, again: line.again.length }); return wait;
     }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
-    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
+    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : row.final && !row.lost ? `✗ ${FAILED_FINAL}` : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, early: !!page.early || !!page.late, left: chosen.size - pages.length }); if (back) console.log(back);
     if (Date.now() - written > 20000) summarize();
     return wait;
@@ -1736,6 +1753,8 @@ async function checkNow(o) {
   if (o.stage !== 'prototype' && !next && flagged.some((r) => !isHome(chosen.get(r.slug)))) {
     const f = join(out, 'unbuilt.json'); const u = unbuiltTypes((readJson(o.state) || {}).pages, documents(), readJson(f)); if (u.line) console.log(u.line); writeJson(f, { types: u.types, times: u.times });
   }
+  const atEnd = flagged.filter((r) => r.final); for (const r of atEnd) { flagged.splice(flagged.indexOf(r), 1); console.log(`✗ ${r.slug} — ${FAILED_FINAL}. What is off stands in ${join(out, 'summary.md')}, for the owner`); }
+  if (o.stage !== 'prototype') for (const l of finalLines(pages.map((r) => ({ slug: r.slug, pass: r.pass, now: fresh.has(r.slug), page: readJson(pageFile(r.slug)) })))) console.log(l);
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
@@ -1765,7 +1784,7 @@ async function checkNow(o) {
   if (next && failures.length) console.log(next);
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
   if (next) console.log(next);
-  return flagged.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
+  return flagged.length || atEnd.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
 }
 /** Why a page that uses these files is not judged. */
 const lateReason = (used, files) => `not judged: the host does not serve ${used.slice(0, 3).map((f) => `${f} as it is here (${files.get(f).why})`).join(', ')}${used.length > 3 ? ` and ${used.length - 3} more` : ''}${used.some((f) => files.get(f).newer) ? '. Check the page on aem.page meanwhile, never wait for the cache' : ''}`;
@@ -1799,6 +1818,23 @@ export function roundsUsed(old, now) {
   const repaired = old && old.actions && (old.actions.problems || []).length > 0 && now.actions && now.actions.key !== old.actions.key;
   return now.error || (old && !old.pass && !old.owed && old.look && old.look === now.look && !repaired) ? before : before + 1;
 }
+/**
+ * The final check of a page that was changed after all its others: once, with all pages like it, when nothing else of the site is open and all pages are checked (`whole`).
+ * aside = the pages that are out of rounds, { slug, last, late, final, changed }; others = every page of the list, { slug, record, refused }. Not open are pages that pass, that
+ * wait only for their actions, that a service refuses, and that are out of rounds and not changed since. → { now: of aside, kept: slugs, open: slugs }. Pure.
+ */
+export function finalChecks({ aside, inWork, whole, others }) {
+  const due = aside.filter((a) => a.last && a.late && !a.final && a.changed); if (!due.length) return { now: [], kept: [], open: [] };
+  const idle = new Set(aside.filter((a) => (a.last && (a.final || !a.changed)) || due.includes(a)).map((a) => a.slug)); const done = (x) => !!x && !x.pending && Object.keys(x.widths || {}).length > 0 && Object.values(x.widths).every((r) => r.pass || r.owed);
+  const open = [...inWork, ...others.filter((p) => !idle.has(p.slug) && !p.refused && !done(p.record) && !inWork.some((w) => w.startsWith(`${p.slug} (`))).map((p) => p.slug)];
+  return whole && !open.length ? { now: due, kept: [], open } : { now: [], kept: due.map((a) => a.slug), open };
+}
+export const FAILED_FINAL = 'failed its final check: it stays open, no further check. List it first in the report';
+/** What a check says of the pages whose last or final check it was: rows = { slug, pass, now: judged by this check, page }. → lines. Pure. */
+export function finalLines(rows) {
+  const l = rows.filter((r) => r.now && r.page); const used = l.filter((r) => !r.pass && r.page.late && !r.page.final && Object.values(r.page.widths || {}).some((x) => !x.pass && (x.fails || 0) >= ROUNDS)); const passed = l.filter((r) => r.pass && r.page.final);
+  return [...(used.length ? [`NOW all checks of ${used.map((r) => r.slug).join(', ')} are used but one. Repair everything named below in one go: the check of all pages, without --only, looks at it a final time when nothing else is open. Nothing comes after that one`] : []), ...(passed.length ? [`passed at ${passed.length > 1 ? 'their' : 'its'} final check: ${passed.map((r) => r.slug).join(', ')}. Say so in the report`] : [])];
+}
 /** The records of all pages of the list: every one passes or has used every check it gets, --again and the late one included. → the slugs that stay open, or null. Pure. */
 export function nothingLeft(pages) {
   const over = (p) => p.again && p.late && Object.values(p.widths).some((r) => !r.pass && (r.fails || 0) >= ROUNDS); const passed = (p) => Object.values(p.widths).every((r) => r.pass);
@@ -1818,7 +1854,7 @@ export function stillInWork({ record, inputs, ready, busy, refused = false }) {
 }
 /** The pages with a service that refuses our address, as dynamics-check.mjs measured it: they cannot pass before the owner allows it. → Set of paths. Pure. */
 export const refusedPages = (report) => new Set(((report && report.results) || []).filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => pathOf(`http://x${x.page}`))));
-const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
+const closedText = (l, left = []) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used${left.length ? ` but the final one, for ${left.join(', ')} if repaired since: with all pages, without --only` : ''}. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop${left.length ? '' : ': another check or session cannot change it'}`;
 const PICTURE = /^[\d, ]+: (pixel |nothing where the live page shows something at |something the live page does not show at )/;
 /**
  * The causes of a page (pageRow's reasons) as one text for whoever repairs it: first each that is no picture, in its own words (a film, an action, a link, a text),
@@ -2033,7 +2069,7 @@ async function recheck(o) {
   writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone, actions: acts, round, differs: !!differs, ...(other ? { other } : {}) }]);
   drop();
   if (d.action === 'other') { console.log(`${o.slug} ${w}: the live page loads in more than one state (${share} % of its rows differ), and ours is right against neither, whole. The difference is in the build: fix it`); return 2; }
-  if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it${((r.actions || {}).problems || []).length ? '. Its actions count where both looks at the live page say the same' : ''}`); return 2; }
+  if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build${page.final ? '' : ': fix it'}${((r.actions || {}).problems || []).length ? '. Its actions count where both looks at the live page say the same' : ''}`); return 2; }
   clear(); // the pictures taken from the old reference go; check measures the page again
   console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', state: `${stateText(other) || `the live page loads in more than one layout (heights ${a.heights.join(', ')})`}. Ours is right against that one, whole: it is the reference now`, mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, note: `the live page opens a note on some loads ("${(more[0] || '').slice(0, 40)}"): it is closed on both sides from now on`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
   return 0;

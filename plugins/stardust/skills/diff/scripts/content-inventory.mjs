@@ -117,7 +117,7 @@ export function inventory(args) {
   // common consent managers' banners (their accept controls: live-session CONSENT_CANDIDATES).
   const PAYLOAD = 'script, noscript, style, template';
   // In-page, so not importable: test/content-diff.test.mjs pins every copy to CONSENT_CANDIDATES.
-  const CONSENT_UI = '#onetrust-consent-sdk, #cmpbox, .ch2-container, #CybotCookiebotDialog, #didomi-host, #usercentrics-root, .osano-cm-window, #termly-code-snippet-support, #truste-consent-track, .qc-cmp2-container, #iubenda-cs-banner, .cmplz-cookiebanner, .cky-consent-container';
+  const CONSENT_UI = '#onetrust-consent-sdk, #cmpbox, .ch2-container, #CybotCookiebotDialog, #didomi-host, #usercentrics-root, .osano-cm-window, #termly-code-snippet-support, #truste-consent-track, .qc-cmp2-container, #iubenda-cs-banner, .cmplz-cookiebanner, .cky-consent-container, #cc-main';
   // text under `node` minus inline-svg <title>/<text> and payloads, and minus any node `skip(parent)` rejects
   const textOf = (node, skip) => {
     let s = '';
@@ -203,7 +203,7 @@ export function editableInventory(args) {
   const [rootSel] = args;
   const root = document.querySelector(rootSel) || document.querySelector('main') || document.body;
   const SEL = 'h1, h2, h3, h4, h5, h6, p, ul, ol, pre, blockquote';
-  const SKIP = 'script, noscript, style, template, #onetrust-consent-sdk, #cmpbox, .ch2-container, #CybotCookiebotDialog, #didomi-host, #usercentrics-root, .osano-cm-window, #termly-code-snippet-support, #truste-consent-track, .qc-cmp2-container, #iubenda-cs-banner, .cmplz-cookiebanner, .cky-consent-container';
+  const SKIP = 'script, noscript, style, template, #onetrust-consent-sdk, #cmpbox, .ch2-container, #CybotCookiebotDialog, #didomi-host, #usercentrics-root, .osano-cm-window, #termly-code-snippet-support, #truste-consent-track, .qc-cmp2-container, #iubenda-cs-banner, .cmplz-cookiebanner, .cky-consent-container, #cc-main';
   const items = [];
   root.querySelectorAll(SEL).forEach((el) => {
     if (el.closest(SKIP)) return; // payloads and consent banners, as in inventory()

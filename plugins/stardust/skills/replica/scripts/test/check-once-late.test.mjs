@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * check-once.mjs: a page that is out of rounds and was fixed after its last one gets exactly one more check; without a fix it gets none,
+ * check-once.mjs: a page that is out of rounds and was fixed after its last one gets exactly one more check (the final one after that: check-once-final); without a fix it gets none,
  * and neither this one nor --again is spent while another page is in work.
  * Real Chrome, local servers. Run: node check-once-late.test.mjs
  */
@@ -43,7 +43,6 @@ await t.check('the cause is fixed: judged once more, by the whole gate, and it p
 });
 await t.check('a page that fails its extra check gets no second one', async () => {
   high += 10; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, /high: fixed after its last round/); assert.match(r.out, /0 of 1 page/); assert.match(r.out, /nothing left that this run may do: every page passes but high/); assert.equal(t.file('high').late, true); assert.equal(t.record('high').fails, 3);
-  high = 0; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, last); assert.doesNotMatch(r.out, /fixed after its last round/); assert.equal(t.record('high').pass, false); assert.match(r.out, /nothing left/);
-  r = await t.run(); assert.equal(r.code, 2, r.out); assert.equal(r.out.match(/nothing left/g).length, 1); assert.match(t.get('stardust/replica/gates/check/summary.md'), /nothing left that this run may do: every page passes but high/);
+  high = 0; code('body.build p.wide{width:auto;overflow-x:auto}p{letter-spacing:0.06px}'); r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, last); assert.match(r.out, /changed after its last check: high\. One final check comes with the check of all pages, without --only/); assert.doesNotMatch(r.out, /fixed after its last round/); assert.equal(t.record('high').pass, false); assert.match(r.out, /nothing left/); assert.match(t.get('stardust/replica/gates/check/summary.md'), /nothing left that this run may do: every page passes but high, with every check used but the final one/);
 });
 t.end();

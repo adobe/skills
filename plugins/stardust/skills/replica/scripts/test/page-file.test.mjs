@@ -108,7 +108,7 @@ await check('a file of another shape is no fault at a width whose picture passed
 await check('a page that does not come beside the others is asked for once more, alone', async () => { PAGES['/drops'] = PAGES['/same']; const r = await run('off', 'bread', `${host}/drops`); assert.equal(r.code, 0, r.out); assert.equal(drops, 0); assert.match(r.out, /nothing is off; compared \d+ at 360, \d+ at 1440/); });
 await check('a list that is cut keeps the largest differences, not the first, and says how many it leaves out', async () => {
   PAGES['/long'] = page({ late: Array.from({ length: 30 }, (_, i) => `<p${i === 28 ? ' style="font-size:30px;line-height:90px"' : ''}>Line number ${i + 1}</p>`).join('') }); const r = await run('off', 'bread', `${host}/long`); const l = r.out.split('\n').filter((x) => x.startsWith('- '));
-  assert.match(r.out, /^The 25 largest of 31, the largest first:$/m); assert.match(r.out, /^… and 6 smaller ones left out: --all$/m); assert.equal(l.length, 25, r.out); assert.match(l[0], /only in ours: "Line number 29"/, r.out);
+  assert.match(r.out, /^The 25 largest of 31, the largest first:$/m); assert.match(r.out, /^… and 6 smaller ones left out: repair these first, the check says what is left$/m); assert.equal(l.length, 25, r.out); assert.match(l[0], /only in ours: "Line number 29"/, r.out);
 });
 await check('another copy or part of a picture comes after what moves or is missing, however large; when a list is cut five of them are still in it', () => {
   const it = (n, size, copy = false) => ({ n, size, copy }); const names = (l) => l.map((x) => x.n).join(''); assert.equal(names(largestFirst([it('a', 9, true), it('b', 1), it('c', 5), it('d', 7, true)])), 'cbad');

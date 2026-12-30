@@ -5,9 +5,10 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 import { wouldChange } from './actions-in-page.mjs';
+import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 15; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 17; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -17,6 +18,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
 export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', left: 'the page was left before', header: 'same header as an earlier page', changes: 'would change something', stopped: 'not pressed through: would change something' };
+export const SHUT_MS = 1200; // a menu that opens under the mouse may take this long to go after the mouse has left it: many wait a moment, so that a hand that slips loses nothing
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
@@ -119,6 +121,21 @@ export function drawnWords(l, b, { read, match }) {
   }
   return least === null ? null : Number(least.toFixed(2));
 }
+/** All that is inside these controls, however deep. */
+const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
+/**
+ * What a visitor can use on our page and not on the live one: a control of ours with words on it, which was used, belongs to none of the live page's, and whose words the live page shows
+ * nowhere at this width: on a control, inside one, on a link, or as a text, also in several pieces, or in its frozen picture (`seen`, texts): a list that came into the picture may
+ * be missing in the load in which it was used. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
+ * Not told either: another company's, one that came only later, the header's (its page has it), arrows, dots and Close; and none of a kind of which the live page has one without
+ * a name that was not found here (`lost`): that one is told as missing, and ours may be its copy. Pure.
+ */
+export function onlyOurs(live, build, taken, lost = [], seen = []) {
+  const mute = new Set(lost.filter((l) => !words(nameOf(l)).length).map((l) => l.kind));
+  const flat = (c) => words(c).join(' '); const shown = new Set([...inner(live.controls), ...live.controls].flatMap((c) => [c.text, c.says, nameOf(c)]).concat((live.links || []).map((x) => x.t), live.words || [], seen).map(flat)); const long = [...shown].join(' | ');
+  const inPieces = (list) => { let i = 0; while (i < list.length) { let j = list.length; while (j > i && !((t) => t.length >= 12 && long.includes(t))(list.slice(i, j).join(' '))) j -= 1; if (j === i && !/^\d+$/.test(list[i])) return false; i = Math.max(j, i + 1); } return true; };
+  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !mute.has(b.kind) && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && inPieces(words(b.text))); });
+}
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
 const pageOf = (c) => (c.dir || '').split(/[\\/]/).at(-2); // menus used on another page have that page behind them
@@ -132,9 +149,9 @@ const startAt = (live, y) => (live.start || []).filter((m) => y >= m.y - 120 && 
 export const sayLeft = (r) => `"${r.left.after}" left this page for ${r.left.to}, by a script that no lock stops: nothing was used after it, and ${r.left.lost ? `${r.left.lost} controls are` : 'what it had opened is'} not recorded`;
 /**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
- * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
+ * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. seen = the texts of the live page's frozen picture (onlyOurs). → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
-export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity }) {
+export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity, seen = [] }) {
   const problems = []; const notes = []; let compared = 0;
   for (const [r, side] of [[live, 'live'], [build, 'our']]) if (r.left) { const c = r.controls.find((x) => nameOf(x) === r.left.after.split(' › ')[0]); problems.push({ control: [r.left.after], what: `left the ${side} page`, detail: sayLeft(r), time: true, left: true, ...(c?.at === 'header' ? { header: true } : {}) }); }
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
@@ -161,7 +178,6 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   };
   /** Listed here and not used: a fault, but where the time ran out or an open panel lay over it nobody knows (`time`: neither a fault nor a pass). A panel that stays open here only is a fault of its own (does not close). */
   const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : b.unused === UNUSED.left ? { time: true, left: true } : {}));
-  const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
     const halted = b && [...(l.did?.stopped || []), ...(b.did?.stopped || [])].join(', '); const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => (halted ? note('not compared', `${what}: ${halted} was stopped, and what shows then may be its failure`) : problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) })); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
@@ -214,8 +230,9 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
     // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
     if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
-    if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close'); }
-    if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
+    if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close', b.did?.by === 'hover' ? `it still stands ${SHUT_MS / 1000} s after the mouse has left it` : ''); }
+    const right = pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from; const other = right && eyes && d.appeared.length && !isFeed(d) ? wordsApart(l, b, eyes) : [];
+    if (other.length) note(DRAWN, sayApart(other, [l, b].map((c) => `${c.dir || ''}/${c.did.picture.f}`))); else if (right && pct > LOOKS_MAX) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
   // what our header opens, on this page or on the one it was used on: the controls in it, and what else it showed. An opening that changed as much as it
@@ -236,6 +253,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
+  for (const b of onlyOurs(live, build, new Set(got.values()), live.controls.filter((l, i) => !got.has(i) && l.did && !l.did.none), seen)) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
   // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
   const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
   if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));
@@ -278,7 +296,7 @@ export function bothSay(first, second, secondLive) {
 export const ONCE_MORE = 'has to be used on the live page once more'; const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
-const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
+const DRAWN = 'drawn differently'; const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
 export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
@@ -286,7 +304,7 @@ export function tellNotes(notes) {
   const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
   const c = notes.filter((n) => n.what === 'not compared' && [UNUSED.changes, UNUSED.stopped, ' was stopped, '].some((t) => n.detail.includes(t)));
   return [...(c.length ? [`${c.length} action(s) NOT TRIED, neither right nor wrong: a press would change something for the site, or what it asked for was stopped. Don't press them on the live page either, read in its code what they do: ${names(c)}`] : []), ...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
-    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
+    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === DRAWN).map((n) => `DRAWN DIFFERENTLY in what "${n.control.join(' › ')}" opens, fails nothing: ${n.detail}`), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {
