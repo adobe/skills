@@ -230,7 +230,8 @@ export function installActions() {
   // ---- what can be seen: words, pictures, fields, players, and layers with a colour of their own
   const row = (e) => {
     const tag = e.tagName.toLowerCase(); const t = own(e); let k = null; let words = t; let b;
-    if (/^(input|select|textarea)$/.test(tag)) { if (e.type === 'hidden') return null; k = 'field'; words = clean(e.placeholder || e.getAttribute('aria-label') || e.value || e.name); }
+    if (/^(input|select|textarea)$/.test(tag)) { if (e.type === 'hidden') return null; k = 'field'; // the value a box sends, and the name of a field, no visitor sees
+      words = clean(e.placeholder || e.getAttribute('aria-label') || (tag === 'select' ? e.selectedOptions[0]?.text : /^(checkbox|radio|range|color|file|image|password)$/.test(e.type) ? '' : e.value)); }
     else if (t) k = 'text';
     else if (/^(img|svg|video|iframe|canvas)$/.test(tag)) { k = tag === 'svg' ? 'img' : tag; words = clean(e.alt || ''); }
     else if (/^(fixed|absolute)$/.test(styleOf(e).position) && !/, 0\)$|transparent/.test(styleOf(e).back) && e.offsetWidth * e.offsetHeight > 6000) k = 'layer';
