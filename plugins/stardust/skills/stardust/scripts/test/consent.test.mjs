@@ -6,7 +6,7 @@
  *   node test/consent.test.mjs
  */
 import assert from 'node:assert/strict';
-import { launchLiveBrowser, acceptConsent } from '../live-session.mjs';
+import { launchLiveBrowser, acceptConsent, beingDrawn, dismissOverlays } from '../live-session.mjs';
 import { loadPlaywright } from '../browser.mjs';
 
 const pw = await loadPlaywright().catch(() => null);
@@ -58,6 +58,16 @@ await check('a banner that comes back is answered again; one that is only half f
   const back = await pressed('<style>.off{opacity:0}</style><div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="const b = this.parentElement; b.classList.add(\'off\'); if (!window.once) { window.once = 1; setTimeout(() => b.classList.remove(\'off\'), 200); }">Accept</button></div>', 1); assert.deepEqual(back.hit, ['Accept']); assert.deepEqual(back.says, []);
   await page.waitForTimeout(400); await acceptConsent(page, undefined, { settleMs: 0, saveState: false }); assert.equal(await page.evaluate(() => window.hit.length), 2);
   for (const body of ['<div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="this.style.opacity = .4">Accept</button></div>', '<div id="cookies"><button data-stays="1" onclick="scrollTo(0, 2000)">Accept</button></div><div style="height:5000px"></div>']) assert.equal((await pressed(body, 1)).says.length, 1, body);
+});
+await check('a browser that is slow to draw its first picture: the step waits for it, and the click is not given up', async () => {
+  const slow = (ms) => `<script>const draw = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => setTimeout(() => { window.drawn = 1; draw(f); }, ${ms});</script>`;
+  const r = await pressed(`${slow(1200)}${bar('Accept all')}<script>document.addEventListener('click', () => { window.early = !window.drawn; }, true);</script>`, 1); assert.deepEqual(r.hit, ['Accept all']); assert.equal(await page.evaluate(() => window.early), false);
+  await pressed(`${slow(1e6)}${bar('Accept all')}`, 0); const error = console.error; const says = []; console.error = (l) => says.push(l);
+  try { await assert.rejects(beingDrawn(page, 60), (e) => e.notDrawn === true && /Timeout 60ms exceeded/.test(e.message)); } finally { console.error = error; } // the words of a lost picture
+  assert.match(says.join(), /drawn nothing of the page/); assert.deepEqual(await page.evaluate(() => window.hit), []);
+  const q = { evaluate: () => new Promise(() => {}), locator: () => { throw new Error('looked'); } }; console.error = () => {}; const real = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...x) => real(f, ms === 15000 ? 30 : ms, ...x);
+  try { await assert.rejects(dismissOverlays(q), { notDrawn: true }); } finally { globalThis.setTimeout = real; console.error = error; } // nothing looked for on it, and not "no question there"
+  await page.goto('about:blank'); // a window whose frames come again
 });
 await check('pressed and still there: said with its label, no answer credited', async () => {
   const r = await pressed('<div><button data-stays="1">Accept</button></div>', 1); assert.ok(r.hit.length > 0); assert.equal(r.says.length, 1); assert.match(r.says[0], /cookie step: pressed "Accept" and it did not go away/);

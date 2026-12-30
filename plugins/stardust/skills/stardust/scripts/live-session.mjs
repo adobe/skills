@@ -2008,6 +2008,17 @@ export function consentGoneInPage(el, before = false) {
 }
 
 /**
+ * Waits until the page is being drawn, at most `ms`: a browser that draws in software (DRAW_ARGS) needs 3 to 4 s for its first picture on some machines, and a click
+ * waits for one. On a page that came quickly the click on a cookie box gave up first, and the box stayed in the picture. Where the page is drawn already it is 2 frames.
+ * Nothing drawn by then: it throws (`notDrawn`). Nobody can say what is on such a page, and a picture without the question would be a wrong one. Its words are those of a lost picture (check-once.mjs): taken once more.
+ */
+export async function beingDrawn(page, ms = 15000) {
+  let timer; const late = new Promise((ok) => { timer = setTimeout(() => ok('late'), ms); });
+  const came = await Promise.race([Promise.resolve(page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); }))).catch(() => {}), late]); clearTimeout(timer);
+  if (came === 'late') { const why = `Timeout ${ms}ms exceeded: the browser has drawn nothing of the page, so nothing was looked for or pressed on it. The machine is too busy, or a script of the page never ends`; console.error(`[live-session] ${why}`); throw Object.assign(new Error(why), { notDrawn: true }); }
+}
+
+/**
  * The consent pass every live instrument shares (dismissOverlays, crawl.mjs, dynamics settlePage).
  * Candidates in list order, each resolved to its first VISIBLE match (CMPs repeat the accept
  * class in a hidden preference panel); a click is credited only once that control is gone
@@ -2021,7 +2032,7 @@ export function consentGoneInPage(el, before = false) {
  */
 export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { settleMs = 1500, saveState = true } = {}) {
   if (!(await page.locator(candidates.join(', ')).locator('visible=true').count().catch(() => 0))) return null;
-  const pressed = new Set();
+  await beingDrawn(page); const pressed = new Set();
   const press = async (sel, btn) => {
     try {
       const label = await btn.evaluate((e) => (e.innerText || e.getAttribute('aria-label') || e.tagName).replace(/\s+/g, ' ').trim().slice(0, 80));
@@ -2143,7 +2154,7 @@ export function noteCloser(said) {
  * looks: [when it looked], seen: [{ what: 'extra' | 'consent' | 'note', at: when it was found }] } (times in ms).
  */
 export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
-  const dismissed = { extra: [], consent: null, marketing: [], notes: [], looks: [Date.now()], seen: [] };
+  await beingDrawn(page); const dismissed = { extra: [], consent: null, marketing: [], notes: [], looks: [Date.now()], seen: [] };
   if (notes === null && typeof page.url === 'function') await refuseBlockPage(page, page.url()); // nothing of a CAPTCHA is pressed
 
   for (const sel of extra) {

@@ -88,9 +88,9 @@ export async function visit(page, url, { warmup = null, settle: settleOpts = {},
   }
   const resp = await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), timeoutMs, settleMs: 0, solveWindow, httpError });
   await page.waitForTimeout(2500);
-  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) ? 4000 : 0 }); } catch { /* none */ } }
+  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) ? 4000 : 0 }); } catch (e) { if (e.notDrawn) throw e; } }
   const s = await settle(page, settleOpts);
-  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: 0 }); } catch { /* none */ } } // a modal that opened during the settle
+  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: 0 }); } catch (e) { if (e.notDrawn) throw e; } } // a modal that opened during the settle
   return { status: resp ? resp.status() : null, ...s };
 }
 
