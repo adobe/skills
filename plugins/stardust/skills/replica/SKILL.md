@@ -91,6 +91,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait.
+  One exception: `close-run` leaves nothing open but a feature that the old copy breaks there. Finish everything else, read when
+  that file's copy runs out (`max-age` less `age` in its answer's headers) and wait once until then (`run-bg.mjs start --name copy -- sleep <s>`).
 - The delivery hosts answer 429 above 200 requests a second. It passes; never republish because of it.
 
 ## Tools
@@ -131,7 +133,7 @@ As soon as the first page of every type is published, write the feature list. Fr
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
 Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours: build it,
-check it, repair it and check it alone again until it passes. From its second check on, build the page type its first line names while it
+check it, repair it and check it alone again until it passes, each time as soon as its repairs are published, before you go on with another type. From its second check on, build the page type its first line names while it
 runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Each helper gets another type, when its design
 stands and the page file of its first page is there (`page-file.mjs`, right after that page's freeze), and the others as they come. Give it these files, a long one to
 be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
