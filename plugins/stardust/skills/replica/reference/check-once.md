@@ -194,7 +194,7 @@ Only what the drawing itself paints counts, not a card or text in front of it. A
 
 **A large drawing that is empty in the live picture is not seen** (`NOT SEEN`): a visitor's computer may draw it. The page does not
 pass without an answer. Read in the live page's script what it draws and when, then enter it with `not-seen.mjs` and the words of the script that say it:
-by itself it draws nothing (confetti after a press), and the page passes, the report names it; or it draws something, you build that with the same
+by itself it draws nothing (confetti after a press), and the page passes on your word alone, which the last line counts; or it draws something, you build that with the same
 means (a canvas for a canvas) and name the block with `--built`, and a person looks at it once in an ordinary browser. An answer is for one drawing on
 one page and falls when the page, that block or the live picture is new.
 

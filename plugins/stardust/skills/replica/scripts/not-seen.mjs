@@ -12,7 +12,7 @@
  *   --why     what the script does there, for the report
  *   --built   it does show something: you built it, here. Build it with the same means as the live page (a canvas for a canvas), so that both pictures show the
  *             same. A person looks at it once in an ordinary browser: the page passes, and close-run.mjs counts it under look_once
- *             Without --built you say: by itself it shows nothing (confetti after a press), or never changes (tabs, a slider that waits for its arrows). The page passes, the report names it
+ *             Without --built you say: by itself it shows nothing (confetti after a press), or never changes (tabs, a slider that waits for its arrows). The page passes, on your word alone: the last line counts it
  *
  * An answer is for one thing on one page. It falls when the page's document, the block you named or the live picture is new: look again, enter it again.
  * Writes: stardust/replica/not-seen.json. Exit 1: nothing was entered.
@@ -51,16 +51,19 @@ export const stateOf = ({ doc, live }) => ({ live, doc: sumOf(doc), code: codeNo
 /** Do the answers a recorded pass was given for still stand? */
 export const stillAnswered = (unseen, slug, width, now) => (unseen || []).every((x) => { const a = x.answer && answersNow().find((y) => y.page === slug && y.kind === x.kind && y.name === x.name); return !!a && !newSince(a, width, now()); });
 const answered = (rows) => { const by = new Map(); for (const r of rows) for (const [w, x] of Object.entries(r.widths || {})) for (const u of x.unseen || []) if (u.answer) { const k = `${r.slug}\0${u.kind}\0${u.name}`; const e = by.get(k) || { page: r.path || r.slug, slug: r.slug, kind: u.kind, name: u.name, ...u.answer, widths: [] }; e.widths.push(w); by.set(k, e); } return [...by.values()]; };
-/** For close-run.mjs, from the pages that pass: person = built and seen by no check, nothing = shows nothing by itself. → { person: [{ page, text }], nothing: [text] } Pure. */
+/** For close-run.mjs, from the pages that pass: person = built and seen by no check, nothing = shows nothing by itself. → { person: [{ page, text }], nothing: [{ page, text }] } Pure. */
 export function forClose(rows) {
   const all = answered(rows.filter((r) => r.pass)); const at = (x) => `${x.page} at ${x.widths.join(', ')}: ${x.name}`;
-  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).built}: ${x.why} (${x.place}). Built in ${x.built}. Look at it once in an ordinary browser, beside the live page` })), nothing: all.filter((x) => !x.built).map((x) => `${at(x)} ${says(x).nothing}: ${x.why} (${x.place})`) };
+  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).built}: ${x.why} (${x.place}). Built in ${x.built}. Look at it once in an ordinary browser, beside the live page` })), nothing: all.filter((x) => !x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).nothing}, by the run's own reading of the script: ${x.why} (${x.place})` })) };
 }
 
 const pageFiles = (slug) => PAGES.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.json') && (!slug || f === `${slug}.json`)).map((f) => readJson(join(d, f))) : [])).filter(Boolean);
 async function read(script) {
   if (!/^https?:/.test(script)) { if (!existsSync(script)) throw new Error(`${script} is not here`); return readFileSync(script, 'utf8'); }
-  const r = await fetch(script, { signal: AbortSignal.timeout(20000) }).catch((e) => ({ ok: false, status: e.message })); if (!r.ok) throw new Error(`${script} answers ${r.status}: save the script yourself and give the file`); return r.text();
+  // the way of every live load: one at a time at the site's pace, counted, and none to a site that answered with a block page
+  const { logLiveNavigation, runLiveNavigation } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  const r = await runLiveNavigation(null, script, async () => { logLiveNavigation(script); const x = await fetch(script, { signal: AbortSignal.timeout(20000) }); return { status: () => x.status, headers: () => Object.fromEntries(x.headers), url: () => x.url, text: () => x.text() }; });
+  if (r.status() >= 300) throw new Error(`${script} answers ${r.status()}: it is not asked again, give the copy you read it in`); return r.text();
 }
 function list() {
   const lines = pageFiles().flatMap((p) => { const by = new Map(); for (const [w, r] of Object.entries(p.widths || {})) for (const u of r.unseen || []) { const k = `${u.name}: ${u.answer ? `${u.answer.built ? `built in ${u.answer.built}` : says(u).nothing}, ${u.answer.why}` : 'NO ANSWER'}`; by.set(k, [...(by.get(k) || []), w]); } return [...by].map(([k, ws]) => `${p.slug} at ${ws.join(', ')}: ${k}`); });
