@@ -38,10 +38,13 @@ other platforms later), not a redesign one.
 (or `--urls` one per archetype + the home page). Depth on archetypes, reach from the crawl's
 `extract --dynamics` per-page signals. Output `stardust/current/_dynamics.json` +
 `dynamic-features.generated.md`. Evidence only. `reference/classes-and-signals.md`. For every
-search form found, run one probe term on the SOURCE and record what it shows — the visible result
-count, the top titles (≤ 3), one known hit — as `expectCount` / `expectTitles` / `expectIncludes`
+search form of the source's own site, look one probe term up there without using the form: read the address it builds (its `action` and
+field name, or the script that makes it) and load that address once as a page, when `robots.txt` does not close it. Record what it
+shows: the visible result count, the top titles (≤ 3), one known hit — as `expectCount` / `expectTitles` / `expectIncludes`
 on the feature's `search-query` check (Phase 5; a spec's `knowledge/search-probes.json` already
-holds them); without them the rebuilt search can only be checked for presence.
+holds them); without them the rebuilt search can only be checked for presence. A search that only answers by script: load the request
+that its page makes by itself when it opens with a term in its address. Is there none, note `not tried on live` on the feature, and the
+report says so. Nothing is typed or sent on the live page (`../replica/reference/check-once.md`, what may be pressed there).
 
 ## Phase 2 — Classify
 

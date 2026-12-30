@@ -27,6 +27,9 @@ import { fileURLToPath } from 'node:url';
 import { spacesApart, textOf } from './hard-spaces.mjs';
 import { isLarge, LARGEST, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
 import { stylesOf } from './page-styles.mjs';
+
+/** One look proves a change, never that there is none: a card that changes every few seconds stood still for 30 s on a busy machine. It fails nothing. */
+export const STOOD_STILL = 'untouched for 30 s on this machine, it stood still. That proves nothing: look at it by hand on the live page';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
@@ -182,7 +185,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     }).join('');
     return flat(say(top.node));
   };
-  const whenOf = (key) => { const x = ((seen || {}).places || []).find((p) => p.key === key); return !x || x.lost ? 'Find out when' : x.after ? `IT CHANGES BY ITSELF, seen after ${x.after} s: build that (${x.shots.join(', ')} in ${GATES}/check/designs), the check watches ours` : 'Watched for 30 s on the live page, untouched: it stood still'; };
+  const whenOf = (key) => { const x = ((seen || {}).places || []).find((p) => p.key === key); return !x || x.lost ? 'Find out when' : x.after ? `IT CHANGES BY ITSELF, seen after ${x.after} s: build that (${x.shots.join(', ')} in ${GATES}/check/designs), the check watches ours` : `Watched on the live page, ${STOOD_STILL}`; };
   const stacks = new Map(); sides.forEach((s, k) => { // said once, at the first line inside the design that is seen
     for (const { on, off, key } of stackKeys(s)) { const p = on.parent < 0 ? on : s.els[on.parent]; const held = unitOf[k][p.i]; const inside = (it) => { const e = it.u.at[k]; return e && e.i >= p.i && e.i <= p.end; }; const at = items.find((it) => inside(it) && it.u.at[k].i >= on.i) || items.find(inside); if (at && !stacks.has(held)) stacks.set(held, { at, said: ` · ${off.length + 1} DESIGNS HERE, 1 seen: ${on.sel}; not seen: ${off.every((e) => e.sel === on.sel) ? `${off.length} of the same name` : [...new Set(off.map((e) => e.sel))].join(', ')}. ${whenOf(key)}` }); }
   });

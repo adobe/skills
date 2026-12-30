@@ -69,6 +69,7 @@ export function analyse({ served, fragments, landmarks, excludeBlocks, allow }) 
     d.querySelectorAll(isServed ? 'style,template' : 'noscript,style,template').forEach((e) => e.remove());
     d.querySelectorAll('img,video,audio,picture,svg,canvas,embed,object,iframe').forEach((e) => e.remove());
     d.querySelectorAll('[class*="cookie"],[id*="cookie"],[class*="consent"],[id*="consent"]').forEach((e) => {
+      if (e.matches('html,body')) return;
       const t = e.textContent.toLowerCase();
       if (t.includes('cookie') || t.includes('consent') || t.includes('privacy')) e.remove();
     });

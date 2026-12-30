@@ -1738,7 +1738,7 @@ export const CONSENT_CANDIDATES = [
   '#cmpbntyestxt',
   // the other common consent managers' accept-all controls, by vendor id/class:
   // CookieHub, Cookiebot (dialog v2, then v1), Didomi, Usercentrics, Osano,
-  // Termly, TrustArc, Quantcast Choice, iubenda, Complianz, CookieYes
+  // Termly, TrustArc, Quantcast Choice, iubenda, Complianz, CookieYes, vanilla-cookieconsent (v3)
   '.ch2-allow-all-btn',
   '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
   '#CybotCookiebotDialogBodyButtonAccept',
@@ -1751,6 +1751,7 @@ export const CONSENT_CANDIDATES = [
   '.iubenda-cs-accept-btn',
   '.cmplz-accept',
   '.cky-btn-accept',
+  '#cc-main [data-role="all"]',
   'button:has-text("Accept all")',
   'button:has-text("Accept All")',
   // an unlisted manager's "Allow all": the label must START the button text

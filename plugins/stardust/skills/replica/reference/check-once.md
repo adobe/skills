@@ -72,8 +72,11 @@ pointer, what starts by itself, films, forms (their size, their fields, the addr
 closed: go through all of it on one page of every type, at 1440 and 360, while the check runs that says so in its first lines (`NOW: this
 check judges a page of every type`, once in a run). Enter at once what you compared, before you repair (`by-hand.mjs --did …`): every later
 check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. **On
-the live page a form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button,
-empty or filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
+the live page press only what opens, turns, closes or shows something. Never what sends, saves, adds, removes from a list, orders,
+books, votes, rates, signs in or up, also not with empty fields**: it reaches the customer's own systems. If you aren't sure, don't
+press it. Compare such a control by reading its markup and its script, a form's messages too, and name it in the report as `not pressed
+on live`. The same on ours when it would reach the real outside service: there only `form-flow` presses a send button, empty or filled,
+never you by hand. Put
 the faults in one list, fix them together with what the check found, publish once, check once: each late change to
 shared code makes every page that uses it due again. A fault you still find after that check is fixed too: again all of
 them together, then one check.
@@ -177,7 +180,8 @@ every visitor, as the freeze saw it, with one request; where the service refuses
 **A drawing that moves by itself** (a canvas, WebGL, a CSS animation without an end) is photographed twice, a second apart, on both
 sides at 1440 and 360. Where it moves on the live page and stands still on ours, the page fails and the line names the place.
 So does a canvas that moves through other colours. Rebuild the movement with code of your own and do not copy the site's
-script; a picture in its place fails. Where the live page stands still for a visitor who asks for less motion
+script; a picture in its place fails. A still picture that code moves (on a canvas, with a filter) keeps a margin outside its card:
+without one the picture's own border is pulled in at the edge, and no check sees that. Where the live page stands still for a visitor who asks for less motion
 (`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
@@ -197,6 +201,11 @@ runs on. So let the code follow the visitor's clock as the live page does; never
 by the check: a copy that is wrong only at another hour. Read the hours from the live page's script. Where the server
 chooses the state and not the browser, say so in your report.
 
+**A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
+is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:
+position the card, and nothing between it and the link. The line says so too when the link covers less than nine tenths of the picture,
+or only its own words. A picture that is lost only under the pointer is not seen: look at it by hand.
+
 **What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
 where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the
 likely cause: mostly an `overflow` on `body` or another box around it, which switches sticky off (`overflow: clip` does not).
@@ -205,7 +214,8 @@ likely cause: mostly an `overflow` on `body` or another box around it, which swi
 because every capture holds the page's timers. The freeze watches each such place on the live page once more, untouched, for 30 s
 and says what came; the page file names it, with pictures of the designs. Where the live page changes by itself, ours is watched
 too, at every width, and fails until it changes between the same designs. "It stood still" is said only when no other design was
-drawn and no more than 1 % of the picture changed. A sentence in the report does not settle it. A design that stays for more than
+drawn and no more than 1 % of the picture changed. It proves nothing (on a busy machine a card that changes every few seconds stood
+still): the page file and the check name the place, look at it by hand on the live page. A sentence in the report does not settle it. A design that stays for more than
 30 s is not noticed. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
 
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
@@ -222,7 +232,7 @@ What the time did not suffice for is used once more, alone. If that is not enoug
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
-own): the check cannot tell what it does. Use each one on the live page and on ours, repair ours where it does less, and
+own): the check cannot tell what it does. Use each one on ours, and on the live page as far as the rule above lets you, repair ours where it does less, and
 say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them. `BY NAME ONLY`
 names lists of which only the first entries were opened (a third menu level, a long list of choices): look at the others.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or

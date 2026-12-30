@@ -34,6 +34,8 @@ export const LIBRARIES = {
   'replica/scripts/hard-spaces.mjs': 'library: the texts whose hard spaces differ between the live page and ours, a hint of check-once; no CLI',
   'replica/scripts/error-page.mjs': 'library: does a frozen page show an error the other widths do not, for the freeze of check-once; no CLI',
   'replica/scripts/drift.mjs': 'library: the box from which a long page of ours starts to stand a pixel higher or lower than the live one, imported by check-once; no CLI',
+  'replica/scripts/open-work.mjs': 'library: which page type can be built now and is not published, imported by run-bg; no CLI',
+  'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
@@ -57,4 +59,5 @@ export const LIBRARIES = {
   'stardust/scripts/own-job.mjs': 'library: a long command starts as a run-bg job or not at all, imported by check-once, crawl, dynamics-check and close-run; no CLI',
   'stardust/scripts/own-page.mjs': 'library: did a sister site on the same server answer for this page? Imported by crawl, check-once freeze and close-run; no CLI',
   'stardust/scripts/live-session.mjs': 'library: the live-site rules behind browser.mjs; no CLI',
+  'stardust/scripts/live-lock.mjs': 'library: the two locks of every press on a page of the source, imported by the action check and by each script that presses there; no CLI',
 };

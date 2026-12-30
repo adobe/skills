@@ -4,8 +4,10 @@
  *
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
+import { wouldChange } from './actions-in-page.mjs';
+
 // what a control is called, in the languages of most sites
-export const RULES = 14; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 15; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -14,7 +16,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 /** A slider's arrow, or one of its dots. Pure. */
 export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
-export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', left: 'the page was left before', header: 'same header as an earlier page' };
+export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', left: 'the page was left before', header: 'same header as an earlier page', changes: 'would change something', stopped: 'not pressed through: would change something' };
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
@@ -162,7 +164,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
-    const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
+    const halted = b && [...(l.did?.stopped || []), ...(b.did?.stopped || [])].join(', '); const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => (halted ? note('not compared', `${what}: ${halted} was stopped, and what shows then may be its failure`) : problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) })); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
     if (l.foreign) { note('not compared', UNUSED.foreign); return; }
     // a button or a menu word that only leads away on the live page may be a link here
     const to = l.href || (d && !d.appeared.length && d.goes);
@@ -171,7 +173,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // on the live page it changed only what moves there anyway: nobody knows what it does, so it is said, and is no pass in silence
     if (d?.unclear) { note(UNCLEAR, `${b ? '' : 'not found here; '}on the live page only ${told(d.unclear)} changed`); return; }
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
-      if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
+      if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like, UNUSED.changes, UNUSED.stopped].includes(l.unused);
       if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : build.left ? { time: true, left: true } : {}); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
@@ -185,7 +187,8 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (l.unsure) note('not checked', 'whether it opens something here before it leads away');
-    if (d.none) return; compared += 1; const e = b.did;
+    if (d.none) return; if ([UNUSED.changes, UNUSED.stopped].includes(b.unused) || (b.unused === UNUSED.form && wouldChange(nameOf(l)))) { note('not compared', `not used here: ${b.unused === UNUSED.form ? UNUSED.changes : b.unused}${b.stopped ? ` (${b.stopped.join(', ')})` : ''}`); return; }
+    compared += 1; const e = b.did;
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else unusable(b, say); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
     if (!e && only && b.unused === UNUSED.link && b.to && Number.isFinite(d.stands)) { // a link to a chapter, not pressed because its neighbours were good: where does its chapter start? Up to 100 px below the edge, under a header that stays
@@ -281,7 +284,8 @@ export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
   const names = (list) => some(list.map((n) => `"${n.control.join(' › ')}"`), 20, ', '); const u = notes.filter((n) => n.what === UNCLEAR); const e = notes.filter((n) => n.what === EMPTIES); const h = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.choice}`);
   const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
-  return [...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
+  const c = notes.filter((n) => n.what === 'not compared' && [UNUSED.changes, UNUSED.stopped, ' was stopped, '].some((t) => n.detail.includes(t)));
+  return [...(c.length ? [`${c.length} action(s) NOT TRIED, neither right nor wrong: a press would change something for the site, or what it asked for was stopped. Don't press them on the live page either, read in its code what they do: ${names(c)}`] : []), ...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
     ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */

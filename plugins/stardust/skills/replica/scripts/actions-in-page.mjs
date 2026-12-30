@@ -7,13 +7,20 @@
  * page, the second one with the functions it shares with others (withAnswers). A library: no CLI.
  */
 
+import { existsSync } from 'node:fs';
+
+const LOCK = ['../../stardust/scripts/live-lock.mjs', '../stardust/live-lock.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!LOCK) throw new Error('actions-in-page: live-lock.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+/** What keeps every press from changing anything for the site: the network stop and the names. One file for all skills. */
+export const { lockChanges, pressFacts, sayStopped, waitedFor, whyNot, wouldChange } = await import(LOCK.href);
+
 /**
  * Before the page's own code, in every frame: remembers which elements listen to a click or a pointer, and holds back
  * every form once it is armed. The live side is armed after its picture (armScript), so its load is what it always was.
  */
 export function watchActions(armed) {
   if (window.__sdActions) return;
-  const S = { sent: [], listens: new WeakMap() };
+  const S = { sent: [], listens: new WeakMap() }; try { performance.setResourceTimingBufferSize(4000); } catch { /* not here */ } // what it loads is asked for later (live-lock.mjs); 250 is the browser's own limit
   Object.defineProperty(window, '__sdActions', { value: S });
   const on = () => armed || window.__sdArmed === true;
   const add = EventTarget.prototype.addEventListener;
@@ -68,8 +75,8 @@ export function inShutAnswer(e) {
 }
 /** In the page: a control that is there and cannot be used now, a slider's arrow at its end. */
 export function switchedOff(e) { return e.disabled === true || e.getAttribute('aria-disabled') === 'true' || /(^|[\s_-])(swiper-button-disabled|slick-disabled|is-disabled)([\s_-]|$)/.test(e.getAttribute('class') || ''); }
-/** A function that runs in the page together with these three, as text for page.evaluate. */
-export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n${switchedOff}\n return (${fn})(); })()`;
+/** A function that runs in the page together with these, as text for page.evaluate. */
+export const withAnswers = (fn) => `(() => { ${answerShut}\n${inShutAnswer}\n${switchedOff}\n${pressFacts}\n return (${fn})(); })()`;
 
 /**
  * Asks every frame of the page. One whose document has not come (a film that never answers) says nothing, not even an error, and holds up whoever waits for it: it gets `ms`,
@@ -97,10 +104,10 @@ export function startNow() {
 export function installActions() {
   if (window.__sdAct) return;
   const clean = (t) => String(t || '').replace(/[\s\u200b\u00ad]+/g, ' ').trim();
-  // consent tools, accessibility tools, walls of social posts: another company's, not the page's own work
+  // consent tools, accessibility tools, walls of social posts: another company's, not the page's own work. A tool also writes its state on the page itself (<html class="show--consent">): that is no part of it
   const FOREIGN = ['[class*="es-button-base"]', '[class*="embedsocial" i]', '#onetrust-consent-sdk', '#onetrust-pc-sdk', '.ot-sdk-show-settings', '[id^="ot-sdk"]', '#CybotCookiebotDialog', '#usercentrics-root',
-    '#ccc', '#ccc-icon', '[class^="ccc-"]', '[id*="trustarc"]', '[id*="truste"]', '[class*="cookie-control" i]', '[class*="cookiecontrol" i]', '[id*="cookie-control" i]', '[class*="consent" i]', '[id*="consent" i]',
-    '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].join();
+    '#cc-main', '#ccc', '#ccc-icon', '[class^="ccc-"]', '[id*="trustarc"]', '[id*="truste"]', '[class*="cookie-control" i]', '[class*="cookiecontrol" i]', '[id*="cookie-control" i]', '[class*="consent" i]', '[id*="consent" i]',
+    '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].map((s) => `${s}:not(html):not(body)`).join();
   const WALL = '[class*=storystream i],[id*=storystream i],[class*=stackla i],[class*=flockler i],[class*=taggbox i],[class*=curalate i],[class*=instagram i]';
   const FOREIGN_WORDS = /\bcookie[- ]?(control|pref|setting|consent|notice)|(manage|set|tailor|your|accept|reject)( \w+)? cookies?\b|accessibility (tool|menu|widget)|enable accessibility/i;
   const listens = (e) => window.__sdActions?.listens.has(e);
@@ -285,19 +292,19 @@ export function installActions() {
       let kind = kindOf(e); const word = kind === 'button' ? arrowOf(e) : null;
       if (!kind || !shown(e) || !(isNew(e) || (word && isNew(word)) || cameWith(e))) continue;
       if (kind === 'button' && !e.matches('button,summary,input,a') && e.offsetWidth * e.offsetHeight > 120000) continue; // a whole section that calls itself a button
-      if (kind === 'button' && e.form && e.type === 'submit') kind = 'send';
-      list.push({ e, kind, word });
+      const facts = /^(button|plain|hover)$/.test(kind) ? pressFacts(word || e) : null; if (facts?.sends || (kind === 'button' && e.form && e.type === 'submit')) kind = 'send';
+      list.push({ e, kind, word, facts });
     }
     // an entry and its arrow: the arrow opens it on a phone, the entry where there is a mouse
     for (const c of [...list]) if (c.word) { const entry = list.find((o) => o.e === c.word); if (entry) list.splice(list.indexOf(innerWidth < 900 ? entry : c), 1); }
     const seen = [];
-    return single(list).flatMap(({ e, kind, word }) => {
+    return single(list).flatMap(({ e, kind, word, facts }) => {
       const b = e.getBoundingClientRect(); const x = Math.round(b.left + b.width / 2); const y = Math.round(b.top + scrollY + b.height / 2);
       if (seen.some((s) => Math.abs(s[0] - x) < 4 && Math.abs(s[1] - y) < 4)) return []; seen.push([x, y]);
       const form = e.form || e.closest('form'); const a = link(e); const to = a && chapter(a);
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
-        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), ...(facts ? { facts } : {}), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
       }];

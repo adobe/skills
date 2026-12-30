@@ -60,11 +60,11 @@ check('where no live picture says how it has to look, an entrance that is still 
 const freeze = await t.freeze(); const first = await t.run(); const seenAt = (p) => JSON.parse(t.get(`stardust/replica/gates/check/designs/${p}.json`)).places;
 await t.check('the freeze watches each such place on the live page and says what it saw', () => {
   assert.equal(freeze.code, 0, freeze.out); assert.match(freeze.out, /freeze self: several designs in one place, div\.card.*: the live page changes it by itself, seen after \d+ s\. Build the change: 3 design\(s\) in /);
-  for (const p of ['quiet', 'button']) assert.match(freeze.out, new RegExp(`freeze ${p}: .* watched for 30 s, untouched: it stood still`)); assert.equal(visits.self, 2, 'one load more');
+  for (const p of ['quiet', 'button']) assert.match(freeze.out, new RegExp(`freeze ${p}: .* watched, untouched for 30 s on this machine, it stood still\\. That proves nothing: look at it by hand`)); assert.equal(visits.self, 2, 'one load more');
 });
 await t.check('a still picture of the card fails, with its place, and so does one that changes to something else; the button and the quiet one pass', () => {
   assert.equal(first.code, 2, first.out); const say = (p) => t.record(p).reasons.join('; '); assert.match(say('self'), /^3 designs stand in one place on the live page, one is seen: div\.card\S* at 16,\d+ \(328 × 200\)\. It changes by itself, seen after \d+ s; ours never changes there in 30 s$/);
-  assert.match(say('other'), /ours changes there, but not from one of these designs to another$/); assert.ok(t.record('button').pass, say('button')); assert.ok(t.record('quiet').pass, say('quiet'));
+  assert.match(say('other'), /ours changes there, but not from one of these designs to another$/); assert.ok(t.record('button').pass, say('button')); assert.ok(t.record('quiet').pass, say('quiet')); assert.match(t.record('quiet').notes.join('; '), /360: several designs in one place, div\.card[^;]*it stood still\. That proves nothing/);
 });
 await t.check('quotes on a white ground differ in a few pixels only and are designs; a dot that blinks on ours is none', () => {
   const [q] = seenAt('quotes'); assert.equal(q.shots.length, 3, JSON.stringify(q)); assert.ok(q.least < 0.1, `least ${q.least}`); assert.match(t.record('quotes').reasons.join('; '), /ours changes there, but not from one of these designs to another/);

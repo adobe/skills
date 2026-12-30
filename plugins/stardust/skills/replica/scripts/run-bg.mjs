@@ -66,6 +66,10 @@
  *        line that starts with "NOW: ": something to act on before it ends. A
  *        new one ends the wait at once; each ends one wait only. So does a job
  *        that wrote nothing for five minutes: "no sign of life since <time>".
+ *        While check-once.mjs captures or checks and a page type can be built
+ *        of which no page is published, home first, it does not wait at all: it
+ *        ends at once with that work as its last line, once for each type. A later
+ *        wait sits as usual and still names the work last.
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes. Such a
@@ -135,6 +139,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { noteWait, openLine, openWork, tell as tellOpen, untold } from './open-work.mjs';
 import { DEADLINE_EXIT, runCapped } from './run-capped.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -400,7 +405,7 @@ export function report(dir, names, { tail, grep = null, hidden = 0, elapsedSec =
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
     if (going) pending += 1;
     lines.push(describe(st, ph));
-    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep, untold: nowLines(logPath(dir, name)).length > toldOf(dir, name).lines, check: [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x)) })) lines.push(`  ${l}`); else {
+    if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep, untold: nowLines(logPath(dir, name)).length > toldOf(dir, name).lines, check: isCheck(st) })) lines.push(`  ${l}`); else {
       const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); const silent = ph === 'running' && silentSince(dir, name);
       if (silent) lines.push(`  no sign of life since ${new Date(silent).toISOString().slice(11, 16)} UTC (${Math.round((Date.now() - silent) / 60000)} min without a line): it may wait for something that never comes. \`log ${name}\` shows its last lines, \`clean --all\` stops all jobs`);
     }
@@ -445,6 +450,11 @@ function waitsInOne(dir, asked) {
   } };
 }
 
+/** While check-once.mjs captures or checks: the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
+const isCheck = (st) => [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x));
+const workBeside = (pending) => (pending.some(isCheck) ? openWork(process.cwd()) : []);
+const openBeside = (dir, names, sat = 0) => { const open = workBeside(names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };
+const withWork = (text, open) => (open.length ? `${text.replace(' — run `wait` again as your next step', ' — it goes on by itself')}\n${openLine(open)}` : text);
 export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false, commit = false } = {}) {
   if (!Number.isFinite(maxSec) || maxSec < 0) throw new UsageError(`run-bg: --max must be a number of seconds\n${HELP}`);
   let ceilingSec = maxSec;
@@ -456,17 +466,17 @@ export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, gre
   for (;;) {
     if (commit && first) { const now = tips(); if (now && String(now) !== at) { at = String(now); if (commitsAfter(first).length) { arrived = true; break; } } }
     const pending = names.map((n) => readState(dir, n)).filter((st) => st && isPending(st));
-    if ((!pending.length && !(commit && first && !names.length)) || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name))) break;
+    if ((!pending.length && !(commit && first && !names.length)) || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name)) || untold(dir, workBeside(pending)).length) break;
     await sleep(Math.min(POLL_MS, Math.max(50, ceilingSec * 1000 - (Date.now() - t0))));
   }
   const r = names.length || !commit ? tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec }) : { text: arrived ? '' : `run-bg: no commit within ${Math.round((Date.now() - t0) / 1000)}s: run \`wait --commit\` again as your next step`, pending: 0 };
   const now = first && (commit || existsSync(dir)) && tips(); let l = []; if (now) { try { l = before ? commitsAfter(before) : []; } catch { /* a branch is gone */ } mkdirSync(dir, { recursive: true }); writeFileSync(seenTips(dir), now.join('\n')); }
   const lines = l.slice(0, 5).map((c) => `new commit ${c.line}`); if (l.length > 5) lines.push(`and ${l.length - 5} more`); const looped = loop.note(r.pending > 0 || (commit && !arrived));
   const end = looped ? `NOT FINISHED: ${names.filter((n) => isPending(readState(dir, n) || {})).join(', ') || 'nothing was committed'}${r.pending ? ' still runs, and what it writes is not complete' : ''}. This wait was repeated in one command and ends here, so that you see it: after five minutes without a step of yours all you have read is paid for again. Next, alone and not in the background: node ${relative(process.cwd(), SELF)} wait${[...requested, ...(commit ? ['--commit'] : [])].map((x) => ` ${x}`).join('')}` : '';
-  return { ...r, arrived, looped, text: [...lines, r.text, end].filter(Boolean).join('\n') };
+  const open = openBeside(dir, names, (Date.now() - t0) / 1000); return { ...r, arrived, looped, text: [...lines, withWork(r.text, open), end].filter(Boolean).join('\n') };
 }
 
-export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); return tell(dir, names, { tail, grep, hidden }); }
+export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); const r = tell(dir, names, { tail, grep, hidden }); return { ...r, text: withWork(r.text, openBeside(dir, names)) }; }
 
 export function showLog(dir, name, { tail = 40, grep = null } = {}) {
   if (!name) throw new UsageError(`run-bg: log needs a <job>\n${HELP}`);

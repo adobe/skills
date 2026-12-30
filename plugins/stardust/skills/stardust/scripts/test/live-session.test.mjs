@@ -575,7 +575,7 @@ check('consent candidates: OneTrust first, the cmp-prefixed and other common con
   assert.ok(Array.isArray(c) && c.length >= 9, `${c.length} candidates`);
   assert.equal(c[0], '#onetrust-accept-btn-handler');
   for (const sel of ['#cmpwelcomebtnyes', '.cmpboxbtnyes', '#cmpbntyestxt']) assert.ok(c.includes(sel), `${sel} is a candidate`);
-  for (const sel of ['.ch2-allow-all-btn', '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll', '#didomi-notice-agree-button', '[data-testid="uc-accept-all-button"]', '.osano-cm-accept-all', '#truste-consent-button', '.cky-btn-accept']) assert.ok(c.includes(sel), `${sel} is a candidate`);
+  for (const sel of ['.ch2-allow-all-btn', '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll', '#didomi-notice-agree-button', '[data-testid="uc-accept-all-button"]', '.osano-cm-accept-all', '#truste-consent-button', '.cky-btn-accept', '#cc-main [data-role="all"]']) assert.ok(c.includes(sel), `${sel} is a candidate`);
   const isText = (sel) => /^button:(has-text|text-matches)\(/.test(sel) || sel.startsWith('[data-testid*=');
   const firstText = c.findIndex(isText);
   assert.ok(firstText > 0 && c.slice(firstText).every(isText), 'vendor id/class selectors all before the text fallbacks');

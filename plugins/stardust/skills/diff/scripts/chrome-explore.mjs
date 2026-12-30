@@ -13,8 +13,8 @@
  * panel's crop, aria-expanded, focus, scroll lock and the transitions/animations that ran. Each
  * state's close paths are tried (Escape + focus return, click outside, toggle, mouse leave) and
  * its own controls explored depth-first (mega-menu tabs, flyouts, drawer drill-downs), within a
- * budget; hitting it is reported, never silent. Inputs get the probe term typed (typeahead) and
- * submitted (the submit URL). The header's position is sampled at top / scrolled down / up /
+ * budget; hitting it is reported, never silent. On a local copy inputs get the probe term typed
+ * (typeahead) and submitted (the submit URL). The header's position is sampled at top / scrolled down / up /
  * back. Navigations are answered 204 so the page never leaves.
  *
  * The run paces itself and keeps a per-width request budget, because a source edge rate-limits bursts
@@ -44,7 +44,8 @@
  *   --reload-pause-ms <n>  pause before each page reload (default 1500; 0 = none)
  *   --max-requests <n>   requests to the site's host per width — documents and subresources alike (images,
  *                        CSS, scripts, fonts, XHR), first load included (default 600; 0 = unlimited)
- *   --max-typeahead <n>  inputs probed per width (default 2); the rest are listed, not typed into
+ *   --max-typeahead <n>  inputs probed per width (default 2); the rest are listed, not typed into. Only on a local copy: on a live
+ *                        site no field is typed into or sent, and a control that sends, adds or buys is listed, not pressed
  * Exit: 0 written · 1 error · 3 bot challenge. `summarize`, `watchLine`, `controlKind`, `normName`, `parseArgs`,
  * `requestBudget`, `sameSite`, `siteHost` are exported.
  */
@@ -60,6 +61,7 @@ const frontDoor = () => {
   if (!BROWSER) throw new Error('browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   return import(BROWSER.href);
 };
+const liveLock = async () => { await frontDoor(); return import(new URL('live-lock.mjs', BROWSER).href); }; // what may be pressed on the source's page
 
 const TOUCH_BELOW = 768;
 // the control-free watch: longer than the autoplay interval carousels ship with (3 to 5 s by default, heroes up to about 8)
@@ -392,11 +394,12 @@ export async function exploreWidth(page, { url, width, rootSel, maxStates, maxDe
   const trail = []; // the controls acted on since the header was last at rest, in order: what reset re-acts to close them
   const ambient = []; let watched = false; // paths of the regions that change by themselves; the watch runs once per width
   let watchRec = { status: 'not-triggered' }; // what the watch did, for the record
+  const { lockChanges, mayPress, sayStopped } = await liveLock(); let lock = null; // nothing a press asks for may change something on the site
   // the first visit settles the page; later ones only restore the closed header (same URL, overlays already answered)
   // navigations are answered 204 throughout (the page never leaves), except our own reloads
   const load = async () => {
     armed = false;
-    if (loads++ === 0) { await gotoFn(page, url, visitOpts); at = page.url(); budget.rebase(at); }
+    if (loads++ === 0) { await gotoFn(page, url, visitOpts); at = page.url(); budget.rebase(at); lock = await lockChanges(page); }
     else { if (reloadPauseMs > 0) await page.waitForTimeout(reloadPauseMs); await goto(page, at, { waitUntil: 'load', timeout: 60000 }); await page.waitForTimeout(400); }
     await page.evaluate(installInPage, { rootSel, ambient }); await call(page, 'snapshot', { root: true });
     trail.length = 0;
@@ -523,14 +526,14 @@ export async function exploreWidth(page, { url, width, rootSel, maxStates, maxDe
     const s = await C('state', { sel: c.sel });
     // Enter: a GET submit is a navigation like any other — answered 204, its URL is the record and the page never leaves (no
     // results load, no reload); a POST is followed to where it lands (the results URL is in its redirect), then the page is restored
-    nav = null; submitting = true; followed = false;
+    nav = null; submitting = true; followed = false; if (lock) await lock.release(); // only a local copy is typed into: a search sent there reaches nobody
     await page.keyboard.press('Enter');
     for (const t0 = Date.now(); !nav && Date.now() - t0 < 5000;) await page.waitForTimeout(100);
     if (followed) await page.waitForURL((u) => u.href !== at, { timeout: 10000, waitUntil: 'commit' }).catch(() => null);
     const submit = page.url() !== at ? page.url() : nav;
     const left = followed || page.url() !== at;
     submitting = false; followed = false;
-    if (left) await load(); else await page.fill(c.sel, '', { timeout: 1000 }).catch(() => null);
+    lock = await lockChanges(page); if (left) await load(); else await page.fill(c.sel, '', { timeout: 1000 }).catch(() => null);
     return { probe: term, typeahead: s && s.opened ? { links: s.panel.links.length, options: s.panel.options } : { links: 0, options: 0 }, submit: submit ? submit.replace(encodeURIComponent(term), '{q}').replace(term.replace(/ /g, '+'), '{q}') : null };
   };
   const sig = (s) => JSON.stringify([s.panel.links.map((l) => l.href).sort(), s.panel.headings, s.panel.buttons]);
@@ -547,7 +550,9 @@ export async function exploreWidth(page, { url, width, rootSel, maxStates, maxDe
         if (typeaheads >= maxTypeahead) { node.search = null; node.skipped = 'typeahead-cap'; inputsSkipped += 1; } else { typeaheads += 1; node.search = await typeIn(c, path); }
         out.push(node); continue;
       }
-      const acts = c.role === 'link' ? (touch ? [] : ['hover']) : touch ? ['click', 'key'] : ['hover', 'click', 'key'];
+      const may = c.role === 'link' ? { ok: true } : await mayPress(page.locator(c.sel).first());
+      if (!may.ok) { node.skipped = 'not-pressed'; node.why = may.why; } // it would send, add or buy: listed, nothing is asserted about it
+      const acts = !may.ok ? [] : c.role === 'link' ? (touch ? [] : ['hover']) : touch ? ['click', 'key'] : ['hover', 'click', 'key'];
       for (const a of acts) { if (overBudget()) { node.partial = 'request-budget'; break; } node.actions[a] = await observe(c, a, path); }
       const opener = ['click', 'hover', 'key'].find((a) => node.actions[a] && node.actions[a].opened);
       // a state already open higher up the path (a drawer's Back, a tab re-selecting the default pane) is recorded, not re-entered
@@ -576,8 +581,8 @@ export async function exploreWidth(page, { url, width, rootSel, maxStates, maxDe
       scroll.push({ at: label, ...(await C('header')) });
     }
   }
-  await page.unroute('**/*');
-  return { root: rootPath, controls, scroll, states, truncated, loads, requests: budget.count, maxRequests, inputsSkipped, watch: watchRec, probe: typeof probe === 'function' ? null : probe };
+  await page.unroute('**/*'); const stopped = lock ? sayStopped(lock) : '';
+  return { ...(stopped && { stopped }), root: rootPath, controls, scroll, states, truncated, loads, requests: budget.count, maxRequests, inputsSkipped, watch: watchRec, probe: typeof probe === 'function' ? null : probe };
 }
 
 async function main() {
@@ -585,7 +590,7 @@ async function main() {
   if (opts.help) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\/\*\*([\s\S]*?)\*\//)[1].replace(/^ \* ?/gm, '').trim()); process.exit(0); }
   const { url, out, widths } = opts;
   if (!url || !out) { console.error('usage: chrome-explore.mjs <url> <out.json> [--width 1440,390] [--root <sel>] [--max-states 400] [--max-depth 4] [--probe <term>] [--shots <dir>] [--plain] [--pace-ms 400] [--reload-pause-ms 1500] [--max-requests 600] [--max-typeahead 2]'); process.exit(1); }
-  const { openBrowser } = await frontDoor();
+  const { openBrowser, isLiveHttpUrl } = await frontDoor(); if (isLiveHttpUrl(url)) opts.maxTypeahead = 0; // a search field of a live site is never typed into
   const shotsDir = opts.shots || join('stardust', '.work', 'chrome', basename(out, '.json'));
   mkdirSync(shotsDir, { recursive: true }); mkdirSync(dirname(out), { recursive: true });
   let probe = opts.probe;
@@ -618,7 +623,7 @@ async function main() {
   await browser.close();
   writeFileSync(out, `${JSON.stringify(doc, null, 1)}\n`);
   for (const line of summarize(doc)) console.log(`chrome-explore ${line}`);
-  for (const [w, d] of Object.entries(doc.widths)) console.log(`chrome-explore ${w}: ${watchLine(d)}`);
+  for (const [w, d] of Object.entries(doc.widths)) console.log(`chrome-explore ${w}: ${watchLine(d)}${d.stopped ? `; ${d.stopped}` : ''}`);
   console.log(`→ ${out} (crops in ${shotsDir})`);
 }
 

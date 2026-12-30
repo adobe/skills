@@ -4,7 +4,7 @@
  * a carousel, a set of tabs. Every capture holds the page's timers, so all pictures of it show the same design, and a still picture in our page passes. A
  * library for check-once.mjs: a place found in the frozen page (page-file.mjs stacksOf) is a fault of ours until something was SEEN there. The freeze watches
  * the live page for WATCH_MS, untouched, with the place in view, once per page, and keeps the pictures of the designs that came (seenFile):
- *   it stood still: never another of the designs drawn, never more than STILL of the picture different. Nothing is asked. What a control changes there is
+ *   it stood still: never another of the designs drawn, never more than STILL of the picture different. Nothing is asked, it is named to be looked at by hand. What a control changes there is
  *     compared with the actions; whether it also changes by itself is known only from here. A design that stays for longer than that is not noticed, so it is
  *     said as "watched for 30 s", never as "does not change";
  *   it changed: ours, untouched, has to show two of the live designs at the width that was watched, and at the others to change by as much as two of them differ.
@@ -12,11 +12,13 @@
  */
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { readSide, stackKeys } from './page-file.mjs';
+import { readSide, stackKeys, STOOD_STILL } from './page-file.mjs';
 
 export const WATCH_MS = 30000; const STEP_MS = 500; const SETTLE_MS = 1500;
 /** Of the place's pixels. STILL: a text cursor, a dot. SAME: nothing to see. FAR: no picture of a design differs so much from the same one of ours. */
 const STILL = 0.01; const SAME = 0.001; const FAR = 0.25;
+/** What a check says about it, at the width that was watched. seen = seenFile's content. Pure. */
+export const stillNotes = (seen, w) => ((seen || {}).places || []).filter((p) => p.still && p.width === Number(w)).map((p) => `${w}: several designs in one place, ${p.name}: ${STOOD_STILL}`);
 export const seenFile = (out, slug) => join(out, 'designs', `${slug}.json`);
 
 /** The places of one frozen page at one width, from the top: [{ key, name, holder, sels, nth, of, n, box }]. Pure. */
