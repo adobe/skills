@@ -433,8 +433,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (const c of found) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; if (brought) c.came = nameOf(brought); more.push(c); } sortOut(more); if (live.length) leave3 = theirs();
     for (const c of more) { if (passes(c, all)) { tried.push(c); c.unused = UNUSED.left; } else if (dayOver(c, newDays, taken)) { tried.push(c); c.unused = UNUSED.like; } else if (!aside3(c)) await useOne(c); }
   }
-  // one of the three could not be reached: the next of its kind instead of it. Then the others, as long as there is time
-  for (const of of kinds) for (let i = 0; i < KIND_TRIES && of.filter((c) => c.did).length < KIND_USED; i += 1) { const c = of.find((x) => rest3.has(x)); if (!c || quit || left() < 4000) break; rest3.delete(c); await useOne(c); }
+  // one of the three could not be reached: the next of its kind that can be, instead of it. A map draws its pins anew, so they are looked up again. Then the others, as long as there is time
+  const nextOf = async (of) => { const l = of.filter((x) => rest3.has(x)); if (!l.length) return null; let i = await act('firstOpen', l.map((x) => x.id)); if (i === null) { const now = await controls(); l.forEach((c) => { const again = same(now, c); if (again) c.id = again.id; }); i = await act('firstOpen', l.map((x) => x.id)); } return l.find((x) => x.id === i) || l[0]; };
+  for (const of of kinds) for (let i = 0; i < KIND_TRIES && of.filter((c) => c.did).length < KIND_USED; i += 1) { if (quit || left() < 4000) break; const c = await nextOf(of); if (!c) break; rest3.delete(c); await useOne(c); }
   for (const c of all) if (rest3.has(c)) await useOne(c);
   // what the time did not suffice for, once more and alone: that nothing was seen of it is neither a fault nor a pass
   const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs - spare());

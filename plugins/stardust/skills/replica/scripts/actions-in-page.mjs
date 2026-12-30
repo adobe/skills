@@ -365,6 +365,8 @@ export function installActions() {
     }
     if (onWord) byWord.add(e); return onWord;
   };
+  /** The first of these that can be pressed now, or null: the pins of a map can lie on top of each other. */
+  S.firstOpen = (ids) => ids.find((i) => S.point(i)) ?? null;
   /** A place in the window where nothing is to be pressed, outside this box: [x, y] or null. */
   S.empty = (box) => {
     for (const py of [0.95, 0.8, 0.6, 0.4]) for (const px of [0.02, 0.98, 0.5, 0.25, 0.75]) {
