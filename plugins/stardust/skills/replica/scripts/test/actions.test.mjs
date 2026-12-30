@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
+import { beingDrawn, openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, changes, useActions } from '../actions-use.mjs';
 import { timerHoldScript } from '../stitch-shot.mjs';
@@ -150,7 +150,7 @@ let failed = 0; const check = async (what, fn) => { try { await fn(); console.lo
 const place = (href) => new URL(href, base).pathname;
 let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions (no browser: ${e.message.split('\n')[0]})`); process.exit(0); }
 const use = async (page, width, fault = '', options = {}) => {
-  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: `${watchScript(false)}${timerHoldScript(2000)}` }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); const r = await useActions(p, { width, ...options }); await c.close(); return r;
+  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: `${watchScript(false)}${timerHoldScript(2000)}` }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); await beingDrawn(p); const r = await useActions(p, { width, ...options }); await c.close(); return r;
 };
 const all = (jobs) => { const q = jobs.map((j, i) => [j, i]); const out = []; return Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const [j, i] = q.shift(); out[i] = await j(); } })).then(() => out); }; // pages of one browser
 
