@@ -312,6 +312,13 @@ await check('a panel that several controls open alike is written once: then wher
 const did = (more = {}) => ({ by: 'press', appeared: [], box: null, gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null, none: false, ...more }); const rec = (controls, more = {}) => ({ header: { key: 'k' }, controls, links: [], words: [], ...more });
 const said = (l, b) => { const r = compareActions(rec(l), rec(b), { place }); return [r.problems.map(sayAction), r.notes.map((n) => `${n.what}: ${n.detail}`)]; };
 const look = (rows, more = {}) => ({ rows: Object.fromEntries(rows.map((r) => [r.id, r])), state: { scroll: 0, path: '/', media: [], ...more } });
+await check('changes: a card that takes the place of another brings its own link, also where the link says the same at the same spot; an address alone that changes is nothing', () => {
+  const card = (n, to, { name = `Shop ${n}`, x = 0, y = 40 } = {}) => look([{ id: n, k: 'text', t: name, x: 0, y: 0, w: 200, h: 100 }, { id: n + 1, k: 'text', t: 'Get directions', x, y, w: 90, h: 16, href: `https://maps.example/${to}` }]);
+  const links = (a, b) => changes(a, b).appeared.filter((r) => r.href).map((r) => r.href.split('/').pop());
+  assert.deepEqual(links(card(1, 'dir?to=1'), card(11, 'dir?to=2')), ['dir?to=2'], 'made anew'); assert.deepEqual(links(card(1, 'dir?to=1', { name: 'One' }), card(1, 'dir?to=2', { name: 'Two' })), ['dir?to=2'], 'the same elements with other words');
+  assert.deepEqual(links(card(1, 'dir?to=1'), card(11, 'dir?to=1')), [], 'it leads where it led'); assert.deepEqual(links(card(1, 'dir?to=1'), card(11, 'dir?to=1&_gl=a1')), [], 'only what counts visits was added');
+  assert.deepEqual(links(card(1, 'dir?to=1', { y: 400 }), card(11, 'dir?to=2', { y: 400 })), [], 'not in what is new'); const { appeared, gone } = changes(card(1, 'a', { name: 'One' }), card(1, 'b', { name: 'One' })); assert.deepEqual([appeared, gone], [[], []], 'nothing to see');
+});
 await check('changes: a row that was rebuilt and looks the same did not change; one that moves by itself says nothing', () => {
   const r = (id, t, x = 0) => ({ id, k: 'text', t, x, y: 0 });
   assert.deepEqual(changes(look([r(1, 'a')]), look([r(2, 'a')])).appeared, []); assert.deepEqual(changes(look([r(1, 'a')]), look([r(1, 'b')]), new Set([1])).appeared, []); assert.equal(changes(look([r(1, 'a')]), look([r(1, 'a', 50)])).moved[0].dx, 50);

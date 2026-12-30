@@ -23,6 +23,8 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const near = (a, b, d = 3) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
 const most = (list) => { const n = new Map(); list.forEach((v) => n.set(v, (n.get(v) || 0) + 1)); return ([...n].sort((p, q) => q[1] - p[1])[0] || [0])[0]; };
 
+/** Where a link leads, without what counts visits (that is added to a link while it is pressed). Pure. */
+const leads = (r) => { if (!r.href) return ''; try { const u = new URL(r.href); [...u.searchParams.keys()].filter((k) => /^(utm_.*|_gl|_ga|gclid|fbclid|msclkid)$/i.test(k)).forEach((k) => u.searchParams.delete(k)); return u.href; } catch { return r.href; } };
 /** What is different between two looks at a page. Rows that move by themselves (`restless`) say nothing, nor do those `plays(row)` is true for. Pure. */
 export function changes(a, b, restless = new Set(), plays = () => false) {
   const free = (r) => !restless.has(Number(r.id)) && !plays(r); const scroll = b.state.scroll - a.state.scroll;
@@ -30,12 +32,16 @@ export function changes(a, b, restless = new Set(), plays = () => false) {
   // a header that goes and comes with the scroll: that is the scroll, not the press. Not the box the pressed control stands in (`a.pin`): it was closed, and the page got shorter
   const rolled = (r, y) => Math.abs(scroll) > 2 && (y.out || {})[r.id] !== undefined && y.out[r.id] !== a.pin;
   const only = (x, y) => Object.values(x.rows).filter((r) => free(r) && !rolled(r, y) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
+  // one card takes the place of another, and its link says the same at the same spot: it is new where it leads elsewhere. Only among what else is new there: an address alone that changes shows nothing
+  const relinked = (x, y, news) => { if (!news.length) return news; const box = { x: Math.min(...news.map((r) => r.x)), y: Math.min(...news.map((r) => r.y)), r: Math.max(...news.map((r) => r.x + (r.w || 0))), b: Math.max(...news.map((r) => r.y + (r.h || 0))) };
+    const old = Object.values(y.rows); return [...news, ...Object.values(x.rows).filter((r) => r.href && !news.includes(r) && free(r) && !rolled(r, y) && r.x >= box.x - 3 && r.y >= box.y - 3 && r.x + (r.w || 0) <= box.r + 3 && r.y + (r.h || 0) <= box.b + 3)
+      .filter((r) => { const was = [...(y.rows[r.id] ? [y.rows[r.id]] : []), ...old.filter((o) => o.t === r.t && o.k === r.k && near(o, r))]; return was.length && !was.some((o) => leads(o) === leads(r)); })]; };
   const moved = Object.values(b.rows).filter((r) => free(r) && a.rows[r.id] && a.rows[r.id].t === r.t).map((r) => ({ id: r.id, dx: r.x - a.rows[r.id].x, dy: r.y - a.rows[r.id].y }))
     .filter((m) => Math.abs(m.dx) > 2 || (Math.abs(m.dy) > 2 && Math.abs(m.dy - scroll) > 2)); // what is fixed to the window goes with the scroll
   const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const now = new Set(b.state.media.map((m) => m.id)); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
   // a player the action has made plays too; not one that was playing before and was only made anew
   const anew = a.state.media.filter((m) => m.plays && !now.has(m.id)).length; media.push(...b.state.media.filter((m) => !was.has(m.id) && m.plays).slice(anew).map(() => 'plays'));
-  return { appeared: only(b, a), gone: only(a, b), moved, scroll, stands: b.state.scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
+  return { appeared: relinked(b, a, only(b, a)), gone: relinked(a, b, only(a, b)), moved, scroll, stands: b.state.scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
 }
 /** The rows that differ between two looks, each once, as { k, t }; `of`: only these. Pure. */
 export const movers = (a, b, of = null) => { const c = changes(a, b); const out = new Map(); [...c.appeared, ...c.gone, ...c.moved.map((m) => b.rows[m.id])].filter((r) => !of || of.has(r.id)).forEach(({ k, t }) => out.set(`${k} ${t}`, { k, t })); return [...out.values()]; };
