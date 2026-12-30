@@ -8,7 +8,7 @@
 // called by bare name, so a leading-dot call (`.goto(`, `.newContext(`, `.launch(`) is a script
 // doing the work itself. `context.newPage()` is fine; `browser.newPage()` is not.
 //
-// Files: every .mjs, .js and .sh under skills/, any depth. Skipped: test/ folders, browser.mjs and
+// Files: every .mjs, .js and .sh under skills/, any depth. Skipped: test/ folders, browser.mjs, own-playwright.mjs and
 // live-session.mjs in skills/stardust/scripts/ (they are the front door). Lines that start with
 // `//`, `*` or `#` and lines that contain `browser-front-door: ignore` are skipped.
 //
@@ -40,7 +40,7 @@ const RULES = [
   { name: 'opens-on-the-browser', re: /\.newContext\(|\b(?:browser|b)\.newPage\(/ },
   { name: 'navigates-itself', re: /\.goto\(|routeFromHAR\(/ },
 ];
-const FRONT_DOOR = new Set(['stardust/scripts/browser.mjs', 'stardust/scripts/live-session.mjs']);
+const FRONT_DOOR = new Set(['stardust/scripts/browser.mjs', 'stardust/scripts/live-session.mjs', 'stardust/scripts/own-playwright.mjs']); // the last one leads scripts of a run to the first
 
 const unknown = argv.filter((s) => !existsSync(join(ROOT, s)) || !statSync(join(ROOT, s)).isDirectory());
 if (unknown.length) { console.error(`browser-front-door lint: no such skill: ${unknown.join(', ')} (looked in ${ROOT})`); process.exit(2); }

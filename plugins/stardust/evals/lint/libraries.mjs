@@ -28,6 +28,7 @@ export const LIBRARIES = {
   'dynamics/scripts/martech.mjs': 'library: martech contract + hand-off for dynamics-plan --martech; no CLI',
   'qa/scripts/lib.mjs': 'library: shared helpers for qa.mjs and its checks; no CLI',
   'replica/scripts/actions-compare.mjs': 'library: does our page do what the live page does? Compares two action records, imported by check-once; no CLI',
+  'replica/scripts/asked.mjs': 'library: the files of the project that the code of a page asks its own host for, part of what a pass stands for, imported by check-once; no CLI',
   'replica/scripts/capture-clock.mjs': 'library: the time a page is opened with, imported by stitch-shot, gate-all and check-once; no CLI',
   'replica/scripts/capture-broken.mjs': 'library: a picture that is broken on the live page itself and works on ours, imported by stitch-shot, gate-all and check-once; no CLI',
   'replica/scripts/capture-moves.mjs': 'library: a drawing that moves by itself on the live page has to move on ours, and its state with less motion for the picture, imported by stitch-shot and check-once; no CLI',
