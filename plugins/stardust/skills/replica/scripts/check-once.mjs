@@ -1458,9 +1458,10 @@ async function checkNow(o) {
   }
   /** Its filters, day choices and tabs, each in a fresh load of ours: does one of their choices ever leave something? Into its record; the data is the same at every width. */
   const choicesOf = async (p, slug, w, record) => {
-    const { goto, keepIn, newContext, newPage, uncountedScript } = front; const url = p.url(); const go = (page, to) => goto(page, to, { waitUntil: 'load' });
+    const { goto, keepIn, newContext, newPage, uncountedScript } = front; const { url } = record; const go = (page, to) => goto(page, to, { waitUntil: 'load' });
     const open = async () => { const ctx = await newContext(p.context().browser(), { viewport: { width: w, height: 900 }, reducedMotion: 'reduce', locale: languageOf(o, slug, w) }); await ctx.addInitScript({ content: uncountedScript(url) }); await keepIn(ctx, url); const page = await newPage(ctx); await go(page, url); return page; };
-    record.choices = await worthALoad(p, record).then((where) => tryChoices(open, where, { go })).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
+    const look = async () => { if (p.url() === url) return worthALoad(p, record); const page = await open(); try { return await worthALoad(page, record); } finally { await page.context().close().catch(() => {}); } }; // a control has left the page by a script: what stands there now is another one
+    record.choices = await look().then((where) => tryChoices(open, where, { go })).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
     if (record.choices.groups.length || record.choices.tabs.length || record.choices.error) { writeFileSync(join(ourActions(o, slug, w), 'record.json'), `${JSON.stringify(record)}\n`); log(o, 'choices', { slug, width: w, groups: record.choices.groups.length, tried: record.choices.groups.reduce((n, g) => n + g.tried, 0), took: Math.round((record.choices.ms || 0) / 100) / 10, ...(record.choices.error ? { error: record.choices.error } : {}) }); }
   };
   /** What a read of this page × width does after it was read: use its actions. next() = the same for one that is still owed (useOwed), in a load of its own, or null; end() = after the last of them. */
