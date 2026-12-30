@@ -12,6 +12,7 @@ import { lockChanges, waitedFor, whyNot, withAnswers } from './actions-in-page.m
 
 export const CHOICES_MAX = 40; // choices of one page that are tried, days beside them
 export const CHOICES_MS = 90000; // for all of them: only what finds nothing takes long
+const FIELD = 'it has a field to write in';
 const OPENERS = 6; // panels of one page that are looked into
 const DAYS = 28; // a calendar goes on for ever: so many days in a row are all of it
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -53,7 +54,7 @@ export function installChoices() {
     for (const g of out.values()) if (g.kind === 'address') for (const c of g.of) c.href = els[c.id].href;
     return [...out.values()].map(({ of, ...g }) => ({ ...g, of }));
   };
-  C.openers = () => [...main().querySelectorAll('button,[role=button],summary')].filter((e) => shown(e) && !off(e) && !over(e) && !away(e)).map((e) => ({ id: id(e), name: clean(e.textContent) || clean(e.getAttribute('aria-label')), panel: e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded') || e.hasAttribute('aria-controls') }));
+  C.openers = () => [...main().querySelectorAll('button,[role=button],summary')].filter((e) => shown(e) && !off(e) && !over(e) && !away(e)).map((e) => ({ id: id(e), name: clean(e.textContent) || clean(e.getAttribute('aria-label')), panel: e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded') || e.hasAttribute('aria-controls'), alike: [...main().querySelectorAll(e.tagName)].filter((x) => x.className === e.className).length }));
   C.tabs = () => [...main().querySelectorAll('[role=tablist]')].filter(shown).map((l) => [...l.querySelectorAll('[role=tab]')].filter(shown).map((e) => ({ id: id(e), name: clean(e.textContent).slice(0, 60), panel: e.getAttribute('aria-controls') })));
   C.inPanel = (panel) => { const e = panel && document.getElementById(panel); return e && shown(e) ? { items: C.items().filter((i) => e.contains(els[i])).length, says: clean(e.innerText).slice(0, 160) } : null; };
   C.panel = () => { const d = [...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true]')].filter(shown).at(-1); return d ? id(d) : null; };
@@ -101,10 +102,11 @@ export function whereChoices(record) {
   const page = (record.controls || []).filter((c) => c.at !== 'header' && c.at !== 'footer'); const names = (l) => [...new Set(l.map(nameOf))].filter(Boolean);
   return { openers: names(page.filter((c) => deep(c.inside || []) || (c.inside || []).some((x) => isDay(x.inside || [])))), late: names(page.filter((c) => c.kind === 'button' && c.unused === UNUSED.time)) };
 }
-/** On the page the check has just used: is there anything to try? What it says costs nothing, a load of its own does. `late` buttons count only where they say that they open a panel. */
+/** On the page the check has just used: is there anything to try? What it says costs nothing, a load of its own does. Of the `late` buttons those count that are
+ * not one of many alike (a list of places with a button each); those that say they open a panel come first: many a "Filters" says nothing. */
 export async function worthALoad(page, record) {
-  const { openers, late } = whereChoices(record); await page.evaluate(SCRIPT); const here = await page.evaluate(() => ({ groups: window.__sdChoices.groups().length, tabs: window.__sdChoices.tabs().length, panels: window.__sdChoices.openers().filter((o) => o.panel).map((o) => o.name) }));
-  const names = [...new Set([...openers, ...late.filter((n) => here.panels.includes(n))])].slice(0, OPENERS); return { openers: names, any: names.length > 0 || here.groups > 0 || here.tabs > 0 };
+  const { openers, late } = whereChoices(record); await page.evaluate(SCRIPT); const here = await page.evaluate(() => ({ groups: window.__sdChoices.groups().length, tabs: window.__sdChoices.tabs().length, panels: window.__sdChoices.openers().filter((o) => o.alike <= 4).sort((a, b) => Number(b.panel) - Number(a.panel)).map((o) => o.name) }));
+  const names = [...new Set([...openers, ...here.panels.filter((n) => late.includes(n))])].slice(0, OPENERS); return { openers: names, any: names.length > 0 || here.groups > 0 || here.tabs > 0 };
 }
 
 /**
@@ -181,7 +183,8 @@ export function judgeChoices(choices, live = null) {
   const problems = []; const notes = []; if (!choices) return { problems, notes }; if (choices.error) notes.push({ control: ['filters and tabs'], what: 'not all tried', detail: choices.error });
   for (const g of choices.groups) {
     const control = [g.by, g.group].filter(Boolean); if (g.left === 'none' && !noneOnLive(live, g)) problems.push({ control, what: 'finds nothing', detail: `none of its ${g.tried} ${g.kind === 'day' ? 'days' : 'choices'} leaves anything of the list${g.says ? `; it says ${quote(g.says)}` : ''}. Does the data have the column it asks for?` });
-    else if (g.left === 'open' && !/^no choice changed|^there was no list/.test(g.why || '')) notes.push({ control, what: 'not all tried', detail: `whether it ever finds something is not known: ${g.why}` });
+    else if (g.left === 'open' && !/^no choice changed|^there was no list/.test(g.why || '') && !(g.choices < 2 && g.kind === 'box') && !(g.why === FIELD && !g.by)) // one box alone is a consent, and a form with a field to write in is a form, no filter
+      notes.push({ control, what: 'not all tried', detail: `whether it ever finds something is not known: ${g.why}` });
   }
   for (const t of choices.tabs) notes.push({ control: [t.tab], what: 'is empty', detail: `the other tabs beside it show something, this one says ${quote(t.says)}. Look at it on the live page's picture` });
   return { problems, notes };

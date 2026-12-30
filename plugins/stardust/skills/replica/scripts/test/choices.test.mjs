@@ -59,6 +59,10 @@ test('days: the one day with a result lies in the next month, and is found', asy
 test('days: none in what is left of this month nor in the next', async () => { const r = await tried('days', 'Date'); assert.equal(r.groups[0].left, 'none'); assert.equal(r.groups[0].tried, 28); });
 test('days: a calendar with one day and no other month says nothing about the others', async () => { const r = await tried('days-short', 'Date'); assert.deepEqual(says(r), [['open', 1, 1, 'only 1 days could be chosen']]); assert.equal(judgeChoices(r).problems.length, 0); });
 test('a page without choices gets no load of its own', async () => { const r = await tried('none', 'Type'); assert.deepEqual([r.groups, r.tabs, r.ms], [[], [], 0]); });
+test('a button nobody had time for is looked into, though it does not say that it opens something; one of many alike is not', async () => {
+  const p = await load('/dialog/Kind'); await p.evaluate(() => { document.querySelector('#bar button').removeAttribute('aria-haspopup'); document.querySelector('#s').insertAdjacentHTML('beforeend', '<button class="place">Details</button>'.repeat(9)); });
+  const late = (text) => ({ text, kind: 'button', unused: 'no time left' }); assert.deepEqual((await worthALoad(p, { controls: [late('Filters'), late('Details')] })).openers, ['Filters']); await p.context().close();
+});
 test('a panel with a field to write in is left alone, and said', async () => { const r = await tried('field', 'Kind'); assert.deepEqual(says(r), [['open', 0, 3, 'it has a field to write in']]); });
 test('a filter that asks another host is not judged, and that host hears nothing', async () => { const r = await tried('other', 'Type'); assert.deepEqual(says(r), [['open', 1, 3, 'it asks api.other.test, which is not asked here']]); });
 test('with its limit reached it is no fault', async () => { const r = await tried('once', 'Kind', { max: 2 }); assert.deepEqual(says(r), [['open', 2, 3, 'only 2 choices of a page are tried']]); assert.equal(judgeChoices(r).problems.length, 0); });
