@@ -9,19 +9,13 @@
  * Page:   node update-coverage.mjs <slug>  --status <s> [--url <deployedUrl>] [--error <msg>]
  * Block:  node update-coverage.mjs --block <id> --status <s> [--eds-name <name>]
  * Gate:   node update-coverage.mjs --gate stardust/replica/gates/all-<w>/summary.json [--pin]
- *   run once per gate width: writes each row's verdict into the page's `delivery.gate.widths.<w>` {pass, pct,
- *   heightDelta, clipped, content, reasons, override, table, at}, replacing that width only; `delivery.gate.pass`
- *   is the answer over the recorded widths (reference/coverage-model.md § Gate result). A failing width (no
- *   documented override) flips the page from deployed / verified to `failed` (error `gate: <w>: <reasons>`); it
- *   returns to `deployed` once no width fails. Neither verify.mjs nor `--status verified` marks a page `verified`
- *   while its `delivery.gate.pass` is false (#125 — completion derives from one place). A row whose pixel step errored
- *   (`error` set, no percentage — a capture that never happened, an unstable reference) and whose other
- *   criteria (clip, content, units) measured no failure is not a verdict: it changes no status, keeps a
- *   verdict already measured at that width (adding only the error), else records `pass: null` for it;
- *   a page such a row failed earlier (its `gate: …` error names only capture errors) returns to `deployed`.
+ *   run once per gate width: records each row under the page's `delivery.gate.widths.<w>` and the answer over the
+ *   recorded widths as `delivery.gate.pass` (the rules, old records included: reference/coverage-model.md § Gate
+ *   result). A failing width flips the page from deployed / verified to `failed` (error `gate: <w>: <reasons>`);
+ *   it returns to `deployed` once no width fails, and `--status verified` is refused until then (#125). A row with
+ *   only a capture error is no verdict: it changes no status and keeps the verdict measured at that width.
  *   The width is the table's `_provenance.breakpoint`, else the `all-<w>` folder or file name in its path; a table
  *   with neither, or a breakpoint that is no whole number, and a gate-all --wide report are refused (exit 1).
- *   A failure an older version recorded, whose width is lost, is kept as `widths.unknown`; stderr says what to run.
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
  *   matched row that passes, on a page no width fails, is also pinned — `delivery.pinned` {by: 'first-page',
  *   table, at} — and a pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
