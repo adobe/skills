@@ -51,6 +51,8 @@ visible count; (3) results are deduped by title + description (two locale home p
 title are one entry, or none — the source showed neither); (4) the typeahead dropdown is capped
 at N; the results page pages beyond it. Chrome and search documents are excluded from the index
 (their `Robots | noindex` row plus the `exclude` globs), so they never surface as results.
+Where the block shortens a word to find its other forms ("donations" → "donation"), at least four
+letters stay, else the word is searched as it is: "yes" cut to "y" finds nearly every page.
 
 **Verify.** `search-query` with `expectCount` + `expectTitles` (+ `expectIncludes`): the count
 must equal the source's, the top titles must be the source's, no duplicates — a count mismatch
