@@ -2105,6 +2105,8 @@ async function recheck(o) {
   const now = join(dir, 'recheck'); const third = join(dir, 'recheck-3'); const next = join(dir, 'recheck-more'); const drop = () => [now, third, next].forEach((x) => rmSync(x, { recursive: true, force: true }));
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers', ...(base.waits ? ['--when-still'] : []), ...((base.timers || {}).turns ? ['--hold-first', join(dir, 'baseline.json')] : [])]; // taken the same way as the frozen one
   // using every action again takes as long as the picture: only where one of ours fails, and for a page that becomes the new reference
+  // The menus of a header that another page has as well are not used again, as in the first look: only where ours of this page's header are what fails.
+  const headerFails = ((r.actions || {}).problems || []).some((p) => p.header && !p.time); const useAll = ['--actions', ...(headerFails ? [] : ['--menus', join(GATES, 'menus'), '--page', o.slug])];
   let acts = ACTION_WIDTHS.includes(w) && actionFails(r); const second = join(dir, 'actions-2'); const keep = (from) => { if (actionRecord(join(from, 'actions'))) { rmSync(second, { recursive: true, force: true }); renameSync(join(from, 'actions'), second); } };
   // at the hour of the frozen picture: whether the page has changed is asked, and the hour is no change. A page that does not come up properly with an
   // older clock is looked at with the time of now, and that is said
@@ -2119,7 +2121,7 @@ async function recheck(o) {
     return true;
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
-  await capture(now, acts ? ['--actions'] : []);
+  await capture(now, acts ? useAll : []);
   keep(now);
   const a = compare(dir, now);
   const gone = notAsked(r, base, readJson(join(now, 'live-snapshot.json')));
@@ -2128,7 +2130,7 @@ async function recheck(o) {
   const closed = base.closedNotes && (readJson(join(now, 'baseline.json')) || {}).closedNotes; const more = (closed || []).filter((n) => !base.closedNotes.includes(n));
   if (more.length) base.closedNotes = [...base.closedNotes, ...more];
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
-    const late = ACTION_WIDTHS.includes(w) && !acts; await capture(third, late ? ['--actions'] : []);
+    const late = ACTION_WIDTHS.includes(w) && !acts; await capture(third, late ? useAll : []);
     if (!compare(now, third).stable) {
       const old = compare(dir, third).stable; drop();
       if (!old) throw new Error(`${o.slug} ${w}: three captures of the live page, three different pages: list it for the owner`);
