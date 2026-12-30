@@ -259,7 +259,10 @@ means what it says, no round is used, and after two such checks you list it in t
 once more`: start `freeze`, it does only that, and check again.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
 own): the check cannot tell what it does. Use each one on ours, and on the live page as far as the rule above lets you, repair ours where it does less, and
-say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them. `BY NAME ONLY`
+say in your report what you saw. `choice(s) NOT TRIED` names choices the check left alone: do the same with them. `action(s) NOT TRIED` are controls no check presses,
+because a press changes something for the site (a vote, a basket), or whose request was stopped: the page does not pass without an answer. Don't press
+them on the live page. Read in its script what each does, build that, and enter it with `not-seen.mjs --built <block>`; without `--built` you say that
+a press shows a visitor nothing there. One call can name several controls and several pages where the same script serves them. `BY NAME ONLY`
 names lists of which only the first entries were opened (a third menu level, a long list of choices): look at the others.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
 by CSS alone, goes on: beside it "does something" can be wrong for a control that does nothing, and no line says so.

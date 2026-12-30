@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, barredOf, useActions } from '../actions-use.mjs';
-import { UNUSED, compareActions, nameOf, sayAction, tellNotes } from '../actions-compare.mjs';
+import { UNUSED, compareActions, nameOf, pressItems, sayAction } from '../actions-compare.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1600)}`); } };
 const reached = []; const server = createServer((q, r) => {
@@ -49,12 +49,12 @@ await check('every such request is in the record, with its method, its address, 
 });
 await check('the button of a form is not pressed, and the text says that its answer is not known', () => { const c = live.of('Keep me posted'); assert.equal(c.unused, UNUSED.form); const t = actionsText(live.r); assert.match(t, /\*\*Keep me posted\*\* .*form, not pressed: what the page says to an empty form is not known/); assert.match(t, /\*\*Add to basket\*\* .*not used: would change something/); assert.match(t, /\(stopped: POST [^\n]*\/fav\)/); });
 await check('on a copy of ours its own host is free and the live site is not; what could not be tried is neither right nor wrong, and is told', async () => {
-  const ours = await use(copy, '', { ours: base }); assert.deepEqual(ours.got, []); const a = compareActions(live.r, ours.r, { place }); assert.equal(a.problems.map(sayAction).join('\n'), ''); const t = tellNotes(a.notes).join('\n'); assert.match(t, /action\(s\) NOT TRIED, neither right nor wrong: .*Add to basket/); assert.match(t, /Good one/);
+  const ours = await use(copy, '', { ours: base }); assert.deepEqual(ours.got, []); const a = compareActions(live.r, ours.r, { place }); assert.equal(a.problems.map(sayAction).join('\n'), ''); const t = pressItems(a.notes).map((x) => x.name); assert.ok(t.includes('Add to basket') && t.includes('Good one'), t.join());
 });
 await check('what the live page opened is pressed on ours whatever it is called, and nothing leaves: the same window passes, another one is a fault', async () => {
   const there = await use(base, 'sub'); const name = 'Subscribe to our letter'; assert.ok(there.of(name).did.appeared.some((x) => x.t === 'Four letters a year')); assert.deepEqual([...barredOf(there.r)], ['Add to basket']);
   const all = await Promise.all(['sub-ours', 'sub-other', 'sub-form'].map((f) => use(copy, f, { ours: base, barredThere: barredOf(there.r) }))); const said = all.map((o) => compareActions(there.r, o.r, { place }).problems.map(sayAction).join('\n'));
-  assert.equal(said[0], ''); assert.ok(all[0].of(name).did.appeared.length); assert.equal(all[0].of('Add to basket').unused, UNUSED.changes, 'the live page left it alone, so ours is not pressed either'); assert.match(said[1], /Subscribe to our letter" words missing: four letters year/); assert.equal(said[2], ''); assert.match(tellNotes(compareActions(there.r, all[2].r, { place }).notes).join('\n'), /NOT TRIED.*Subscribe to our letter/, 'a form is never sent: it is told'); all.forEach((o) => assert.deepEqual(o.got, []));
+  assert.equal(said[0], ''); assert.ok(all[0].of(name).did.appeared.length); assert.equal(all[0].of('Add to basket').unused, UNUSED.changes, 'the live page left it alone, so ours is not pressed either'); assert.match(said[1], /Subscribe to our letter" words missing: four letters year/); assert.equal(said[2], ''); assert.ok(pressItems(compareActions(there.r, all[2].r, { place }).notes).some((x) => x.name === name), 'a form is never sent: it needs an answer'); all.forEach((o) => assert.deepEqual(o.got, []));
   const post = await use(copy, 'sub-post', { ours: base, barredThere: barredOf(there.r) }); assert.deepEqual(post.got, [], 'nothing reaches the other address'); assert.ok(post.r.requests.some((x) => x.to === `${base}/subscribe` && x.after === name && x.through === false)); assert.ok(post.of(name).did.appeared.some((x) => x.t === 'Four letters a year')); assert.equal(compareActions(there.r, post.r, { place }).problems.length, 0);
 });
 await check('a record of ours that left a button alone which the live page used: the page does not pass, and it says what to do', async () => {

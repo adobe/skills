@@ -24,7 +24,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
+import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, barredOf, heldOf, recordActions, useOwed } from './actions-use.mjs';
 import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
@@ -1712,11 +1712,16 @@ async function checkNow(o) {
     await watchOurs(slug, build, seen); await allDay(slug, build, seen, got);
     const own = Object.keys(entriesOf.get(slug) || {}).filter((k) => k.startsWith('block ')).map((k) => k.slice(6)); const asks = {}; // the files it asked for, as they are now
     for (const w of o.widths) { const l = reuse(w) ? (prev.widths[w] || {}).asked : got[w] && got[w].asked && Object.fromEntries(filesAsked(got[w].asked, own).map((f) => [f, noteOf(f, began)])); if (l && Object.keys(l).length) asks[w] = l; }
+    // what no check presses, on either side: the page passes with an answer only
+    const pressed = (w, read) => {
+      const items = pressItems(read.actions.notes); const before = (read.unseen || []).filter((x) => x.kind !== 'press'); const { unseen, problems } = judgedUnseen(items, { slug, width: w, answers: answersNow(), now: items.length ? unseenState(w) : {} });
+      read.unseen = [...before, ...unseen]; read.content = [...(read.content || []), ...problems]; if (unseen.length) read.unseenAt ||= { doc: docPath(p), dir: liveSide(o, slug, w).dir };
+    };
     const wait = [];
     for (const w of o.widths) {
       const old = prev.widths[w]; const { read, measuredAt } = seen[w]; const compared = wants(w) && (acts.get(`${slug} ${w}`) === 'still' || used.has(`${slug} ${w}`)); if (compared && !again && !used.has(`${slug} ${w}`)) actsKept += 1;
       if (compared && read && !read.error) {
-        const a = await actionsOf(slug, w, (old || {}).actions); if (a.error && early && !seen[w].ok) read.notes = [...(read.notes || []), a.error]; else read.actions = a; // an error uses no round: this width failed without its actions already
+        const a = await actionsOf(slug, w, (old || {}).actions); if (a.error && early && !seen[w].ok) read.notes = [...(read.notes || []), a.error]; else { read.actions = a; pressed(w, read); } // an error uses no round: this width failed without its actions already
       }
       const ref = referenceOf(o, slug, w);
       const result = () => { const r = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}), ...(asks[w] ? { asked: asks[w] } : {}) }; return wants(w) && !compared && r.pass ? owe(r, acts.get(`${slug} ${w}`) === 'none' ? UNRECORDED : OWED) : r; }; let now = result();
