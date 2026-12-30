@@ -29,6 +29,7 @@ const FULL = 0.8; // of the drawn cells: less than that is no full drawing
 const FLOOR = 10; const CEILING = 20; // the colour distance that is always allowed, and the most that ever is
 const SEARCH_MS = Number(process.env.STARDUST_MOMENT_MS) || 24000; const SEARCH_STEP = 500; // so long ours may look for a moment that fits
 const FIRST = 1000; const LAST = 4000; // ms: the two moments after the first
+const BETWEEN = [4150, 4400]; // ms: two more for an animation without an end that shows no change in those: at 1 s and 3 s apart one that repeats every second looks the same each time
 const NEAR = 200; // px a drawing of ours may stand higher or lower
 export const SAME = 4; // fields a side
 
@@ -190,6 +191,9 @@ const drawing = async (page) => { await page.waitForTimeout(600); }; // it start
 /** Photographs the open page at moments counted from the first: `shot` → { width, height, data }. */
 function camera(shot) { let since = 0; return { async at(ms, page) { const wait = since ? since + ms - Date.now() : 0; if (wait > 0) await page.waitForTimeout(wait); const start = Date.now(); const p = await shot(); if (!since) since = start; return p; } }; }
 
+/** Of all pairs of these pictures the one in which most of the box has changed: → changedCells of it. */
+const mostChanged = (pictures, box) => pictures.flatMap((x, k) => pictures.slice(k + 1).map((y) => changedCells(x, y, box))).reduce((a, b) => (count(b) > count(a) ? b : a));
+
 /** The live side, before the page is frozen. → what the record keeps as `moves`; [] = nothing on it moves by itself or could. */
 export const measureDrawings = (page, how) => whole(page, () => drawingsOf(page, how));
 async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} }) {
@@ -200,6 +204,8 @@ async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} 
       const over = await stage(page, seen.map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)]; alive();
       const early = new Map(seen.map((i) => [i, changedCells(p[0], p[1], box.get(i))])); const all = (i) => new Uint8Array(early.get(i).length).fill(1); const enough = (m) => m.share >= LIVE_SHARE && m.fields >= LIVE_FIELDS;
       if (seen.some((i) => areas[i].kind === 'canvas' || !enough(movedBy(early.get(i), all(i), box.get(i))))) p.push(await cam.at(LAST, page)); const end = p.at(-1); const late = new Map(seen.map((i) => [i, changedCells(p[1], end, box.get(i))])); alive();
+      const hidden = p.length > 2 ? seen.filter((i) => areas[i].kind === 'animation' && ![early, late].some((l) => enough(movedBy(l.get(i), all(i), box.get(i))))) : [];
+      if (hidden.length) { const more = [...p]; for (const ms of BETWEEN) more.push(await cam.at(ms, page)); for (const i of hidden) late.set(i, mostChanged(more, box.get(i))); alive(); }
       await page.evaluate(hideDrawings, { which: seen, hide: true, all: true }); await page.waitForTimeout(100); const blank = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false, all: true });
       await stage(page, null); const full = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: true }); await page.waitForTimeout(100); const without = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false });
       for (const i of seen) {
@@ -245,6 +251,8 @@ async function looked(page, live, { shot, vh, alive, every = live }) {
       // a drawing may rest between its movements, after every load at the same moment: ours gets the later pair too, as the live one did
       const rests = [...look].filter(([i, l]) => l.fits && found[i] && l.a.gap !== 3 && !movesEnough(l.a, l.by)).map(([, l]) => l);
       if (rests.length) { if (p.length < 3) p.push(await cam.at(LAST, page)); alive(); for (const l of rests) { const later = pair(l, 1); if (movesEnough(l.a, later)) l.by = later; } }
+      const hidden = [...look].filter(([i, l]) => l.fits && found[i] && l.a.kind === 'animation' && !movesEnough(l.a, l.by)).map(([, l]) => l);
+      if (hidden.length) { if (p.length < 3) p.push(await cam.at(LAST, page)); const more = [...p]; for (const ms of BETWEEN) more.push(await cam.at(ms, page)); alive(); for (const l of hidden) { const any = movedBy(mostChanged(more, l.b), l.drawn, l.b); if (movesEnough(l.a, any)) l.by = any; } }
       const near = (x) => { // no moment is looked for of one that does not move: that is its fault already
         let open = false; for (const [i, l] of look) { if (!l.fits || !found[i] || l.a.kind !== 'canvas') continue; const c = coloursOf(x, l.b, l.drawn); l.distance = Math.min(l.distance, ...l.a.colours.map((y) => apart(y, c))); if (l.distance > colourLimit(l.a.own, l.a.gap) && movesEnough(l.a, l.by)) open = true; } return open; };
       let open = false; for (const x of p) open = near(x);
