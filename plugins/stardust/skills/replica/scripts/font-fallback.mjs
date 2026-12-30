@@ -52,9 +52,11 @@ export function stacksOf(css, family) {
   const told = all.flatMap((s) => s.names).find((n) => /fallback$/i.test(n) && n.toLowerCase().replace(/[^a-z\d]/g, '').startsWith(family.toLowerCase().replace(/[^a-z\d]/g, '').slice(0, 4))) || (all.flatMap((s) => s.names).find((n) => /fallback$/i.test(n)));
   return { name: told || `${family.toLowerCase().replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '')}-fallback`, serif: all.length > 0 && all.every((s) => s.names.at(-1) === 'serif'), lack: all.filter((s) => !s.names.some((n) => /fallback$/i.test(n))).map((s) => `${s.prop}: ${s.names.join(', ')}`) };
 }
-/** The words a live record draws in each font: `<family>|<weight>|<style>` → text. */
+/** The words as the page shows them (text-transform): capitals are wider, and by another measure in every font. */
+const shown = (t, how) => (how === 'uppercase' ? t.toUpperCase() : how === 'lowercase' ? t.toLowerCase() : how === 'capitalize' ? t.replace(/(^|[\s("'“‘[-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : t);
+/** The words a live record draws in each font: `<family>|<weight>` → text. */
 export function wordsOf(snaps) {
-  const out = new Map(); for (const s of snaps) { const walk = (n, id) => { if (typeof n === 'string') { const d = s.nodes?.[id]; const t = n.replace(/\s+/g, ' ').trim(); if (d?.ff && t) { const k = `${d.ff.toLowerCase()}|${d.fw}`; out.set(k, `${out.get(k) || ''} ${t}`.slice(0, MOST)); } } else if (Array.isArray(n)) n.slice(3).forEach((x) => walk(x, n[2])); }; (s.dom || []).forEach((n) => walk(n, null)); } return out;
+  const out = new Map(); for (const s of snaps) { const walk = (n, id) => { if (typeof n === 'string') { const d = s.nodes?.[id]; const t = shown(n.replace(/\s+/g, ' ').trim(), d?.tt); if (d?.ff && t) { const k = `${d.ff.toLowerCase()}|${d.fw}`; out.set(k, `${out.get(k) || ''} ${t}`.slice(0, MOST)); } } else if (Array.isArray(n)) n.slice(3).forEach((x) => walk(x, n[2])); }; (s.dom || []).forEach((n) => walk(n, null)); } return out;
 }
 const pct = (n) => `${Math.round(n * 10) / 10}%`;
 export const face = (f) => `@font-face {\n  font-family: ${/^[a-z][\w-]*$/i.test(f.name) ? f.name : `'${f.name}'`};\n  font-style: ${f.style};\n  font-weight: ${f.from === f.to ? f.from : `${f.from} ${f.to}`};\n  size-adjust: ${pct(f.size)};\n  ascent-override: ${pct(f.ascent)};\n  descent-override: ${pct(f.descent)};\n  line-gap-override: ${pct(f.gap)};\n  src: ${sources(f.serif ? 'serif' : 'sans', f.weight >= 600, f.style === 'italic')};\n}\n`;

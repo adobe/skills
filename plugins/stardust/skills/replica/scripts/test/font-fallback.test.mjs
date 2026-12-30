@@ -70,6 +70,10 @@ await check('without a :root behind @charset and @import, which count only at th
 await check('the words of a live record, by font and weight', () => {
   const w = wordsOf([{ nodes: { 1: { ff: 'Brand Sans', fw: '700' }, 2: { ff: 'Brand Sans', fw: '400' } }, dom: [['h1', {}, 1, 'Big ', ['span', {}, 2, 'small']]] }]); assert.deepEqual([...w].map(([k, t]) => [k, t.trim()]), [['brand sans|700', 'Big'], ['brand sans|400', 'small']]);
 });
+await check('the words are taken in the case the page shows them in', () => {
+  const of = (tt) => [...wordsOf([{ nodes: { 1: { ff: 'Brand', fw: '400', tt } }, dom: [['p', {}, 1, 'Opening hours (éclair) and more']] }]).values()][0].trim();
+  assert.deepEqual(['uppercase', 'lowercase', 'capitalize', 'none', undefined].map(of), ['OPENING HOURS (ÉCLAIR) AND MORE', 'opening hours (éclair) and more', 'Opening Hours (Éclair) And More', 'Opening hours (éclair) and more', 'Opening hours (éclair) and more']);
+});
 await check('a face is written with all four numbers', () => { assert.match(face({ name: 'A b', style: 'normal', from: 600, to: 900, weight: 700, size: 97.26, ascent: 100, descent: 31.04, gap: 0 }), /font-family: 'A b';[\s\S]*font-weight: 600 900;\n {2}size-adjust: 97\.3%;\n {2}ascent-override: 100%;\n {2}descent-override: 31%;\n {2}line-gap-override: 0%;/); });
 
 let playwright = true; try { createRequire(import.meta.url).resolve('playwright'); } catch { playwright = false; }
