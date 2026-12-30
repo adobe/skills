@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { domainOf, serviceLines, servicesOf, unnamed, writeServices } from '../services.mjs';
+import { silentConsent, domainOf, serviceLines, servicesOf, unnamed, writeServices } from '../services.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
 const data = (host, path, more = {}) => ({ method: 'GET', host, path, query: [], contentType: 'application/json', status: 200, ...more }); const form = (action, fieldNames, more = {}) => ({ action, hasAction: true, method: 'post', fieldNames, search: false, ...more });
@@ -34,6 +34,10 @@ check('a form is named by its address, or by the check that uses it where it sta
   const p = [page('a', { forms: [form('https://www.site.test/send', ['email'])] }), page('b', { forms: [form('https://www.site.test/b', ['email'], { hasAction: false, method: 'get' })] }), page('c', { forms: [form('https://www.site.test/c', ['message'])] }), page('d', { forms: [form('https://www.site.test/d', [], { hasAction: false, method: 'get' })] })];
   assert.deepEqual(ids(p), ['form to www.site.test/send', 'form on /b', 'form to www.site.test/c']); assert.deepEqual(ids(p, { features: [{ id: 'n', checks: [{ type: 'form-flow', path: '/a' }] }] }), ['form to www.site.test/c']); assert.deepEqual(ids(p, { features: [{ id: 'n', feature: 'posts to /send' }] }).length, 2);
   const two = [page('a', { forms: [form('https://www.site.test/send', ['email']), form('https://www.site.test/c', ['message'])] })]; assert.equal(ids(two, { features: [{ checks: [{ type: 'form-flow', path: '/a' }] }] }).length, 2, 'two forms there: which one, nobody knows');
+});
+check('a consent service whose box stayed empty is said for the report; one that drew is not, nor one that is not there', () => {
+  const civic = { scripts: ['cc.cdn.civiccomputing.com'] }; const p = (slug, html, d = civic) => page(slug, { ...d, html }); const box = '<body><div id="ccc" role="region" style="z-index: 9"></div>';
+  const [l, ...more] = silentConsent([p('a', box), p('b', box)]); assert.match(l, /^Civic, .*empty on 2 pages/); assert.equal(more.length, 0); assert.deepEqual(silentConsent([p('a', box), p('b', '<div id="ccc"><button>Cookies</button></div>')]), []); assert.deepEqual(silentConsent([p('a', '<p>none</p>'), p('b', box, {})]), []);
 });
 check('the file: what is not named first, then the rest; none without a capture', () => {
   const dir = mkdtempSync(join(tmpdir(), 'services-')); const cap = join(dir, 'pages'); mkdirSync(cap); const out = join(dir, 'd/services.md'); const parity = join(dir, 'parity.json'); const { html, ...p } = page('a', { endpoints: [data('www.site.test', '/api/shares'), data('www.site.test', '/api/stock')] });
