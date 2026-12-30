@@ -79,7 +79,7 @@ export function tagsOf(pages) {
     }
     for (const [id] of html.matchAll(/\bGTM-[A-Z0-9]{4,10}\b/g)) frames.add(id);
     for (const x of [...(s?.asks || []), ...tracesIn(html)]) trace(x); for (const r of rows) if (asksBy(r.src)) trace({ kind: 'script', text: urlOf(r.src).host + urlOf(r.src).pathname, brought: (r.by || []).some((h) => isContainer(vendorFor(h)) || [...containers.values()].some((c) => new URL(c.src).host === h)) });
-    seen.push({ own, answered: !!s?.answered, answer: s?.answered ? answerOf(s.answer?.label || '') : null, label: s?.answer?.label || '', at: s?.answer?.in || '', remembered: !!s?.remembered, known: !!s, looked: Array.isArray(s?.asks) });
+    seen.push({ own, answered: !!s?.answered, answer: s?.answered ? answerOf(s.answer?.label || '') : null, label: s?.answer?.label || '', at: s?.answer?.in || '', remembered: !!s?.remembered, known: !!s, looked: s?.looked === true });
   }
   const inFrame = [...frames].filter((id) => !containers.has(id)); const services = [...consent.values()]; const all = [...containers.values()];
   const facts = { containers: all.length ? all : inFrame.map((id) => ({ vendor: 'Google Tag Manager', id, src: `https://www.googletagmanager.com/gtm.js?id=${id}`, boot: 'gtm' })), consent: services, first: 'consent', brought: [...brought].sort(), direct: [...direct].filter((x) => !brought.has(x)).sort(), frames: all.length ? [] : inFrame, layer, data: [...data], setsDefault };
@@ -91,6 +91,7 @@ export function tagsOf(pages) {
   const boxesOf = new RegExp(services.map((c) => vendors().find((v) => nameOf(v) === c.vendor && isConsent(v))?.boxes).filter(Boolean).join('|') || '$^', 'i'); // the site's own question beside a service's
   const strange = services.length ? signs.find((x) => (x.kind === 'box' || (x.kind === 'script' && !x.brought) || /* what the container brings comes with it here too */ (x.kind === 'name' && BOX.test(x.text))) && !boxesOf.test(`${x.text} ${x.name || ''} ${x.in || ''}`)) || seen.filter((x) => x.answered && !boxesOf.test(x.at)).map((x) => ({ kind: 'label', text: x.label }))[0] : null;
   const answered = yes; const judged = answered.length ? answered : seen; const boxes = judged.flatMap((x) => x.own.filter((o) => o.kind === 'container')); const late = boxes.length > 0 && boxes.every((o) => o.after === true); const early = boxes.every((o) => !o.after);
+  if (services.length && !seen.some((x) => x.looked)) return say('unknown', `the capture did not look whether the page asks a question of its own beside ${services.map((c) => c.vendor).join(' and ')}`);
   if (strange) return say('unknown', `the page asks a question of its own beside ${services.map((c) => c.vendor).join(' and ')}: ${sayTrace(strange)}`);
   if (services.length && !all.length) return say(services.every((c) => c.self) ? 'service' : 'unknown', services.every((c) => c.self) ? 'the live page loads its cookie service, and no tag manager' : `${services[0].vendor} is started with settings that only the live page's own code holds`);
   if (services.length && services.every((c) => c.by === 'container')) return say(early ? 'container-asks' : 'unknown', early ? `the container brings ${services.map((c) => c.vendor).join(' and ')} along` : 'the live page loads the container after the answer, and the question comes with the container');

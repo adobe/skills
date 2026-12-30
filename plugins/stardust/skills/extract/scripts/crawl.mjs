@@ -1101,7 +1101,8 @@ async function recordSharedSuccess(url) {
 
 // The shared consent pass (stardust/scripts/browser.mjs acceptConsent — the vendor list every
 // gate instrument uses) runs first (liveSession above); the passes below stay the fallback when it misses.
-// `watch` (--dynamics): → { asks, answer }, what on the page speaks of cookies or consent before anything of it is taken out, and the press that answered.
+// `watch` (--dynamics): → { asks, answer, looked }, what on the page speaks of cookies or consent before anything of it is taken out, the press that answered, and whether the look right
+// before that ran.
 async function dismissConsent(page, { overlays = false, watch = false } = {}) {
   const { acceptConsent } = await liveSession();
   const asks = watch ? await page.evaluate(consentTracesInPage).catch(() => []) : [];
@@ -1161,7 +1162,8 @@ async function dismissConsent(page, { overlays = false, watch = false } = {}) {
   }
   await page.waitForTimeout(300);
   const answer = watch ? await page.evaluate(lastPress).catch(() => null) : null;
-  if (watch) asks.push(...await page.evaluate(consentTracesInPage).catch(() => []));
+  const last = watch ? await page.evaluate(consentTracesInPage).catch(() => null) : null; // null: the look itself failed, that is no page without a question
+  asks.push(...(last || []));
   // assert: prune any consent container still present (don't leave it for capture).
   await page.evaluate((overlays) => {
     document.querySelectorAll('#onetrust-banner-sdk, #truste-consent-track, #usercentrics-root, [class*="cookie" i][class*="banner" i], [id*="consent" i]')
@@ -1185,7 +1187,7 @@ async function dismissConsent(page, { overlays = false, watch = false } = {}) {
       }
     }
   }, overlays);
-  return { asks, answer };
+  return { asks, answer, looked: last !== null };
 }
 
 /**
@@ -1294,7 +1296,7 @@ function scriptAddress(url) {
  * Every script the page itself asks for, in this order: who asked (the page, or the hosts of the scripts that did), and whether it was before or after the cookie
  * question was answered. A copy of the site needs both to load the customer's tags as the live page does: some wait for the answer, some bring the question along.
  * → finish(): { list: [{ src, by: [hosts], after: true | false | null }], answered: true | false, answer: { label, in: the names around the button } , asks: what speaks of cookies or consent on the
- * page (consentTracesInPage), remembered: an earlier page's answer was still known, layer, defaults: what the page told
+ * page (consentTracesInPage), looked: false when the look before anything was taken out, or the one at the end, failed, remembered: an earlier page's answer was still known, layer, defaults: what the page told
  * Google's consent mode before its container, configs: the ids it starts in Google's tag itself, data: the names of what else it told it }. A page without this protocol has none of it.
  */
 async function recordScripts(page) {
@@ -1309,13 +1311,13 @@ async function recordScripts(page) {
   return {
     // consent: what dismissConsent saw and pressed, null when nobody looked for a question
     finish: async (consent = null) => {
-      const answer = consent?.answer?.about && consent.answer.gone ? consent.answer : null; const pressed = answer?.at ?? null; const asks = [...new Map([...(consent?.asks || []), ...await page.evaluate(consentTracesInPage).catch(() => [])].map((x) => [`${x.kind} ${x.text}`, x])).values()].slice(0, 60);
+      const answer = consent?.answer?.about && consent.answer.gone ? consent.answer : null; const pressed = answer?.at ?? null; const end = await page.evaluate(consentTracesInPage).catch(() => null); const asks = [...new Map([...(consent?.asks || []), ...(end || [])].map((x) => [`${x.kind} ${x.text}`, x])).values()].slice(0, 60);
       const told = await page.evaluate(() => {
         const layer = [...document.scripts].map((e) => /googletagmanager\.com\/gt(?:m\.js|ag\/js)\?.*[?&]l=([\w$]+)/.exec(e.src)?.[1]).find(Boolean) || 'dataLayer'; const all = Array.isArray(window[layer]) ? [...window[layer]] : []; const start = all.findIndex((x) => x?.event === 'gtm.js'); const before = start < 0 ? all : all.slice(0, start);
         const plain = (x) => { try { return JSON.parse(JSON.stringify(x)); } catch { return null; } };
         return { layer, defaults: before.filter((x) => x?.[0] === 'consent' && x[1] === 'default').map((x) => plain(x[2])).filter(Boolean).slice(0, 10), configs: all.filter((x) => x?.[0] === 'config' && typeof x[1] === 'string').map((x) => [x[1], plain(x[2] || null)]).slice(0, 10), data: [...new Set(before.filter((x) => x && x.length === undefined && !x.event).flatMap((x) => Object.keys(x)))].slice(0, 20) };
       }).catch(() => ({}));
-      return { answered: pressed !== null, ...(answer && { answer: { label: answer.label, in: answer.in } }), remembered, asks, ...told, list: rows.map(({ at, ...r }) => ({ ...r, after: pressed === null ? null : at > pressed })) };
+      return { answered: pressed !== null, ...(answer && { answer: { label: answer.label, in: answer.in } }), remembered, looked: end !== null && (consent ? consent.looked : true), asks, ...told, list: rows.map(({ at, ...r }) => ({ ...r, after: pressed === null ? null : at > pressed })) };
     },
   };
 }
