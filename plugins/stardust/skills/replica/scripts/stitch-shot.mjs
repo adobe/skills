@@ -126,6 +126,7 @@
  *                         capture that becomes baseline.png): after the stitch, on the same page, its fixed layers
  *                         shown again — ../../diff/scripts/live-snapshot-capture.mjs (the DOM, the element table and
  *                         each gate probe's own live-side measurement; live-snapshot.mjs --help). No navigation.
+ *     --sheets <dir>      with --snapshot: the page's style sheets, from the answers it got for them (live-sheets.mjs)
  *     --snapshot-spec <json>  what the snapshot covers ({ contentDiff, visualDiff, chromeParity } — live-snapshot.mjs
  *                         specFor / mergeSpec); default content-diff and visual-diff at --main main, chrome-parity's
  *                         header and footer
@@ -198,6 +199,7 @@ import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
 import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
+import { saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the
@@ -279,6 +281,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     (diff/scripts/live-snapshot-capture.mjs: the DOM, the element table, each gate probe's own
                     measurement — live-snapshot.mjs --help); no navigation. A snapshot that cannot be taken is exit 1
                     (no capture record). The capture record names it: snapshot { file, capturedAt, contentHash }
+  --sheets <dir>    with --snapshot: keep the page's style sheets there, from the answers it got for them, each once per
+                    content; the capture record lists them (live-sheets.mjs)
   --snapshot-spec <json>  what it covers: { contentDiff: [{ profile, main, chrome }], visualDiff: [{ main }],
                     chromeParity: [{ regions }] } (default: --main main, chrome-parity's header and footer)
   --actions <dir>   then use everything a visitor can use on this very page, menus first, and record what each does
@@ -362,6 +366,7 @@ export function parseArgs(argv) {
     else if (a === '--check-baseline') { opts.checkBaseline = true; }
     else if (a === '--force') { opts.force = true; }
     else if (a === '--snapshot') { opts.snapshot = rest[i += 1]; if (!opts.snapshot) throw new UsageError('--snapshot needs <file>'); }
+    else if (a === '--sheets') { opts.sheets = rest[i += 1]; if (!opts.sheets) throw new UsageError('--sheets needs <dir>'); }
     else if (a === '--snapshot-spec') { try { opts.snapshotSpec = JSON.parse(rest[i += 1]); } catch (e) { throw new UsageError(`--snapshot-spec needs JSON (${e.message})`); } }
     else if (['--actions', '--menus', '--page'].includes(a)) { opts[a.slice(2)] = rest[i += 1]; if (!opts[a.slice(2)]) throw new UsageError(`${a} needs a value`); }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a}`); }
@@ -1271,7 +1276,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
     if (opts.holdTimers || opts.still || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
-    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
+    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
@@ -1545,15 +1550,17 @@ async function main(turns = null) { // turns = what the first load of a live pag
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
-    let snapshot = null;
+    let snapshot = null; let sheets = null;
     if (opts.snapshot) {
       await uncoverEmbeds(page);
       const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser), alive });
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
+      // a sheet that cannot be kept ends no freeze: page-file.mjs says which ones are missing
+      if (kept) try { sheets = saveSheets(opts.sheets, [...await kept.all(), ...(await page.evaluate(scriptedInPage)).map((css) => ({ at: 'style', css }))]); } catch (e) { console.error(`the page's style sheets are not kept: ${e.message.split('\n')[0]}`); }
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

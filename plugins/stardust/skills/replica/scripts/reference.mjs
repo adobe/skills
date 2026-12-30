@@ -93,6 +93,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, c
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SHEETS_DIR } from './live-sheets.mjs';
 
 export const HELP = `reference — freeze a page's origin reference after priming the session and measuring its noise floor
 
@@ -400,7 +401,7 @@ export function freeze(o, deps) {
   const snapAt = join(o.dir, 'ref-1.snapshot.json');
   for (const png of names) {
     // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
-    const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
+    const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec), ...(existsSync('stardust/current') ? ['--sheets', SHEETS_DIR] : [])] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
     if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
     if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? (why ? `was given up: ${why} (exit 124 — no verdict, re-run)` : `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)`) : `failed (stitch-shot exit ${code})`}` };
   }
@@ -413,7 +414,7 @@ export function freeze(o, deps) {
   const frozenAt = deps.now();
   const result = {
     writtenBy: WRITER, schema: 1, capturedAt: rec.at ?? frozenAt, url: o.url, width: o.width, vh: rec.vh ?? o.vh ?? null, height: a.height, settle: true,
-    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
+    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.sheets ? { sheets: rec.sheets } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
     primed: !!prime, prime, captures: a.captures, heights: a.heights, noiseFloor: a.noiseFloor, heightSpread: a.heightSpread, outside: a.outside,
     variable: a.variable, variableShare: a.variableShare, maskArg: a.maskArg, stable: a.stable, reason: a.reason, frozenAt,
     flags: { consent: o.consent, dismiss: o.dismiss, noDismiss: o.noDismiss, locale: o.locale, vh: o.vh, headed: o.headed, ...(holdOf(o) ? { holdTimers: holdOf(o) } : {}) }, thresholds: a.thresholds,
