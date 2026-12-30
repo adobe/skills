@@ -101,12 +101,9 @@ check('pictures whose frame has a height of its own: the rule for the hint of th
   const said = hint('steps', page(4, 75.8, 530.6)); assert.match(said, /^figure \{ [^\n]*position relative[^\n]*\} div [^\n]*padding 0 0 75\.8%[^\n]* picture [^\n]*content-visibility auto[^\n]*position absolute[^\n]*$/); assert.equal(said.split('75.8%').length, 2);
   for (const [slug, html] of [['same', page(4, 75.8, 530.6).replaceAll('700,531.4', '700,530.6').replaceAll('700x530', '7000x5306')], ['odd', page(4, 60, 530.6)], ['two', page(2, 75.8, 530.6)]]) assert.equal(hint(slug, html), '', slug);
 });
-check('the page file says which copy of a picture the live page drew, from which list, and what part of it is kept; a page without lists has no word about it', () => {
-  const list = (top) => [400, 750, 1000, ...top].map((w) => `/a?w=${w} ${w}w`).join(', '); const img = (n, over = '') => `<img src="/a${n}.jpg" alt="Loaf ${n}" nat="300x200" box="0,${n * 400},300,300"${over}>`;
-  const page = (inner) => `<html><body box="0,0,1440,3000"><main box="0,0,1440,3000">${inner}</main></body></html>`; const file = (slug, html) => { freeze(slug, html); const r = spawnSync(process.execPath, [SCRIPT, slug, '--widths', '360,768,1440'], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr); return readFileSync(join(dir, 'stardust/replica/page-files', `${slug}.md`), 'utf8'); };
-  const t = file('copies', page([1, 2].map((n) => img(n, ` srcset="${list(n === 1 ? [2400] : [2600])}" sizes="(max-width: 600px) 100vw, 500px"`)).join('') + img(3)));
-  assert.match(line(t, 'a1.jpg'), / a1\.jpg file 400w 750w = \(A\) shape 1\.5 alt "Loaf 1"/); assert.match(line(t, 'a2.jpg'), /\(A\)/, 'above 2000 px the platform has nothing'); assert.match(line(t, 'a3.jpg'), / a3\.jpg own 300x200 alt/);
-  assert.match(t, /\n## Pictures\n[^\n]+\nA: 2 pictures, 400w 750w 1000w and wider; sizes "\(max-width: 600px\) 100vw, 500px"\n/); const at = Number(/^1: lines (\d+)-/m.exec(t)?.[1] || 0); if (at) assert.equal(t.split('\n')[at - 1], '## 1');
-  assert.doesNotMatch(file('plain', page(img(1))), /list A|## Pictures| file \d/);
+check('the size of a picture\'s own file stands in the page file only where the source has one file: of a list of copies the browser says the size of the place', () => {
+  const list = [400, 750, 1000].map((w) => `/a?w=${w} ${w}w`).join(', '); const img = (n, over = '') => `<img src="/a${n}.jpg" alt="Loaf ${n}" nat="300x200" box="0,${n * 400},300,300"${over}>`;
+  freeze('copies', `<html><body box="0,0,1440,3000"><main box="0,0,1440,3000">${img(1, ` srcset="${list}" sizes="500px"`)}${img(2)}</main></body></html>`); const r = spawnSync(process.execPath, [SCRIPT, 'copies', '--widths', '360,768,1440'], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr);
+  const t = readFileSync(join(dir, 'stardust/replica/page-files/copies.md'), 'utf8'); assert.match(line(t, 'a1.jpg'), / a1\.jpg alt "Loaf 1"/); assert.match(line(t, 'a2.jpg'), / a2\.jpg own 300x200 alt/);
 });
 rmSync(dir, { recursive: true, force: true }); if (failed) { console.log(`${failed} failed`); process.exitCode = 1; }

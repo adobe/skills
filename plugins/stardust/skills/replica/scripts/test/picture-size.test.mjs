@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline */
 /** Which photos of ours came smaller than the live page's, and look it. No browser.   node test/picture-size.test.mjs */
 import assert from 'node:assert/strict';
-import { copyHint, cropHint, fileWidth, heightHint, heights, holds, isLarge, livePictures, looksSoft, offered, pictureRepairs, reckoned, tooFewPixels } from '../picture-size.mjs';
+import { copyHint, fileWidth, heightHint, heights, holds, isLarge, livePictures, looksSoft, offered, pictureRepairs, reckoned, tooFewPixels } from '../picture-size.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
 const live = (src, nat, box, alt = '') => ({ src, nat, box, alt }); const ours = (src, px, box, alt = '') => ({ src: `https://h.test/${src}?width=750`, px, box, alt });
@@ -45,11 +45,6 @@ check('a page that fails for its pixels: pictures drawn from another copy are na
   assert.equal(copyHint(l, l.map((p) => ({ ...p, px: 768 })), page, px), null); assert.equal(copyHint(l.map((p) => ({ ...p, px: 0 })), o, page, px), null); assert.equal(copyHint(l, o, { width: 1440, height: 60000 }, px), null); assert.equal(copyHint([live('/map.svg', '1200x800', at(1))], [ours('map.svg', 300, at(1))], page, px), null);
   assert.equal(copyHint([live('/big.jpg', '4000x3000', at(1))], [ours('big.jpg', 2000, at(1))], page, px), null, 'the platform has no wider one'); assert.equal(copyHint(), null);
   const few = { pass: false, pictures: { share: 0.3, area: 0.4 } }; const spot = (y) => ({ ...few, spots: [{ x: 400, y, w: 16, h: 16 }] }); assert.equal(copyHint(l, o, page, few), null, 'the difference lies elsewhere'); assert.equal(copyHint(l, o, page, { ...px, pass: true }), null); assert.equal(copyHint(l, o, page, spot(1500)), null, 'a spot beside them'); assert.match(copyHint(l, o, { width: 1440, height: 4000 }, spot(2300)), /a picture is drawn .* The first, "Step 2" at y 2200/);
-});
-check('the same place, another part of the picture: kept in view elsewhere, or cut before it is sent. Not: moved across the side that is not cut, the same part, a page that differs elsewhere', () => {
-  const px = { pass: false, pictures: { share: 0.9, area: 0.4 } }; const page = { width: 1440, height: 2000 }; const box = [100, 1000, 700, 700]; const l = { ...live('/a.jpg', '1500x1000', box, 'A'), fit: 'cover', at: '20% 50%' }; const o = { ...ours('a.jpg', 1500, box, 'A'), fit: 'cover', at: '50% 50%', shape: 1.5 };
-  assert.equal(cropHint([l], [o], page, px), 'hint: a picture shows another part of itself than on the live page. The first, "A" at y 1000: object-position 20% 50% there, 50% 50% here'); assert.equal(cropHint([{ ...l, at: '50% 20%' }], [o], page, px), null); assert.equal(cropHint([{ ...l, at: undefined }], [o], page, px), null);
-  assert.match(cropHint([{ ...l, nat: '1000x1000' }], [o], page, px), /: its file is 1 times as wide as high there, 1\.5 here: the source cuts it before it sends it$/); assert.equal(cropHint([l], [o], page, { ...px, pictures: { share: 0.3, area: 0.3 } }), null); assert.equal(cropHint(), null);
 });
 check('the copy the browser takes: the first <source> that holds, of its list the narrowest that fills the place. What cannot be worked out is not guessed', () => {
   assert.deepEqual(offered('/a?w=750 750w, /a?w=400 400w, /a 2x'), [400, 750]); assert.equal(reckoned('(max-width: 600px) 100vw, 312px', 360, 9), 360); assert.equal(reckoned('(max-width: 600px) 100vw, 312px', 1440, 9), 312); assert.equal(reckoned('(min-width: 900px) calc(50vw - 8px), 100vw', 1440, 9), null); assert.equal(reckoned('auto', 1440, 9), 9); assert.equal(reckoned(undefined, 768, 9), 768);

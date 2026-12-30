@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
  *
  * The one place for that rule: page-file.mjs says ASK FOR 2000 by it, check-once.mjs looks by it whether ours was loaded large enough, and lists what is
  * not as REPAIR (it fails no page), close-run.mjs names what is still open. And which pictures are drawn from another copy than on the live page, wider or
- * narrower, or cut at another place: hints beside the percentage of a page that fails (copyHint, cropHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
+ * narrower, or cut at another place: a hint beside the percentage of a page that fails (copyHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
  */
 export const LARGEST = 2000; // px: the widest copy the platform makes
 const widthOf = (nat) => Number(String(nat || '').split('x')[0]) || 0;
@@ -131,21 +131,6 @@ export function otherPart(p, o) {
   const [a, b] = [p.at && middle(p.at), middle(o.at)]; const k = there > box ? 0 : 1; const moved = a && b && o.fit === 'cover' && Math.abs(there / box - 1) > 0.02 && Math.abs(a[k] - b[k]) > 2;
   return { shape: Math.abs(there / here - 1) > 0.03 ? { there: r(there), here: r(here) } : null, at: moved ? { there: p.at, here: o.at } : null };
 }
-/**
- * The hint for a page that fails: pictures that fill the same place and show another part of themselves. Either another part is kept in view (`at`: known of the live page only
- * where the element says it), which counts only across the side that is cut; or the file has another shape, the source cuts it before it sends it. Not a finding. → text or null. Pure.
- */
-export function cropHint(live = [], ours = [], page = {}, compared = null) {
-  const off = [];
-  for (const [p, o] of samePhotos(live, ours).filter(([q]) => pointsAt(compared)(q))) {
-    if (p.fit !== 'cover' || Math.abs(o.box[3] - p.box[3]) > 0.03 * p.box[3]) continue; // eslint-disable-line no-continue
-    const { shape, at } = otherPart(p, o); const parts = []; if (shape) parts.push(`its file is ${shape.there} times as wide as high there, ${shape.here} here: the source cuts it before it sends it`);
-    if (at) parts.push(`object-position ${at.there} there, ${at.here} here`); if (parts.length) off.push({ p, parts });
-  }
-  if (!off.length || off.reduce((n, { p }) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null; const [{ p, parts }] = off;
-  return `hint: ${off.length === 1 ? 'a picture shows' : `${off.length} pictures show`} another part of ${off.length === 1 ? 'itself' : 'themselves'} than on the live page. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${parts.join('; ')}`;
-}
-
 /**
  * The hint for a page that fails and whose difference lies mostly in its pictures (`px.pictures`, pixel-compare.mjs --pictures) while at least half of them are not as high as on the live
  * page, by less than 2 px. The browser draws a picture on whole pixels: half a pixel more and all its edges stand elsewhere, though nothing after it moves. → text or null. Pure.
