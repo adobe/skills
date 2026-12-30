@@ -47,7 +47,7 @@ await check('exports: the front door functions, and live-session\'s names throug
 await check('openBrowser chrome: real Chrome headless, tier chrome', async () => {
   const { calls, playwright } = stubChromium();
   const b = await openBrowser({ mode: 'chrome', playwright });
-  assert.deepEqual(calls, [{ headless: true, channel: 'chrome' }]);
+  assert.deepEqual(calls, [{ headless: true, channel: 'chrome', args: [...session.DRAW_ARGS] }]);
   assert.equal(browserTier(b), 'chrome');
 });
 
@@ -55,7 +55,7 @@ await check('openBrowser chrome, Chrome missing: bundled Chromium, tier chromium
   const { calls, playwright } = stubChromium({ chromeMissing: true });
   let b; const lines = await stderrOf(async () => { b = await openBrowser({ playwright }); });
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1], { headless: true });
+  assert.deepEqual(calls[1], { headless: true, args: [...session.DRAW_ARGS] });
   assert.equal(browserTier(b), 'chromium-fallback');
   assert.equal(lines.length, 1);
   assert.match(lines[0], /WARNING: real Chrome/);
@@ -67,7 +67,7 @@ await check('openBrowser headed: window-free real Chrome with the automation-sig
   try {
     const { calls, playwright } = stubChromium();
     await openBrowser({ mode: 'headed', playwright });
-    assert.deepEqual(calls[0], { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'], ignoreDefaultArgs: ['--enable-automation'] });
+    assert.deepEqual(calls[0], { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS], ignoreDefaultArgs: ['--enable-automation'] });
   } finally {
     for (const [k, v] of [['STARDUST_STEALTH', saved.s], ['STARDUST_HEADED_WINDOW', saved.w]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
@@ -245,9 +245,9 @@ export const chromium = { launch: async (o) => {
   assert.equal(r.status, 0, r.stderr);
   const [chrome, headed, plainChrome, plain] = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
   const MERGED = '--disable-features=Foo,Bar,MacAppCodeSignClone,UnexportableKeyDeletion'; const PW = '--disable-features=Foo,Bar';
-  assert.deepEqual(chrome, { headless: true, channel: 'chrome', args: [MERGED], ignoreDefaultArgs: [PW] });
-  assert.deepEqual(headed, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: ['--enable-automation', PW] });
-  assert.deepEqual(plainChrome, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: [PW] });
+  assert.deepEqual(chrome, { headless: true, channel: 'chrome', args: [...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: [PW] });
+  assert.deepEqual(headed, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: ['--enable-automation', PW] });
+  assert.deepEqual(plainChrome, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: [PW] });
   assert.deepEqual(plain, { headless: true });
   assert.equal(r.stderr, '');
 });

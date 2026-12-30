@@ -179,7 +179,7 @@ function stubs({ heights, compares, capture = () => 0, baseline = null }) {
       if (code !== 0) return { code, why: code === 8 ? `SOURCE CHANGED: ${url} now HTTP 404` : null };
       const h = heights[n]; n += 1; sizes.set(stem(png), h);
       writeFileSync(png, `png ${stem(png)}`);
-      writeFileSync(png.replace('.png', '.capture.json'), JSON.stringify({ url, width: o.width, vh: 900, height: h, chunks: 4, fontsFailed: [], fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(o.holdTimers ? { timers: { hold: o.holdTimers, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), at: '2026-01-01T00:00:00.000Z' }));
+      writeFileSync(png.replace('.png', '.capture.json'), JSON.stringify({ url, width: o.width, vh: 900, height: h, chunks: 4, fontsFailed: [], drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(o.holdTimers ? { timers: { hold: o.holdTimers, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), at: '2026-01-01T00:00:00.000Z' }));
       return { code: 0 };
     },
     compare(a, b, { mask }) {
@@ -204,7 +204,7 @@ await check('freeze: primes, discards the prime, freezes ref-1 with a mask; stit
     assert.deepEqual(readdirSync(dir).sort(), ['baseline.json', 'baseline.png', 'ref-1.capture.json', 'ref-1.png', 'ref-2.capture.json', 'ref-2.png']);
     assert.equal(readFileSync(join(dir, 'baseline.png'), 'utf8'), 'png ref-1');
     const b = JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8'));
-    assert.deepEqual({ ...b, flags: undefined, thresholds: undefined }, { writtenBy: WRITER, schema: 1, capturedAt: '2026-01-01T00:00:00.000Z', url: 'https://x.test/', width: 1440, vh: 900, height: 3000, settle: true, chunks: 4, fontsFailed: [], fixedLayers: { capture: 'once', count: 0, late: 0 },
+    assert.deepEqual({ ...b, flags: undefined, thresholds: undefined }, { writtenBy: WRITER, schema: 1, capturedAt: '2026-01-01T00:00:00.000Z', url: 'https://x.test/', width: 1440, vh: 900, height: 3000, settle: true, chunks: 4, fontsFailed: [], drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0, late: 0 },
       primed: true, prime: { height: 4065, pct: 41.2, heightDelta: 1065 }, captures: 2, heights: [3000, 3000], noiseFloor: 2.31, heightSpread: 0, outside: 0.02, variable: [{ y: 112, h: 56, pct: 30 }], variableShare: 1.87, maskArg: '112:56', stable: true, reason: null, frozenAt: '2026-01-02T03:04:05.000Z', flags: undefined, thresholds: undefined, hint: b.hint });
     assert.deepEqual(b.flags, { consent: '#ok', dismiss: null, noDismiss: false, locale: null, vh: null, headed: false });
     assert.deepEqual(b.thresholds, { floorMax: DEFAULTS.floorMax, heightMax: DEFAULTS.heightMax, variableMax: DEFAULTS.variableMax, band: DEFAULTS.band, bandMin: DEFAULTS.bandMin, pad: DEFAULTS.pad });

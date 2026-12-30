@@ -1752,17 +1752,22 @@ const STEALTH_LAUNCH = Object.freeze({ args: Object.freeze(['--disable-blink-fea
 // is behind, no Chrome or Chromium on the Mac loads an https page. With the feature off: 0 s.
 export const CHROME_DISABLED_FEATURES = Object.freeze(['MacAppCodeSignClone', 'UnexportableKeyDeletion']);
 const DISABLE_FEATURES = '--disable-features=';
+// A visitor's Chrome draws with a graphics chip, the machine of a run mostly has none, and without one Chrome shrinks photos in another, softer way: a photo from a file much
+// wider than its place looked right there and was wrong for every visitor. With these two Chrome does the chip's work in software, the same on every machine. Every picture,
+// of the live page and of ours, is taken so; `drawn` in baseline.json says it, and a picture without it is not compared with one that has it.
+export const DRAW_ARGS = Object.freeze(['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
+export const DRAWN = 'swiftshader';
 
 /**
  * Launch options for the installed Chrome: `opts` with CHROME_DISABLED_FEATURES merged into ONE --disable-features
- * switch, after Playwright's own list (`playwrightDisabled`, the installed Playwright's, from browser.mjs) and any the
+ * switch and DRAW_ARGS added, after Playwright's own list (`playwrightDisabled`, the installed Playwright's, from browser.mjs) and any the
  * caller passed; Playwright's own switch (exact string) goes into ignoreDefaultArgs. The caller's other args and
- * ignoreDefaultArgs stay, in order. Without Playwright's list (not macOS, or it could not be read) `opts` is returned
- * as is: a guessed list could cancel Playwright's defaults. With `ignoreDefaultArgs: true` nothing is merged or ignored.
+ * ignoreDefaultArgs stay, in order. Without Playwright's list (not macOS, or it could not be read) only DRAW_ARGS are
+ * added: a guessed list could cancel Playwright's defaults. With `ignoreDefaultArgs: true` nothing is merged or ignored.
  */
 export function withInstalledChromeFlags(opts = {}, playwrightDisabled) {
-  if (!Array.isArray(playwrightDisabled)) return opts;
-  const args = opts.args ?? [];
+  const args = [...(opts.args ?? []), ...DRAW_ARGS.filter((a) => !(opts.args ?? []).includes(a))];
+  if (!Array.isArray(playwrightDisabled)) return { ...opts, args };
   const isSwitch = (a) => a.startsWith(DISABLE_FEATURES);
   const callers = args.filter(isSwitch).flatMap((a) => a.slice(DISABLE_FEATURES.length).split(',')).filter(Boolean);
   const ignoreAll = opts.ignoreDefaultArgs === true;
