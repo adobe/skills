@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { clipInventoryInPage, inPage, morePrelude } from '../../../diff/scripts/clip-probe.mjs';
 import { snapshotTableInPage } from '../../../diff/scripts/live-snapshot-capture.mjs';
 import { newContext, newPage, openBrowser } from '../../../stardust/scripts/browser.mjs';
-import { align, largestFirst, offAlike, split } from '../page-file.mjs';
+import { align, largestFirst, offAlike, oneFont, split } from '../page-file.mjs';
 
 try { await import('playwright'); } catch { console.log('skip  page-file (playwright not importable from the scripts dir)'); process.exit(0); }
 const SCRIPT = fileURLToPath(new URL('../page-file.mjs', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'page-file-'));
@@ -40,13 +40,15 @@ const quiet = (ours) => `<!doctype html><style>body{margin:0;font:16px/24px Aria
   <div class="two"><p class="${ours ? 'second' : 'first'}">Read more</p><p class="${ours ? 'first' : 'second'}">Read more</p></div><p>Bread from <a href="/oven">our oven</a>, by hand.</p>${ours ? '<img class="store" src="/small.svg" alt="From the store">' : '<svg><circle cx="60" cy="60" r="50"/></svg>'}
   <img class="photo" src="/p-300-150.bmp"${ours ? ' style="position:relative;top:2px"' : ''}><p class="push">A line that pushes</p><p>What it pushes down</p>`;
 Object.assign(PAGES, { '/quiet': quiet(false), '/quiet-ours': quiet(true) });
+// the same font under another name (names of fonts are the same in small letters), and one line in a really different one
+const fonts = (ours) => `<!doctype html><style>body{margin:0;font:16px/24px ${ours ? 'arial' : 'Arial'}}p{margin:0}.other{font-family:${ours ? 'Courier' : 'inherit'}}</style>${['The mill grinds in the morning', 'The oven is lit at four', 'The shop opens at seven'].map((t) => `<p>${t}</p>`).join('')}<p class="other">Closed on Mondays</p>`; Object.assign(PAGES, { '/fonts': fonts(false), '/fonts-ours': fonts(true) });
 let drops = 1; const server = createServer((q, r) => { const m = /^\/p-(\d+)-(\d+)\.bmp$/.exec(q.url); if (q.url === '/drops' && drops) { drops -= 1; q.socket.destroy(); return; } if (m) { r.writeHead(200, { 'content-type': 'image/bmp' }); r.end(bmp(Number(m[1]), Number(m[2]))); return; } const s = q.url === '/large.svg' ? svg(1200, 800) : q.url.startsWith('/small.svg') ? svg(200, 100) : null; r.writeHead(s || PAGES[q.url] ? 200 : 404, { 'content-type': s ? 'image/svg+xml' : 'text/html; charset=utf-8' }); r.end(s || PAGES[q.url] || 'none'); });
 await new Promise((done) => { server.listen(0, '127.0.0.1', done); }); const host = `http://127.0.0.1:${server.address().port}`;
 const run = (...a) => new Promise((done) => { const p = spawn(process.execPath, [SCRIPT, ...a, '--widths', '360,1440'], { cwd: dir }); let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out })); });
 
 const browser = await openBrowser({ mode: 'chrome' });
 try {
-  for (const slug of ['bread', 'cake', 'cards', 'signs', 'quiet']) for (const width of [360, 1440]) {
+  for (const slug of ['bread', 'cake', 'cards', 'signs', 'quiet', 'fonts']) for (const width of [360, 1440]) {
     const ctx = await newContext(browser, { viewport: { width, height: 900 } }); const p = await newPage(ctx); await p.goto(`${host}/${slug}`); const t = await p.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await p.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null))); await ctx.close();
     const to = join(dir, 'stardust/replica/gates', `all-${width}`, slug); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'live-snapshot.json'), JSON.stringify({ url: `${host}/${slug}`, width, landmarks: t.landmarks, elements: { rows: t.rows }, nodes: t.nodes, dom: t.tree, probes: { contentPresence: { textBoxes } } }));
   }
@@ -94,6 +96,11 @@ await check('an icon that ours draws in another way is not missing, one that nob
 });
 await check('what needs no repair is not said: only a photo without words that stands lower, and the line height that pushes the next text down', async () => {
   const r = await run('off', 'quiet', `${host}/quiet-ours`); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.length, 3, r.out); assert.match(l[0], /p-300-150\.bmp.*: down.* \+2 px/); assert.match(l[1], /"A line that pushes" \(p\.push\): .*size 16\/34, source 16\/24/); assert.match(l[2], /"What it pushes down" \(p\): down/);
+});
+await check('a font that only has another name is said once; one that is drawn another way is said on its text', async () => {
+  const r = await run('off', 'fonts', `${host}/fonts-ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.length, 2, r.out); assert.match(l[0], /^- font "Arial" is called "arial" here and drawn alike/); assert.match(l[1], /"Closed on Mondays" \(p\.other\): .*family Courier, source Arial/); assert.match(r.out, /^fonts: 1 texts and pictures are off;/m);
+  const row = (px, same, fact = 'family B, source A') => ({ name: 'x', facts: [fact, 'colour red'], fonts: [{ there: 'A', here: 'B', px, same }] }); const facts = (...rows) => oneFont([{ slug: 'p', rows: rows.slice(0, 1) }, { slug: 'q', rows: rows.slice(1) }]).pages.map((q) => q.rows.map((x) => x.facts.length).join('')).join(' ');
+  assert.equal(facts(row(300, true), row(300, true), row(40, null)), '1 11', 'told over all pages'); assert.equal(facts(row(300, true), row(100, true)), '2 2', 'too few lines to know'); assert.equal(facts(row(600, true), row(600, false)), '2 2', 'another font'); assert.equal(facts(row(900, true), row(60, false)), '1 2', 'the text that is not as long keeps it');
 });
 await check('a file of another shape is no fault at a width whose picture passed', async () => {
   const to = join(dir, 'stardust/replica/gates/check/pages'); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'signs.json'), JSON.stringify({ widths: { 360: { pixelPass: true }, 1440: { pixelPass: false } } })); const r = await run('off', 'signs', `${host}/signs-ours`); assert.match(r.out, /p-400-200\.bmp .*shows another part: its file is 1 times as wide as high, source 2 at 1440$/m);

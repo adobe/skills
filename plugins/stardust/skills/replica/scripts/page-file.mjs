@@ -9,7 +9,7 @@
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
  *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, then what is another copy or part of its picture, one line for all widths; of
- *          more than LINES the largest (--all: every one). Not said: what needs no repair, as another line height that moves nothing, a map's own words, a file of
+ *          more than LINES the largest (--all: every one). A font that only has another name here is said once, for all pages. Not said: what needs no repair, as another line height that moves nothing, a map's own words, a file of
  *          another shape at a width whose picture passed the last check. Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
  *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
  *          → the same of several pages in one browser: what is off alike on two or more of them comes first, once, with its pages
@@ -327,7 +327,7 @@ export function offAt(live, ours) {
       if (shape && !live.passed && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l) / 10); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
     const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`, moves(l, x));
     if (l.rows !== o.rows && l.whole === o.whole) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
-    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b) && !(kind === 'size' && a.fs === b.fs && still(l, o, i))) say(l.e, kind, `${f(b)}, source ${f(a)}`, area(l) / 2);
+    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b) && !(kind === 'size' && a.fs === b.fs && still(l, o, i))) { say(l.e, kind, `${f(b)}, source ${f(a)}`, area(l) / 2); if (kind === 'family') facts.at(-1).font = { there: a.ff, here: b.ff, px: l.r - l.l, same: l.key === o.key && l.rows === 1 && o.rows === 1 && a.fs === b.fs && a.fw === b.fw ? Math.abs((o.r - o.l) - (l.r - l.l)) <= NEAR.text : null }; }
     for (const [words, s] of l.flow) { const t = o.flow.get(words); if (t && hex(t.color) !== hex(s.color)) say(l.e, `colour of "${cut(words, 30)}"`, `${hex(t.color)}, source ${hex(s.color)}`, area(l) / 10); }
   });
   return { facts, extra, split, pairs: pairs.length };
@@ -355,9 +355,9 @@ export function offLines(rows, all = true) {
 export function offList(live, ours) {
   const units = unite(live.map((x) => x.side)); const unitOf = live.map(() => new Map()); units.forEach((u, n) => { u.n = n; u.at.forEach((e, k) => { if (e) unitOf[k].set(e, u); }); });
   const found = new Map(); const extra = new Map(); const split = new Set(); const sizes = new Map(); const compared = []; const at = (m, k, w) => m.set(k, [...(m.get(k) || []), w]);
-  live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map() }); const { kinds } = found.get(u); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); const s = sizes.get(u) || sizes.set(u, new Map()).get(u); s.set(f.kind, (s.get(f.kind) || 0) + f.size); } for (const { name: n, size } of r.extra) { at(extra, n, w); sizes.set(n, (sizes.get(n) || 0) + size); } });
+  live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map(), fonts: [] }); const { kinds, fonts } = found.get(u); if (f.font) fonts.push(f.font); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); const s = sizes.get(u) || sizes.set(u, new Map()).get(u); s.set(f.kind, (s.get(f.kind) || 0) + f.size); } for (const { name: n, size } of r.extra) { at(extra, n, w); sizes.set(n, (sizes.get(n) || 0) + size); } });
   const every = (ws) => (ws.length === live.length ? '' : ` at ${ws.join(' ')}`);
-  const rows = [...found].sort(([a], [b]) => a.n - b.n).map(([u, { e, name, kinds }]) => ({ name, sel: e.sel, sizes: [...kinds.keys()].map((kind) => sizes.get(u).get(kind)), facts: [...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`) }));
+  const rows = [...found].sort(([a], [b]) => a.n - b.n).map(([u, { e, name, kinds, fonts }]) => ({ name, sel: e.sel, ...(fonts.length ? { fonts } : {}), sizes: [...kinds.keys()].map((kind) => sizes.get(u).get(kind)), facts: [...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`) }));
   for (const [n, ws] of extra) rows.push({ name: n, facts: [`only in ours${every(ws)}`], sizes: [sizes.get(n)] });
   // a line does not break at a hard space; one at the end of a text is said only where that text has another number of lines here
   if (live[0]?.side.dom && ours[0]?.side.dom) {
@@ -366,6 +366,19 @@ export function offList(live, ours) {
     for (const here of [false, true]) { const l = [...new Set(apart.filter((x) => x.here === here).map((x) => `"${x.says}"`))]; if (l.length) rows.push({ name: `${l.slice(0, SPACES).join(', ')}${l.length > SPACES ? ` and ${l.length - SPACES} more` : ''}`, facts: [`${l.length} hard space${l.length > 1 ? 's' : ''} (&nbsp;) ${here ? 'too much' : 'missing'}`], sizes: [24 * live[0].side.width * l.length] }); }
   }
   return { lines: offLines(rows).map((x) => x.line), rows, compared, split: [...split] };
+}
+const FONT_PX = 500; const FONT_SHARE = 0.9; // so many px of lines, and that share of them, are as long in ours: one font under two names
+/**
+ * The source's font files under another name: every text would say it. Told by how long its lines are drawn, over all pages: → { names: one line per font, pages: the same without those facts }.
+ * A text whose own line is not as long keeps its fact, and so does every text of a font that is really another one. Pure.
+ */
+export function oneFont(pages) {
+  const by = new Map(); const fontKey = (f) => `${f.there}|${f.here}`; for (const f of pages.flatMap(({ rows }) => rows.flatMap((x) => x.fonts || []))) { if (f.same === null) continue; const v = by.get(fontKey(f)) || by.set(fontKey(f), { ...f, all: 0, alike: 0 }).get(fontKey(f)); v.all += f.px; if (f.same) v.alike += f.px; }
+  const same = new Map([...by].filter(([, v]) => v.alike >= FONT_PX && v.alike >= FONT_SHARE * v.all)); if (!same.size) return { names: [], pages }; const told = (x) => x.fonts?.every((f) => f.same !== false && same.has(fontKey(f)));
+  return {
+    names: [...same.values()].sort((a, b) => b.alike - a.alike).map(({ there, here }) => `font "${there}" is called "${here}" here and drawn alike: no text is off for it. A font file of the source keeps the source's name, letter for letter`),
+    pages: pages.map((q) => { const rows = q.rows.map((x) => { if (!told(x)) return x; const own = x.facts.map((f) => !/^family /.test(f)); return { ...x, facts: x.facts.filter((_, i) => own[i]), ...(x.sizes ? { sizes: x.sizes.filter((_, i) => own[i]) } : {}) }; }).filter((x) => x.facts.length); return { ...q, rows, ...(q.lines ? { lines: offLines(rows).map((x) => x.line) } : {}) }; }),
+  };
 }
 /**
  * Several pages, [{ slug, rows }] → { alike: what is off in the same way on two or more of them, one line per finding, the largest first, pages: [{ slug, rows }] with the rest }.
@@ -486,10 +499,11 @@ async function main(argv) {
   if (names[0] === 'off') {
     const slugs = names.slice(1, -1); const to = names.length > 2 ? names.at(-1) : ''; if (!slugs.length || !/^https?:/.test(to)) return usage('off needs <slug> <url of our page>, or several slugs and our host'); const several = slugs.length > 1; if (several && new URL(to).pathname !== '/') return usage(`off of several pages needs our host alone, not ${to}: each page's path is the source's`);
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
-    const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); const results = [];
+    const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); let results = []; let fonts = [];
     await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
-    const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = results.some((x) => x.rows.length);
+    ({ names: fonts, pages: results } = oneFont(results)); const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = fonts.length > 0 || results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
+    if (fonts.length) console.log(`${several ? '\n' : ''}${fonts.map((l) => `- ${l}`).join('\n')}`);
     if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
     for (const [n, x] of results.entries()) {
       if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const found = offLines(pages[n].rows, all); const own = (all || found.length <= LINES ? [...found.filter((y) => !y.copy), ...found.filter((y) => y.copy)] : largestFirst(found, LINES)).map((y) => y.line); const { lines, compared, split } = x;
