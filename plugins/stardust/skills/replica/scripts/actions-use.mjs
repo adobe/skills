@@ -83,9 +83,11 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
  * everything else; for those the time does not reach then, the three speak, where all three did the same. What chooses among others, leads away or steps is none (`made`, actions-in-page.mjs). → [[controls]]. Pure.
  */
 export function kindsOf(list) {
-  const by = new Map(); const days = daysOf(list); for (const c of list) { if (!c.made || days.has(c) || c.at !== 'page' || c.href || c.to || c.foreign || c.off || barred(c) || isDot(c) || isArrow(c) || [NEXT, MORE, CLOSE, BACK].some((r) => r.test(nameOf(c)))) continue; const k = `${c.kind} ${c.made} ${Math.round(c.w / 4)} ${words(c.text)}`; by.set(k, [...(by.get(k) || []), c]); }
+  const by = new Map(); const days = daysOf(list); for (const c of list) { const k = !days.has(c) && kindOf(c); if (k) by.set(k, [...(by.get(k) || []), c]); }
   return [...by.values()].filter((l) => l.length >= KIND_FROM);
 }
+/** How it is made and how wide it is, as one word; null for what is never one of a kind. */
+const kindOf = (c) => (!c.made || c.at !== 'page' || c.href || c.to || c.foreign || c.off || barred(c) || isDot(c) || isArrow(c) || [NEXT, MORE, CLOSE, BACK].some((r) => r.test(nameOf(c))) ? null : `${c.kind} ${c.made} ${Math.round(c.w / 4)} ${words(c.text)}`);
 const KIND_FROM = 8; const KIND_USED = 3; const KIND_TRIES = 6; const words = (t) => (/[\p{L}\p{N}]/u.test(t || '') ? 'words' : 'none');
 /** What a control did, as a sort: two of a kind have to do the same. null = nobody can tell, or it takes away what stands there, as a filter does. A pin or a card may take the place of the one before; a single word that does is a tab. Pure. */
 export function sortOfUse(c) {
@@ -93,13 +95,13 @@ export function sortOfUse(c) {
   if (d.appeared.length) return gone && words(c.text) === 'words' && !/[(,]/.test(c.made || '') ? null : `shows${end}`; if (gone) return null; return d.goes ? 'leads away' : d.media.length ? 'plays' : 'moves';
 }
 /**
- * Did those of a kind that were used all do the same? Three or more have to say so. One in which the time ran out is not among the three: what stands in it was not seen. What it did itself was, and
+ * Did those of a kind that were used all do the same? Three or more have to say so. One in which the time ran out is not among the three: what stands in it was not seen (a pin of the page's own map, `ofPage`, does not stand in it). What it did itself was, and
  * another sort there is a difference as with any other. Whether a card stays open is known only where closing it was tried (`closed`): the others say nothing about it, one that closes beside one
  * that stays is a difference. Pure.
  */
 export function didTheSame(of) {
   const l = of.filter((c) => c.did); const sorts = l.map((c) => sortOfUse({ ...c, closed: undefined, inside: undefined })); const ends = new Set(l.map((c) => c.closed).filter((x) => x !== undefined));
-  return l.filter((c) => !c.inside?.some((x) => x.unused === UNUSED.time)).length >= KIND_USED && sorts[0] !== null && sorts.every((s) => s === sorts[0]) && ends.size < 2;
+  return l.filter((c) => !c.inside?.some((x) => x.unused === UNUSED.time && !x.ofPage)).length >= KIND_USED && sorts[0] !== null && sorts.every((s) => s === sorts[0]) && ends.size < 2;
 }
 /**
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
@@ -331,6 +333,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a language is chosen after everything else, and the first one that leaves the page tells for the others. Of a calendar two days are used that can be chosen, and none in what a day has opened: there it is the same calendar
   const leaves = []; const leaver = (c, path = []) => (c.href || c.off ? null : leavers.find((x) => x.way === wayOf(path, c)) || null); const passes = (c, list, path = []) => { if (missing) { c.step = stepOf(c, list); const at = [...path, c].map((x) => x.step).join('\n'); return !missing.some((m) => m === at || m.startsWith(`${at}\n`) || at.startsWith(`${m}\n`)); } const way = wayOf(path, c); return only && !only.way.startsWith(`${way} › `) && !(way === only.way && nthOf(c, list, path) === only.nth); }; const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
+  // the kinds of the page (kindsOf), and those of them the live page left inside something that was opened, by the way there
+  const kinds = []; const leftInside = new Set(); const walkLeft = (l, path) => l.forEach((c) => { if (path.length && c.unused === UNUSED.kind) leftInside.add(wayOf(path, c)); walkLeft(c.inside || [], [...path, c]); }); walkLeft(live, []);
   /** Is nothing left of what the first control of this path had opened? */
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
@@ -355,7 +359,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
     };
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
-      out.push(c); if (passes(c, found, path)) { c.unused = UNUSED.left; continue; } c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
+      out.push(c); if (passes(c, found, path)) { c.unused = UNUSED.left; continue; } c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c);
+      // one of a kind the page has as well: a map draws its pins anew when it moves, and a list shows more entries. It is one of them, and no part of what was opened
+      const of = !c.unused && !isTongue(c) && !leaver(c, path) && (!tries || live.length) ? kinds.find((l) => kindOf(l[0]) === kindOf(c)) : null; if (of && leftInside.has(wayOf(path, c))) { c.unused = UNUSED.kind; continue; }
+      if (of) { c.ofPage = true; const enough = !tries && of.filter((x) => x.did && !x.did.none).length >= KIND_USED; of.push(c); if (enough) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; } }
+      if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
       if (!c.unused && (isTongue(c) || leaver(c, path))) { c.unused = LATER; leaves.push({ c, path, known: leaver(c, path), use: () => useIn(c) }); continue; }
       if (!c.unused && mouse && c.kind === 'plain' && leads.has(c.among)) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; }
       if (!c.unused) await useIn(c);
@@ -401,8 +409,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const late = (c) => (CLOSE.test(nameOf(c)) ? 2 : MORE.test(c.text) ? 1 : 0); const forward = (c) => Number(NEXT.test(c.says) && !c.off);
   const days = daysOf(all); const taken = { n: 0 };
   // of a kind three are used at their place, the others come after everything else. What the live page left to such three is not used here either
-  const kinds = []; const rest3 = new Set(); const theirs = () => { const { got } = pairs(live, all); return new Set([...got].filter(([i]) => live[i].unused === UNUSED.kind).map(([, j]) => all[j])); }; let leave3 = live.length ? theirs() : new Set();
-  const sortOut = (l) => { if (!only) for (const of of kindsOf(l)) { kinds.push(of); of.slice(2, -1).forEach((c) => rest3.add(c)); } }; sortOut(all); const aside3 = (c) => { if (!leave3.has(c)) return rest3.has(c); rest3.delete(c); tried.push(c); c.unused = UNUSED.kind; return true; };
+  const rest3 = new Set(); const theirs = () => { const { got } = pairs(live, all); return new Set([...got].filter(([i]) => live[i].unused === UNUSED.kind).map(([, j]) => all[j])); }; let leave3 = live.length ? theirs() : new Set();
+  const sortOut = (l) => { if (only) return; const more = l.filter((c) => { const of = kindOf(c) && kinds.find((x) => kindOf(x[0]) === kindOf(c)); if (!of) return true; of.push(c); rest3.add(c); return false; }); for (const of of kindsOf(more)) { kinds.push(of); of.slice(2, -1).forEach((c) => rest3.add(c)); } }; sortOut(all); const aside3 = (c) => { if (!leave3.has(c)) return rest3.has(c); rest3.delete(c); tried.push(c); c.unused = UNUSED.kind; return true; };
   for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (passes(c, all)) { tried.push(c); c.unused = UNUSED.left; continue; } if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; continue; } if (aside3(c)) continue; await useOne(c); if (c.did && !c.did.none && !c.closed && !(c.did.goes && !c.did.appeared.length)) clean = false; idle = c.did && clean && !quit ? rest : null; }
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
@@ -471,7 +479,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, day, step, among, made, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, day, step, among, made, ofPage, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */

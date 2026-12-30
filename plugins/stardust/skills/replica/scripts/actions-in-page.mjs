@@ -325,7 +325,7 @@ export function installActions() {
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
         foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), ...(facts ? { facts } : {}), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
-        ...(!news && /^(button|plain|hover)$/.test(kind) && !chooses(e) ? { made: madeOf(e) } : {}),
+        ...(/^(button|plain|hover)$/.test(kind) && !chooses(e) ? { made: madeOf(e) } : {}),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
       }];
