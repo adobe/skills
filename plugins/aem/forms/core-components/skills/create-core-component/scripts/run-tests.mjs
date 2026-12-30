@@ -8,7 +8,7 @@
  *
  * Exit codes: 0 = everything that ran passed, 1 = a test failed, 2 = usage, 3 = nothing could run.
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -76,4 +76,4 @@ export function main(argv) {
   return results.some((r) => r.status === 'pass') ? 0 : 3;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));

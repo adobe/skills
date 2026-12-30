@@ -10,7 +10,7 @@
  *
  * Exit codes: 0 = no errors (warnings allowed), 1 = errors found, 2 = usage error.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths, text, pascalName } from './lib/repo-helpers.mjs';
@@ -123,4 +123,4 @@ export function main(argv) {
   return result.failed.length ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));

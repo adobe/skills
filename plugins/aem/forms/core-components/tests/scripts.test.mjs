@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -90,6 +90,18 @@ test('find-sibling prints the tree and the registries; exits 2 without a name or
     assert.equal(cli('find-sibling.mjs').status, 2);
     assert.equal(cli('find-sibling.mjs', 'rating', '--root', root, '--sibling', 'nope').status, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('every CLI still runs when the skill is reached through a symlink', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sym-'));
+  try {
+    symlinkSync(join(SCRIPTS, '..'), join(dir, 'skill'));
+    for (const s of ['find-sibling.mjs', 'scaffold-component.mjs', 'validate-component.mjs', 'run-tests.mjs']) {
+      const out = spawnSync('node', [join(dir, 'skill/scripts', s)], { encoding: 'utf8' });
+      assert.equal(out.status, 2, `${s} printed nothing or exited ${out.status}`);
+      assert.match(out.stdout + out.stderr, /usage/i, s);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('run-tests exits 2 without a name and reports Cypress as not run', () => {

@@ -12,7 +12,7 @@
  *
  * Exit codes: 0 = ok, 2 = usage / no sibling.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths, text, escapeRe, RUNTIME_ALL, FORMS_CONSTANTS_JS, EXAMPLE_LIBRARY } from './lib/repo-helpers.mjs';
@@ -105,4 +105,4 @@ export function main(argv) {
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
