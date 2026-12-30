@@ -1073,10 +1073,10 @@ export function boxesInPage() {
   };
   add(String(document.documentElement.scrollHeight)); if (document.body) walk(document.body, false); return h;
 }
-/** Runs IN THE PAGE: what it is still to do by itself until the moment `until`, or null. `quiet` = for how long nothing happened: a chain of short timers counts until that is 3 s. */
-export function busyInPage({ until, quiet, chainMs = 3000 }) {
+/** Runs IN THE PAGE: what it is still to do by itself in the next `left` ms, or null: no moment of ours, for the page can have another clock (--clock). `quiet` = for how long nothing happened: a chain of short timers counts until that is 3 s. */
+export function busyInPage({ left, quiet, chainMs = 3000 }) {
   const st = window.__sdStill; if (!st) return 'not watched'; if (document.readyState !== 'complete') return 'loading';
-  const next = [...st.timers].filter(([id]) => st.due.get(id) <= until).map(([, ms]) => ms); if (next.length) return `a timer of ${Math.max(...next)} ms is to fire`;
+  const next = [...st.timers].filter(([id]) => st.due.get(id) - Date.now() <= left).map(([, ms]) => ms); if (next.length) return `a timer of ${Math.max(...next)} ms is to fire`;
   if (st.again.size && quiet < chainMs) return 'a chain of short timers'; if (document.fonts.status !== 'loaded') return 'a font is loading';
   return [document, ...st.roots].flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)) ? 'something moves' : null;
 }
@@ -1092,7 +1092,7 @@ export async function untilCalm(page, net, { lookFrom, first, last, look, enough
     const looked = Date.now() >= lookFrom; if (looked) { const from = Date.now(); if (await look()) is = null; spent += Date.now() - from; if (enough()) return { by: 'closed', at: Date.now(), since: Date.now(), why, held, spent }; }
     const now = await page.evaluate(boxesInPage).catch(() => null); if (now === null || now !== is) { is = now; since = Date.now(); }
     const quiet = Math.min(Date.now() - since, net.since());
-    const busy = net.open() ? `a request is open (${net.oldest()})` : await page.evaluate(busyInPage, { until: last + spent, quiet }).catch(() => 'it navigates') || (quiet < calm ? (net.since() < Date.now() - since ? 'a request just ended' : 'it changed a moment ago') : null);
+    const busy = net.open() ? `a request is open (${net.oldest()})` : await page.evaluate(busyInPage, { left: last + spent - Date.now(), quiet }).catch(() => 'it navigates') || (quiet < calm ? (net.since() < Date.now() - since ? 'a request just ended' : 'it changed a moment ago') : null);
     const at = Date.now(); if (busy) { why = busy; held[busy] = at; }
     if (!busy && looked && at >= first) return { by: 'still', at, since, why, held, spent };
     if (at >= last + spent) return { by: 'latest', at, since, why, held, spent };
