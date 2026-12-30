@@ -124,7 +124,7 @@ if (!CONTRACTS) {
   console.error('da-media-upload: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { daTokenSource, readDaToken, jwtExpiry, pictureFault } = await import(CONTRACTS.href);
+const { daTokenSource, readDaToken, jwtExpiry, liveStopped, pictureFault } = await import(CONTRACTS.href);
 // deploy-batch and the tests take the expiry decode from here, as before it moved to lib/da-token.mjs.
 export { jwtExpiry };
 
@@ -315,6 +315,7 @@ async function withRetries(doFetch, { retries, backoffMs, retryStatuses = RETRYA
 async function fetchSource(url, opts) {
   let referer = '';
   try { referer = new URL(url).origin + '/'; } catch { return { kind: 'bad-url' }; }
+  if (liveStopped(url)) return { kind: 'bot-wall', status: 'none: not asked, the site answered with a block page' };
   const { res, status, err } = await withRetries(() => fetch(url, { headers: { 'user-agent': SOURCE_UA, referer, accept: opts.video ? 'video/mp4,video/*,*/*;q=0.8' : 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, redirect: 'follow' }), opts);
   if (status === 0) return { kind: 'network', why: err };
   if (status === 401 || status === 403) { await drain(res); return { kind: 'bot-wall', status }; }

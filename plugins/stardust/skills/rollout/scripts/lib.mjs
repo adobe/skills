@@ -21,6 +21,7 @@ export const {
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
 export const { pictureFault } = C;
+export const { liveStopped, refuseStopped } = C;
 export const { eachOnce } = C;
 
 /**

@@ -24,6 +24,8 @@ const { CHROME_IDS } = C;
 export const { CODED, loadSibling, CLASS_NAMES, TAXONOMY, deliveredUrl, redirectKey } = C;
 /** A path that is itself a URL (lib/same-page.mjs pathIsUrl): spec-inventory leaves it out. */
 export const { pathIsUrl } = C;
+/** A site that answered with a block page is not asked again (lib/live-stop.mjs). */
+export const { liveStopped, refuseStopped } = C;
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 

@@ -615,8 +615,10 @@ rather than erroring.
     exits **3** with a `BotChallengeError` naming the URL and the marker. A **2xx
     denial page** (a vendor wall answering 200, so no header classifies it)
     fails the same way: `gotoLive` reads the page after the settle
-    (`pageDenial` owns what counts), and stitch-shot reads it again after its
-    dismissal sweeps. The escalation ladder: default (real Chrome, its own
+    (`pageDenial` owns what counts), and stitch-shot reads it again before and
+    after its dismissal sweeps. A page that is nothing but a **CAPTCHA** ends all
+    loads of that site for the run, in every process (`STOPPED: …`, one line): no
+    `--headed`, no other way in, tell the user. The escalation ladder: default (real Chrome, its own
     identity + standard headers, paced) → `--headed` (live-session.mjs header) → if STILL
     blocked, the site needs crawl.mjs-class capture and **the gate must
     not silently degrade**: record the breakpoint as gate-blocked in the

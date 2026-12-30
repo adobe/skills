@@ -16,12 +16,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { arg, flag, helpAndExit, isMain, list, loadConfig, loadSibling, log, parseHTML, pool, readJSONL, writeJSON } from './lib.mjs';
+import { arg, flag, helpAndExit, isMain, list, loadConfig, loadSibling, log, parseHTML, pool, readJSONL, refuseStopped, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
 const UA = 'Mozilla/5.0 (Macintosh) stardust-spec/1.0';
-const get = async (u) => { const r = await fetch(u, { headers: { 'user-agent': UA } }); return r.ok ? r.text() : ''; };
+const get = async (u) => { refuseStopped(u); const r = await fetch(u, { headers: { 'user-agent': UA } }); return r.ok ? r.text() : ''; };
 
 /** Balanced {...} starting at index i. Pure. */
 const block = (s, i) => { let d = 0; for (let j = i; j < s.length; j += 1) { if (s[j] === '{') d += 1; else if (s[j] === '}') { d -= 1; if (d === 0) return s.slice(i, j + 1); } } return s.slice(i); };
@@ -164,7 +164,7 @@ async function sources() {
 async function main() {
   const { origin, home, out, sigs } = await sources(); mkdirSync(out, { recursive: true });
   // headers
-  const h = await fetch(home, { headers: { 'user-agent': UA }, redirect: 'follow' });
+  refuseStopped(home); const h = await fetch(home, { headers: { 'user-agent': UA }, redirect: 'follow' });
   const headers = Object.fromEntries([...h.headers.entries()].filter(([k]) => /^(server|via|x-|content-security-policy|strict-transport|permissions-policy|referrer-policy|cache-control|x-frame)/i.test(k) && !/^x-amz-cf-id|^x-request-id/i.test(k)));
   const csp = headers['content-security-policy'] || '';
   writeJSON(join(out, 'headers.json'), headers);

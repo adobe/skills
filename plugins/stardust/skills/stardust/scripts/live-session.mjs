@@ -32,7 +32,9 @@
  *
  * Fail-loud contract: a challenge / edge block (header signature, CloudFront /
  * AWS WAF included) or a 2xx DENIAL page (pageDenial / denialMarker own the
- * rule) throws BotChallengeError — never measured as the source. With
+ * rule) throws BotChallengeError — never measured as the source. A page that
+ * is nothing but a CAPTCHA (captchaMarker) is refused before anything on it is
+ * pressed, and ends all loads of that site for the run (lib/live-stop.mjs). With
  * `expectUrl`, a navigation that lands on another page (lib/same-page.mjs
  * landedOn) throws LiveRedirectError; isSourceChange names the errors that
  * mean the source changed (exit SOURCE_CHANGED_EXIT in every instrument). Overlays:
@@ -75,6 +77,9 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { landedOn } from './lib/same-page.mjs';
+import { liveStopped, refuseStopped, stopLive, stoppedError } from './lib/live-stop.mjs';
+
+export { liveStopped, stoppedLine } from './lib/live-stop.mjs';
 
 // ---- shared throttle and browser state -----------------------------------------------------------------------------
 export const LIVE_PACE_MS_DEFAULT = 1000;
@@ -646,6 +651,7 @@ export const liveResponseSignalRecorded = (response) => Boolean(response && (rec
 
 /** Run one live navigation under the shared per-host pace and in-flight lease. */
 export async function runLiveNavigation(page, url, navigate, options = {}) {
+  if (isLiveHttpUrl(url)) refuseStopped(url, { headed: true }); // a stop that is not final is gotoLive's and the crawler's own: they know their tier
   meetHost(page, url, options);
   const lease = await acquireLiveNavigation(page, url, options);
   try {
@@ -1270,6 +1276,9 @@ export const DENIAL_SIGNATURES = Object.freeze([
   denialSignature('system-down', '"System Down"', ['system down']),
 ]);
 
+// These let a real browser through after some seconds, without an answer: no CAPTCHA, even while a frame of the vendor shows.
+const PASSES_BY_ITSELF = new Set(['just-a-moment', 'one-moment', 'request-verified']);
+
 // The generic rule's heading (matched against the normalised heading): the words a block / error / bot-check
 // page leads with. captcha is unbounded (recaptcha, hcaptcha); the rest are whole words.
 export const DENIAL_ERROR_HEADING = /\b(?:errors?|denied|forbidden|blocked|unavailable|sorry|can't|cannot|unable|went wrong|not found|rejected|robots?|are you (?:a )?human|verify you are|security check|system down)\b|captcha/i;
@@ -1288,7 +1297,9 @@ export function normalizeDenialText(s) {
 /**
  * page.evaluate(denialProbeInPage) → { title, text, bytes, headings, frames }: the title; the body's visible text,
  * whitespace-collapsed, first 32768 chars; `bytes` = UTF-8 length of the FULL collapsed text; the collapsed texts
- * of the displayed headings (h1–h6, [role=heading]; display, visibility and a ≥ 1×1 box), ≤ 10; iframe srcs, ≤ 10.
+ * of the displayed headings (h1–h6, [role=heading]; display, visibility and a ≥ 1×1 box), ≤ 10; iframe srcs, ≤ 10;
+ * `captcha`, on a page with little text (null on any other) = what captchaMarker reads: { says: the names and addresses of the
+ * displayed pictures, frames, fields and buttons, fields: the types of the fields to fill in, links: links to other pages, frames }.
  * A capture-only stylesheet, when supplied, is disabled for this synchronous read and restored before returning.
  * Self-contained: playwright serialises it.
  */
@@ -1307,7 +1318,19 @@ export function denialProbeInPage(captureStyle = null) {
       if (cs.display !== 'none' && cs.visibility !== 'hidden' && r.width >= 1 && r.height >= 1) headings.push(collapse(el.innerText));
     }
     const frames = [...document.querySelectorAll('iframe[src]')].slice(0, 10).map((f) => f.src || f.getAttribute('src'));
-    return { title: document.title, text: full.slice(0, 32768), bytes: new TextEncoder().encode(full).length, headings, frames };
+    const bytes = new TextEncoder().encode(full).length;
+    let captcha = null;
+    if (bytes < 2048) { // a full page is none: its elements are not gone through
+      const seen = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width >= 2 && r.height >= 2 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+      const badge = '.grecaptcha-badge, .grecaptcha-badge *'; // the note of a CAPTCHA that asks nothing
+      const all = (sel) => [...document.querySelectorAll(sel)].filter((el) => !el.matches(badge) && seen(el));
+      const says = all('img, svg, canvas, iframe, input, button, audio, a, label, [class*="captcha" i], [id*="captcha" i]').slice(0, 200)
+        .map((el) => ['alt', 'aria-label', 'title', 'placeholder', 'name', 'id', 'class', 'data-src', 'src', 'href'].map((n) => (el.getAttribute(n) || '').slice(0, 300)).filter((v) => v && !v.startsWith('data:')).join(' ')).filter(Boolean);
+      const fields = all('input, select, textarea').map((el) => (el.localName === 'input' ? el.type : el.localName)).filter((t) => !/^(submit|button|image|reset|checkbox|radio|hidden)$/.test(t));
+      const links = all('a[href]').filter((a) => /^https?:$/.test(a.protocol) && a.pathname !== location.pathname && !/captcha/i.test(a.href + a.textContent)).length;
+      captcha = { says, fields, links, frames: all('iframe[src]').map((f) => f.src).filter((x) => !/[?&]size=invisible/.test(x)) };
+    }
+    return { title: document.title, text: full.slice(0, 32768), bytes, headings, frames, captcha };
   } finally {
     if (captureStyle) captureStyle.disabled = wasDisabled;
   }
@@ -1340,7 +1363,7 @@ function denialVerdict(probe) {
     const hit = sig.all.length >= 2
       ? sig.all.every((el) => has(`${title} ${text}`, el))
       : small && (has(title, sig.all[0]) || has(text, sig.all[0]) || frames.some((f) => has(f, sig.all[0])));
-    if (hit) return { marker: `denial page — ${sig.label}`, errorHeading: null };
+    if (hit) return { marker: `denial page — ${sig.label}`, errorHeading: null, passes: PASSES_BY_ITSELF.has(sig.id) };
   }
   if (small && probe.headings.length === 1) {
     const heading = String(probe.headings[0] ?? '').replace(/\s+/g, ' ').trim();
@@ -1351,6 +1374,35 @@ function denialVerdict(probe) {
     if (DENIAL_ERROR_HEADING.test(title) && DENIAL_REFERENCE_ID.test(text)) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
   }
   return null;
+}
+
+// ---- a page that is nothing but a CAPTCHA ------------------------------------------------------------
+// Whatever vendor serves it, and under any status. By its kind: hardly any text, headings or links, nothing to fill in but the
+// answer, and a CAPTCHA's own words or its frame in view. A page of the site with a small CAPTCHA in a form has more to it.
+const CAPTCHA_LINKS_MAX = 8;
+// A site's own sentence about an invisible CAPTCHA, on any small page with a form.
+const CAPTCHA_NOTICE = /(?:this (?:site|form|page) is )?protected by (?:google )?h?(?:re)?captcha|h?(?:re)?captcha (?:privacy|terms)[^.]*/g;
+const CAPTCHA_FRAME = /\/recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)|hcaptcha\.com\/|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com|geetest\.com|\bcaptcha\b/i;
+const CAPTCHA_WORDS = new RegExp([
+  'captcha', 'press & hold', '^client challenge$', '\\b(?:characters|letters|digits|numbers|symbols|text|words?|code)\\b.{0,20}\\b(?:you see|(?:seen|shown|displayed|appear\\w*) (?:in|on|above|below))\\b',
+  "\\bnot an? (?:ro)?bot\\b", '\\b(?:you are|you\'re|are you) (?:an? )?(?:real |actual )?(?:human|(?:ro)?bot|person)\\b', '\\bhuman verification\\b', '\\b(?:checking|verifying) your browser\\b', '\\bslide to verify\\b',
+  '\\bkein robot', '\\bpas un robot', '\\bno soy un robot', '\\bnon sono un robot', '\\bgeen robot', '\\bnejsem robot', '\\bnão sou um rob', '\\bnie jestem robot', '\\bzeichen\\b.{0,20}\\bbild(?:es)?\\b', '\\bcaractères\\b.{0,30}\\bimage\\b',
+].join('|'));
+// Words a page of the site may use as well: they count where there is next to nothing else.
+const CAPTCHA_WORDS_BARE = /\bsecurity (?:check|verification|challenge)\b|\bunusual (?:traffic|activity)\b|\bautomated (?:access|requests|queries|traffic)\b|\bsicherheits(?:überprüfung|prüfung|abfrage)\b|\bvérification de sécurité\b|\bcomprobación de seguridad\b/;
+/**
+ * The marker of a denialProbeInPage probe that is nothing but a CAPTCHA, or null (pure; null for a probe without `captcha`):
+ * 'CAPTCHA page — <bytes> B of text, <n> link(s), "<its words>"' | '…, the challenge frame of <host>'.
+ */
+export function captchaMarker(probe) {
+  const c = probe?.captcha;
+  if (!c || !Array.isArray(c.says) || !Array.isArray(c.fields) || !Array.isArray(c.frames) || !(probe.bytes < DENIAL_TEXT_MAX_BYTES)) return null;
+  if ((probe.headings || []).length > 2 || c.links > CAPTCHA_LINKS_MAX || c.fields.length > 1 || c.fields.some((t) => /^(?:email|password|tel|search|date|file|select|textarea)$/.test(t))) return null;
+  const is = (why) => `CAPTCHA page — ${probe.bytes} B of text, ${c.links} link(s), ${why}`;
+  const frame = c.frames.find((f) => CAPTCHA_FRAME.test(f)); if (frame) { let host = 'its own'; try { host = new URL(frame).host; } catch { /* no address */ } return is(`the challenge frame of ${host}`); }
+  const words = [probe.title, probe.text, ...c.says].map((t) => normalizeDenialText(t).replace(CAPTCHA_NOTICE, ' '));
+  const about = (re) => { for (const t of words) { const m = re.exec(t); if (m) return is(`"${t.slice(Math.max(0, m.index - 30), m.index + 60).trim()}"`); } return null; };
+  return about(CAPTCHA_WORDS) || (probe.bytes < 800 && c.links <= 3 ? about(CAPTCHA_WORDS_BARE) : null);
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -1381,6 +1433,7 @@ export function withDeadline(promise, ms, label = 'step') {
  * evaluate error (a navigation under the probe). A failed read is retried once after 500 ms; failing twice →
  * { marker: null, skipped: '<first line of the error>' } — the caller says the check was skipped, it never
  * silently passes. `captureStyle` is an optional Playwright element handle for a capture-only stylesheet.
+ * `captcha` (only when true) = the page is nothing but a CAPTCHA (captchaMarker): never solved, reloaded or measured.
  * `errorHeading` (only when set) = the heading (or, with none, the title) the generic rule fired on: no vendor signature matched.
  */
 export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle = null } = {}) {
@@ -1389,18 +1442,24 @@ export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle
     if (attempt) await page.waitForTimeout(500).catch(() => {});
     try {
       const probe = await withDeadline(captureStyle ? page.evaluate(denialProbeInPage, captureStyle) : page.evaluate(denialProbeInPage), probeMs, 'denial-page probe');
-      const { marker = null, errorHeading = null } = denialVerdict(probe) || {};
+      const { marker = null, errorHeading = null, passes = false } = denialVerdict(probe) || {};
+      const captcha = passes ? null : captchaMarker(probe); if (captcha) return { marker: captcha, skipped: null, captcha: true };
       return { marker, skipped: null, ...(errorHeading ? { errorHeading } : {}) };
     } catch (e) { last = e; }
   }
   return { marker: null, skipped: String(last && last.message ? last.message : last).split('\n')[0] };
 }
 
+// A page of ours is no live site: its host is never stopped.
+const endLoads = (url, marker, final) => (isLiveHttpUrl(url) && !isOurs(url) ? stopLive(url, marker, { final }) : null);
+
 /**
  * The Error every instrument recognises as a blocked live side (exit 3): name 'BotChallengeError', `.marker`,
  * `.url`. `denial` = the marker came from the page (denialMarker), not the response headers.
+ * `captcha`: the page is a CAPTCHA: all loads of the site end (lib/live-stop.mjs).
  */
-export function botChallengeError(url, marker, { denial = false } = {}) {
+export function botChallengeError(url, marker, { denial = false, captcha = false } = {}) {
+  if (captcha) return Object.assign(stoppedError(endLoads(url, marker, true) || { host: url, url, marker, final: true }, url), { liveSignalRecorded: false });
   const err = new Error(denial
     ? `bot challenge at ${url}: ${marker} — origin blocked: the live side served a denial page, NOT the page; refusing to measure it as the source. Escalate with --headed (real Chrome with the challenge-solve window); if that is still blocked, the site needs crawl.mjs-class capture (extract's bot-management ladder) and the gate cannot run against it unattended.`
     : `bot challenge at ${url}: ${marker} — the live side served an edge interstitial, NOT the page; `
@@ -1538,7 +1597,10 @@ async function gotoLiveNavigation(page, url, {
     await recordLiveBotSignal(url, throttle);
     signalRecorded = true;
   };
+  // A CAPTCHA, under any status: before the solve window, which would load it again, and before the page is settled.
+  const noCaptcha = async () => { if (!isLiveHttpUrl(url) || typeof page.evaluate !== 'function') return; const d = await pageDenial(page); if (d.captcha) { await recordSignal(); throw Object.assign(botChallengeError(url, `HTTP ${resp.status()} ${d.marker}`, d), { liveSignalRecorded: signalRecorded }); } };
   let marker = challengeMarker(resp);
+  if (marker || resp.status() >= 400) await noCaptcha();
   if (marker) await recordSignal(marker);
   // challenge-solve window (crawl.mjs clearChallenge semantics) — HEADED
   // sessions only (solveWindow). In plain headless the clearance never
@@ -1557,7 +1619,9 @@ async function gotoLiveNavigation(page, url, {
   }
   marker = challengeMarker(resp);
   if (marker) {
-    const error = botChallengeError(url, marker);
+    // these two headers say it for certain; a 403 of an edge may be about one address alone and ends that load only
+    const asks = /x-amzn-waf-action: captcha/i.test(marker); if (!asks && /^cf-mitigated|x-amzn-waf-action/.test(marker)) endLoads(url, marker, false);
+    const error = botChallengeError(url, marker, { captcha: asks });
     error.liveSignalRecorded = signalRecorded;
     throw error;
   }
@@ -1578,7 +1642,7 @@ async function gotoLiveNavigation(page, url, {
   if (status < 400 && isLiveHttpUrl(url)) {
     let d = await pageDenial(page);
     if (d.marker) await recordSignal(`HTTP ${status} ${d.marker}`, { denial: true });
-    for (let attempt = 0; solveWindow && attempt < 3 && d.marker; attempt += 1) {
+    for (let attempt = 0; solveWindow && attempt < 3 && d.marker && !d.captcha; attempt += 1) {
       await page.waitForTimeout(4000);
       const reloaded = await runLiveNavigation(page, url, () => page.reload({ waitUntil, timeout: timeoutMs }), throttleOptions).catch(() => null);
       if (reloaded) resp = reloaded;
@@ -1598,7 +1662,8 @@ async function gotoLiveNavigation(page, url, {
     }
     if (d.skipped) console.error(`[live-session] denial-page check skipped at ${url}: ${d.skipped}`);
     if (d.marker) {
-      const error = botChallengeError(url, `HTTP ${status} ${d.marker}`, { denial: true });
+      if (!d.captcha && !d.errorHeading) endLoads(url, `HTTP ${status} ${d.marker}`, false);
+      const error = botChallengeError(url, `HTTP ${status} ${d.marker}`, { denial: true, captcha: d.captcha });
       error.liveSignalRecorded = signalRecorded;
       throw error;
     }
@@ -1622,8 +1687,32 @@ export function logLiveNavigation(url, env = process.env) {
   } catch { /* a count, never a failure */ }
 }
 
-/** Navigate with adaptive per-host success and bot-signal accounting. */
+// A page that is open while another process meets the block page: from then on it asks the site for nothing (offline).
+const STOP_LOOK_MS = 1000;
+const watched = new WeakSet();
+function cutWhenStopped(page, url) {
+  if (!isLiveHttpUrl(url) || isOurs(url) || typeof page.context !== 'function' || typeof page.on !== 'function') return;
+  const ctx = page.context(); if (typeof ctx?.setOffline !== 'function' || watched.has(page)) return; watched.add(page);
+  const look = setInterval(() => { if (!liveStopped(url)?.final) return; clearInterval(look); Promise.resolve(ctx.setOffline(true)).catch(() => {}); }, STOP_LOOK_MS);
+  look.unref(); page.on('close', () => clearInterval(look));
+}
+
+/**
+ * Before a live page is touched: throws when it is a block page by its kind or its vendor's words (all loads of the site
+ * end), or when the site was stopped meanwhile. One error heading alone is left to the caller's later check: a page that is
+ * still coming may show it. `captureStyle`: pageDenial's.
+ */
+export async function refuseBlockPage(page, url, { captureStyle = null } = {}) {
+  if (!isLiveHttpUrl(url) || isOurs(url)) return;
+  const stop = liveStopped(url); if (stop?.final) throw stoppedError(stop, url);
+  const d = await pageDenial(page, { captureStyle }); if (!d.marker || d.errorHeading) return;
+  if (!d.captcha) endLoads(url, d.marker, false);
+  throw botChallengeError(url, d.marker, { denial: true, captcha: d.captcha });
+}
+
+/** Navigate with adaptive per-host success and bot-signal accounting. A stopped site is not loaded (lib/live-stop.mjs). */
 export async function gotoLive(page, url, options = {}) {
+  if (isLiveHttpUrl(url)) refuseStopped(url, { headed: options.solveWindow }); // nothing of a stopped site is loaded
   logLiveNavigation(url);
   if (!options.expectUrl && !options.source) await keepOursIn(page, url); // either one: the page is the source
   try {
@@ -1631,6 +1720,7 @@ export async function gotoLive(page, url, options = {}) {
     try {
       if (response.status() < 400) await recordLiveNavigationSuccess(url, options.throttle);
     } catch (error) { warnSharedThrottle(liveHost(url), error); }
+    cutWhenStopped(page, url);
     return response;
   } catch (error) {
     if (error && error.name === 'BotChallengeError' && !error.liveSignalRecorded) {
@@ -2031,6 +2121,7 @@ export function noteCloser(said) {
  */
 export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
   const dismissed = { extra: [], consent: null, marketing: [], notes: [], looks: [Date.now()], seen: [] };
+  if (notes === null && typeof page.url === 'function') await refuseBlockPage(page, page.url()); // nothing of a CAPTCHA is pressed
 
   for (const sel of extra) {
     try {

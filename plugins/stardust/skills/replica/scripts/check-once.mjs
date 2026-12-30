@@ -565,7 +565,7 @@ const browseLive = (o, what, fn, over = null) => { // over() = it needs no place
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
-const { contentCandidates, findFile, siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { contentCandidates, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
   const diff = siblingPath('diff', 'measure-live.mjs');
@@ -773,15 +773,17 @@ async function freeze(o) {
   const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = [...sites.gone]; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
+  /** The site answered with a block page: said once, and nothing of it is loaded any more. What is not captured yet ends here. */
+  let ended = false; const halted = (p, w) => { const s = liveStopped(p.url); if (!s) return false; bad += 1; tellChecks(`${p.slug} ${w}`, stoppedLine(s)); if (!ended) { ended = true; console.log(`NOW: ${stoppedLine(s)}`); } return true; };
   /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
   const frozen = async ({ p, w }, again = false) => {
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
     const archetype = join(GATES, `${p.slug}-${w}`);
     const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
-    const had = existsSync(join(dir, 'baseline.json')); mkdirSync(dir, { recursive: true });
+    const had = existsSync(join(dir, 'baseline.json')); if (!had && halted(p, w)) return null; mkdirSync(dir, { recursive: true });
     const acts = ACTION_WIDTHS.includes(w); const at = () => (readJson(join(dir, 'baseline.json')) || {}).capturedAt; const was = at();
     const capture = (into, known) => take(p, w, into, {}, known);
-    const r = await capture(dir, had); if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
+    const r = await capture(dir, had); if (r.code !== 0 && halted(p, w)) return null; if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
     if (host) { // another site's page: no reference. Its menus are nobody's either
       dropReference(dir); const m = join(GATES, 'menus'); if (acts && existsSync(m)) for (const f of readdirSync(m)) if (f.startsWith(`${w}-`) && (readJson(join(m, f)) || {}).page === p.slug) rmSync(join(m, f));
       log(o, 'other site', { slug: p.slug, width: w, host }); if (!again) say(p, w, `NOT captured yet: the live server answered with a page of ${host}. It is asked for again after the others; until then the page is not judged, do not wait for it`); return { host };
@@ -793,6 +795,7 @@ async function freeze(o) {
       if (x.code === 0 && actionRecord(join(aside, 'actions'))) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(aside, 'actions'), join(dir, 'actions')); later += 1; const f = join(dir, 'actions', 'record.json'); if (unseen) writeJson(f, { ...readJson(f), again: true }); } rmSync(aside, { recursive: true, force: true });
     }
     const noActions = r.code === 0 && acts && !actionRecord(join(dir, 'actions'));
+    if (noActions && halted(p, w)) return null;
     if (!again && (r.code === 124 || (noActions && /actions not recorded: STUCK/.test(said)))) {
       log(o, 'capture stuck', { slug: p.slug, width: w, actions: !!noActions }); say(p, w, `NOT captured yet: ${noActions ? 'its pictures are there, its menus and actions are not' : 'the live page stopped advancing'}. It is taken once more by itself, alone${noActions ? '; its pictures can be judged' : '; until then the page is not judged, do not wait for it'}`); return noActions ? 'actions' : 'pictures';
     }
@@ -802,7 +805,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { if (liveStopped(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
@@ -814,6 +817,7 @@ async function freeze(o) {
     await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
     for (const j of slow) { const x = await frozen(j, true); if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
   }
+  if (ended) again.length = 0;
   if (again.length) console.log(`NOW: freeze: all other pages are captured, check them. ${again.length} that came from another site or said something else (${[...new Set(again.map((x) => x.p.slug))].join(', ')}) are asked for again meanwhile: ${sites.own.TRIES} times at most, ${Math.round(sites.own.BETWEEN_MS / 1000)} s apart, one at a time`);
   await sites.own.loadAgain(again, async (j) => {
     if (!j.host) return sites.load(j); const was = bad; const x = await frozen(j, true); if (x) { j.host = x.host; return x.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;

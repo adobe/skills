@@ -1129,9 +1129,9 @@ export async function recheckDenial(session, page, url, status, { captureStyle =
   if (captureStyle && session.DENIAL_CAPTURE_STYLE_OPTION !== 1) {
     throw new Error('stitch-shot: live-session.mjs cannot check denial pages safely with --hide; copy the updated stardust skill scripts alongside');
   }
-  const { marker, skipped } = await session.pageDenial(page, captureStyle ? { captureStyle } : undefined);
+  const { marker, skipped, captcha } = await session.pageDenial(page, captureStyle ? { captureStyle } : undefined);
   if (skipped) console.error(`stitch-shot: denial-page check skipped (${skipped})`);
-  if (marker) throw session.botChallengeError(url, `HTTP ${status} ${marker}`, { denial: true });
+  if (marker) throw session.botChallengeError(url, `HTTP ${status} ${marker}`, { denial: true, captcha });
   return skipped ? `skipped: ${skipped}` : 'ok';
 }
 
@@ -1184,11 +1184,12 @@ async function loopsByHand(page, alive, note, known) {
 }
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
 async function takeActions(page, opts, alive) {
+  const live = () => { const stop = !opts.build && isLiveHttpUrl(page.url()) && liveSession.liveStopped(page.url()); if (stop?.final) throw new Error(liveSession.stoppedLine(stop)); };
   try {
-    const { recordActions, startMoved } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
+    live(); const { recordActions, startMoved } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
     const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
     const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
-    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) });
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) }); live();
     if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.left ? `, ${r.left.lost} not used: ${JSON.stringify(r.left.after)} left the page for ${r.left.to}` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
@@ -1289,6 +1290,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
     const loaded = Date.now(); opts.loadedAt = loaded; await pause(opts.wait, { timers: SHORT_TIMER_MS });
+    if (!opts.build) await liveSession.refuseBlockPage(page, url, { captureStyle: hideStyle }); // before anything is pressed or scrolled
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
@@ -1337,6 +1339,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
+    if (!opts.build) await liveSession.refuseBlockPage(page, url, { captureStyle: hideStyle }); // the site was stopped meanwhile: this page has been cut off
     const denialCheck = await recheckDenial(liveSession, page, url, entry.status(), { captureStyle: hideStyle });
     // A meta refresh or a script redirect lands after the load: the page is checked again before it is captured, after
     // the denial probe (a vendor wall reached through a redirect is blocked, exit 3, not a moved page).

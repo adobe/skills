@@ -11,7 +11,7 @@
  * --urls <work>/links/pages.txt --out <work>/links/pages.jsonl to fetch the discovered pages).
  */
 import { existsSync } from 'node:fs';
-import { appendJSONL, arg, blockedBy, helpAndExit, isMain, loadConfig, log, pool, readJSONL, writeText } from './lib.mjs';
+import { appendJSONL, arg, blockedBy, helpAndExit, isMain, loadConfig, log, pool, readJSONL, refuseStopped, writeText } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -36,7 +36,7 @@ async function check(url) {
   for (let hop = 0; hop < 8; hop += 1) {
     let res;
     try {
-      res = await fetch(cur, { method: 'HEAD', redirect: 'manual', headers: { 'user-agent': UA } });
+      refuseStopped(cur); res = await fetch(cur, { method: 'HEAD', redirect: 'manual', headers: { 'user-agent': UA } });
       if ([403, 405, 501].includes(res.status)) res = await fetch(cur, { method: 'GET', redirect: 'manual', headers: { 'user-agent': UA, range: 'bytes=0-1023' } });
     } catch (e) { return { url, error: String(e.message || e).slice(0, 200), chain }; }
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) { const next = new URL(res.headers.get('location'), cur).href; chain.push({ url: cur, status: res.status, location: next }); cur = next; continue; }

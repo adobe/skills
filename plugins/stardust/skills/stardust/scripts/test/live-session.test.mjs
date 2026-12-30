@@ -4,7 +4,7 @@
 // signature, the pair rule, the 2 KB rule, the generic rule (one error heading, or none and an error title over an edge reference ID), an ordinary page (large, or small with a plain
 // heading) never classified; withDeadline; pageDenial on stub pages (one retry, the skipped result, the generic rule's heading, the probe
 // deadline); gotoLive on stub pages — a denial page throws BotChallengeError "origin blocked" and names --headed, an
-// ordinary page returns its response, a >= 400 is never probed, a probe that fails twice is ONE "skipped" stderr line
+// ordinary page returns its response, a >= 400 is read for a CAPTCHA alone, a probe that fails twice is ONE "skipped" stderr line
 // and never a pass, the solve window clears only on a clean readable reload, the header-marker message is unchanged.
 // expectUrl: a loaded document on another page (read after the settle and the denial probe) throws LiveRedirectError
 // with the HTTP chain. A server-added query, a www./slash fold, a history-API address rewrite and (with no settle) a
@@ -348,17 +348,17 @@ await checkAsync('gotoLive: a 200 whose page is a denial page throws BotChalleng
     assert.deepEqual([page.calls.goto, page.calls.reload, page.calls.evaluate], [1, 0, 1], 'plain headless: one hit, no reload');
   }
 });
-await checkAsync('gotoLive: an entry status >= 400 is never probed — a 404 under httpError measure is returned (its warning only), a 404 under throw is a LiveHTTPError', async () => {
+await checkAsync('gotoLive: an entry status >= 400 is read for a CAPTCHA alone, never for a denial page — a 404 under httpError measure is returned (its warning only), a 404 under throw is a LiveHTTPError', async () => {
   const measured = stubPage({ status: 404, probes: [SIGNATURE_PAGES['access-denied']] });
   let resp;
   const lines = await stderrOf(async () => { resp = await gotoLive(measured, LIVE_URL, { settleMs: 0, httpError: 'measure' }); });
   assert.equal(resp.status(), 404);
-  assert.equal(measured.calls.evaluate, 0, 'no denial probe on a >= 400');
+  assert.equal(measured.calls.evaluate, 1, 'one look, and its denial text is not the verdict');
   assert.deepEqual(lines, [`[live-session] WARNING: HTTP 404 at ${LIVE_URL} — measuring the error page; flags will reflect it`]);
   const thrown = stubPage({ status: 404, probes: [SIGNATURE_PAGES['access-denied']] });
   await assert.rejects(gotoLive(thrown, LIVE_URL, { settleMs: 0 }), { name: 'LiveHTTPError', status: 404, url: LIVE_URL, expected: null });
   await assert.rejects(gotoLive(Object.assign(stubPage({ status: 410 }), { url: () => LIVE_URL }), LIVE_URL, { settleMs: 0, expectUrl: LIVE_URL }), (e) => e.name === 'LiveHTTPError' && e.expected === LIVE_URL && session.isSourceChange(e));
-  assert.equal(thrown.calls.evaluate, 0);
+  assert.equal(thrown.calls.evaluate, 1);
 });
 // `landings` = what successive page.url() calls return (the last repeats). `chain` = the HTTP redirects before the response.
 const landingPage = ({ landings, chain = [], status = 200 }) => {
@@ -486,14 +486,14 @@ await checkAsync('gotoLive solveWindow: a denial page clean after the first relo
   assert.deepEqual([unreadable.calls.reload, unreadable.calls.evaluate], [2, 4], 'the unreadable reload keeps the denial (fail closed); the next clean read clears it');
   assert.deepEqual(lines, [`[live-session] denial-page check skipped at ${LIVE_URL}: page.evaluate: Execution context was destroyed, most likely because of a navigation`]);
 });
-await checkAsync('gotoLive: the header-marker message is unchanged (botChallengeError builds it) and a header challenge is never probed', async () => {
+await checkAsync('gotoLive: the header-marker message is unchanged (botChallengeError builds it) and the page of a header challenge is read for a CAPTCHA alone', async () => {
   const page = stubPage({ status: 403, headers: { server: 'AkamaiGHost' } });
   await assert.rejects(gotoLive(page, LIVE_URL, { settleMs: 0 }), (e) => {
     assert.deepEqual([e.name, e.marker, e.url], ['BotChallengeError', 'HTTP 403 + Akamai edge signature', LIVE_URL]);
     assert.equal(e.message, HEADER_MESSAGE('HTTP 403 + Akamai edge signature'));
     return true;
   });
-  assert.equal(page.calls.evaluate, 0);
+  assert.equal(page.calls.evaluate, 1);
   const built = session.botChallengeError(LIVE_URL, 'cf-mitigated: challenge');
   assert.deepEqual([built.name, built.marker, built.url, built.message], ['BotChallengeError', 'cf-mitigated: challenge', LIVE_URL, HEADER_MESSAGE('cf-mitigated: challenge')]);
 });
@@ -2120,10 +2120,10 @@ check('challengeMarker: a 403 with server CloudFront or x-cache "Error from clou
   assert.equal(session.isChallengeResponse(respLike(403, { server: 'CloudFront' })), true);
   assert.equal(session.isChallengeResponse(respLike(403, {})), false);
 });
-await checkAsync('gotoLive: a CloudFront 403 throws BotChallengeError with the CloudFront/AWS WAF marker — the page is never probed; a bare 403 stays a LiveHTTPError', async () => {
+await checkAsync('gotoLive: a CloudFront 403 throws BotChallengeError with the CloudFront/AWS WAF marker — the page is read for a CAPTCHA alone; a bare 403 stays a LiveHTTPError', async () => {
   const blocked = stubPage({ status: 403, headers: { server: 'CloudFront', 'x-cache': 'Error from cloudfront' } });
   await assert.rejects(gotoLive(blocked, LIVE_URL, { settleMs: 0 }), { name: 'BotChallengeError', marker: 'HTTP 403 + CloudFront/AWS WAF edge signature (server/x-cache)' });
-  assert.equal(blocked.calls.evaluate, 0);
+  assert.equal(blocked.calls.evaluate, 1);
   const waf = stubPage({ status: 202, headers: { 'x-amzn-waf-action': 'challenge' } });
   await assert.rejects(gotoLive(waf, LIVE_URL, { settleMs: 0 }), { name: 'BotChallengeError', marker: 'HTTP 202 + CloudFront/AWS WAF edge signature (x-amzn-waf-action: challenge)' });
   const bare = stubPage({ status: 403, headers: {} });

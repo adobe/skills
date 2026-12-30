@@ -22,6 +22,7 @@
  * Writes: nothing — the side-by-side goes to stdout. --source fetches the page over the network.
  */
 import { readFileSync } from 'node:fs';
+import { refuseStopped } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -65,6 +66,7 @@ const dcCount = (html.match(/<div>\s*<div>\s*<(h[1-6]|p|ul|ol)\b/gi) || []).leng
 
 async function getSource() {
   if (sourceFile) return readFileSync(sourceFile, 'utf8');
+  try { refuseStopped(source); } catch (e) { console.error(e.message); process.exit(3); }
   const r = await fetch(source, { headers: { 'user-agent': 'stardust-fidelity' } });
   if (!r.ok) { console.error(`source fetch ${r.status} for ${source}`); process.exit(1); }
   return r.text();

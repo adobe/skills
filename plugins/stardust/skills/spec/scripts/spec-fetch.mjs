@@ -22,7 +22,7 @@
 import { gzipSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHALLENGE, appendJSONL, arg, blockedBy, flag, helpAndExit, isMain, loadBrowser, loadConfig, log, pool, readJSON, readJSONL, urlKey, writeJSON } from './lib.mjs';
+import { CHALLENGE, appendJSONL, arg, blockedBy, flag, helpAndExit, isMain, liveStopped, loadBrowser, loadConfig, log, pool, readJSON, readJSONL, urlKey, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -47,7 +47,7 @@ const isBlocked = (r) => !!r.blocked || (!!r.error && r.error !== 'redirect loop
 async function fetchOne(url, cfg, htmlDir) {
   const chain = []; let cur = url; const t0 = Date.now();
   for (let hop = 0; hop < MAX_HOPS; hop += 1) {
-    let res;
+    let res; const stop = liveStopped(cur); if (stop) return { url, error: `not asked: ${stop.marker}`, blocked: 'challenge', chain, source: 'live' };
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try { res = await fetch(cur, { redirect: 'manual', headers: { 'user-agent': UA, accept: 'text/html,*/*' } }); break; } catch (e) { if (attempt === 2) return { url, error: String(e.message || e), blocked: 'network', chain, source: 'live' }; await new Promise((r) => { setTimeout(r, 1500 * (attempt + 1)); }); }
     }

@@ -36,7 +36,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pictureFault } from './lib.mjs';
+import { liveStopped, pictureFault } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -80,7 +80,7 @@ function repairUrl(u) {
 
 let fault = null; // what the last 200 answer held instead of a picture
 async function resolve(u) {
-  fault = null;
+  fault = null; if (liveStopped(u)) return 0; // a stopped site is not asked
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 15000);
   try {

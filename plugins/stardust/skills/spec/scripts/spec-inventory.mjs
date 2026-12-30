@@ -17,7 +17,7 @@
  * live-session.mjs): ask the user, then re-run with --headed (live-session's stealth real-Chrome tier) or --archive
  * <date> (Internet Archive captures since <date>), the same choice S2 then makes.
  */
-import { arg, flag, helpAndExit, isMain, loadBrowser, loadConfig, log, pathIsUrl, writeJSON, writeText, pool } from './lib.mjs';
+import { arg, flag, helpAndExit, isMain, liveStopped, loadBrowser, loadConfig, log, pathIsUrl, refuseStopped, writeJSON, writeText, pool } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 if (typeof pathIsUrl !== 'function') { console.error('spec-inventory: contracts.mjs has no pathIsUrl: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
@@ -46,6 +46,7 @@ async function get(url) {
     const p = await MODE.ctx.newPage();
     try { const r = await MODE.ls.gotoLive(p, url, { solveWindow: true, httpError: 'measure', settleMs: 300 }); return r.ok() ? await r.text().catch(() => '') : ''; } catch (e) { if (e.name === 'BotChallengeError') MODE.blocked += 1; return ''; } finally { await p.close(); }
   }
+  if (liveStopped(url)) { MODE.blocked += 1; return ''; }
   const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/xml,text/xml,*/*' }, redirect: 'follow' }).catch(() => null);
   if (!r) return '';
   const h = Object.fromEntries(r.headers);
@@ -96,7 +97,7 @@ async function crawl(cfg, max) {
 async function main() {
   const cfg = loadConfig();
   const max = Number(arg('max', cfg.maxPages || 0)) || Infinity;
-  const probe = await fetch(`${cfg.origin}${cfg.scopePath}`, { headers: { 'user-agent': UA }, redirect: 'follow' }).catch((e) => ({ url: '', error: e.message }));
+  refuseStopped(cfg.origin); const probe = await fetch(`${cfg.origin}${cfg.scopePath}`, { headers: { 'user-agent': UA }, redirect: 'follow' }).catch((e) => ({ url: '', error: e.message }));
   const finalOrigin = probe.url ? new URL(probe.url).origin : null;
   if (finalOrigin && finalOrigin !== cfg.origin) { console.error(`origin ${cfg.origin} redirects to ${finalOrigin}: set "origin": "${finalOrigin}" in spec.config.json`); process.exit(1); }
   const robots = await get(`${cfg.origin}/robots.txt`);

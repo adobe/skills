@@ -102,7 +102,8 @@ and `STARDUST_LIVE_MAX_WAIT_MS` (default 300000; 0 disables):
 
 A bot-management challenge/blocked interstitial on either navigation fails LOUD with
 **exit 3** — it is never measured as the source. Escalate with `--headed`; if that is still
-blocked, the site needs crawl.mjs-class capture and the check cannot run unattended.
+blocked, the site needs crawl.mjs-class capture and the check cannot run unattended. A **CAPTCHA** ends
+all loads of that site for the run (`STOPPED: …`): no `--headed`, no other way in, tell the user.
 
 A build-side HTTP error (a **404, normal on aem.page before preview propagation**) is
 measured with a warning: the flags carry it, **exit 0**. A live source side is

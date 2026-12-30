@@ -643,16 +643,17 @@ const WALL_PROBE_MS = 10000;
 // (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the error-heading
 // rule under a not-found heading is no wall: `notFound` holds that heading (a soft 404). `probe` = the title probe.
 async function pageWall(page) {
-  const { withDeadline, pageDenial } = await liveSession();
-  let skipped = null; let probe = null;
+  const { withDeadline, pageDenial, botChallengeError } = await liveSession();
+  const captcha = (d) => { if (d.captcha) throw Object.assign(botChallengeError(page.url(), d.marker, d), { errorClass: 'BotChallenge' }); return d; }; // nothing of the site is loaded any more
+  let skipped = null; let probe = null; let named = null;
   try {
     probe = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'wall probe');
-    const marker = inlineWallMarker(probe);
-    if (marker) return { marker, skipped: null, probe };
+    named = inlineWallMarker(probe);
   } catch (e) {
     skipped = String(e && e.message ? e.message : e).split('\n')[0];
   }
-  const shared = await pageDenial(page);
+  const shared = captcha(await pageDenial(page));
+  if (named) return { marker: named, skipped: null, probe };
   // the shared reader's one-error-heading rule under a not-found heading: a soft 404 only when that heading is one a
   // person sees (this probe's visibility test); a hidden placeholder above real content is the page. Without a heading
   // the shared rule reads the title: nothing to see but the title, so that verdict stands

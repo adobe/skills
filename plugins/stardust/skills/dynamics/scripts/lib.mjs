@@ -133,7 +133,7 @@ export const { TAXONOMY, CLASS_NAMES } = await import(CONTRACTS.href);
 /** Where sync-sheets finds its DA token (lib/da-token.mjs, the rule deploy and rollout use). */
 export const { daTokenSource, readDaToken } = await import(CONTRACTS.href);
 /** The address of a page of ours (lib/paths.mjs, lib/resolve.mjs). */
-export const { deliveredUrl, documentUrl } = await import(CONTRACTS.href);
+export const { deliveredUrl, documentUrl, liveStopped } = await import(CONTRACTS.href);
 
 /* ----------------------------------------------------------- vendors ---- */
 let VENDORS = null;
@@ -173,6 +173,7 @@ export async function settlePage(page, { settleMs = 5000, scrollStep = 800, maxS
 
 /** cheap `.env`-free fetch with status + headers; never throws */
 export async function probe(url, { method = 'GET', headers = {}, timeoutMs = 15000 } = {}) {
+  if (liveStopped(url)) return { status: 0, error: 'not asked: the site answered with a block page', ok: false };
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(url, { method, headers, redirect: 'manual', signal: ctl.signal });
