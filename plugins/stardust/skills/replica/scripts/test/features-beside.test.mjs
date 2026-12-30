@@ -10,6 +10,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
 import { besideLines, featuresBeside, noList } from '../features-beside.mjs';
+import { withBrowser } from '../run-queue.mjs';
 import { seenOnSource } from '../../../dynamics/scripts/used.mjs';
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:900px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
@@ -20,6 +21,7 @@ const NEWS = { id: 'news', feature: 'News list', class: 'data', status: 'open', 
 const TITLE = { id: 'title', feature: 'Title', class: 'data', status: 'open', checks: [{ type: 'dom-count', path: '/news', selector: 'h1', min: 1 }] };
 const TYPED = { id: 'typed', feature: 'Slides', class: 'motion', status: 'done', updates: { source: 'nobody', here: 'nobody' }, checks: [{ type: 'dom-count', path: '/news', selector: 'h1', min: 1 }] };
 const list = (...features) => t.put(PARITY, JSON.stringify({ features })); let r; let was;
+const begun = async (children) => { for (let i = 0; i < 100 && !children.size; i += 1) await new Promise((ok) => { setTimeout(ok, 50); }); assert.ok(children.size, 'the feature check did not start'); }; // end() before that ends it unused
 rmSync(join(t.cwd, PARITY));
 await t.check('no list: not a word before every type has a page on the host, then one line that asks for it', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out); r = await t.run('--only', 'index,news'); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /feature/);
@@ -53,8 +55,14 @@ await t.check('the check does not wait for ever: a feature that does not end is 
   const here = process.cwd(); process.chdir(t.cwd); const from = Date.now();
   try {
     list(NEWS, TITLE, { id: 'long', feature: 'Long', class: 'data', status: 'open', checks: [{ type: 'consent-gate', path: '/news', forbiddenHosts: ['x.test'] }, { type: 'consent-gate', path: '/news', forbiddenHosts: ['x.test'] }] });
-    const end = featuresBeside({ origin: t.page, first: Promise.resolve(), ready: () => true, browsers: 3, children: new Set(), log: () => {}, tailMs: 3000 }); const lines = await end();
+    const children = new Set(); const end = featuresBeside({ origin: t.page, first: Promise.resolve(), ready: () => true, browsers: 3, children, log: () => {}, tailMs: 3000 }); await begun(children); const lines = await end();
     assert.ok(Date.now() - from < 12000, String(Date.now() - from)); assert.match(lines.join('\n'), /features: 2 of 3 worked when they were used, 1 not used yet/); assert.equal(used().long, undefined);
+  } finally { process.chdir(here); }
+});
+await t.check('it takes a place of its own, never one that the check beside it is using', async () => {
+  const here = process.cwd(); process.chdir(t.cwd); const go = async (tailMs) => { const children = new Set(); const end = featuresBeside({ origin: t.page, first: Promise.resolve(), ready: () => true, browsers: 1, children, log: () => {}, tailMs }); await begun(children); return end(); };
+  try {
+    list({ ...TITLE, id: 'own', feature: 'Own' }); await withBrowser(() => go(6000), { slots: 1 }); assert.equal(used().own, undefined, 'a second browser in the only place'); await go(60000); assert.equal(used().own.pass, true);
   } finally { process.chdir(here); }
 });
 await t.end();

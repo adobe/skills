@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { lanes, machine, machineLog, withBrowser } from '../run-queue.mjs';
+import { lanes, machine, machineLog, notInMine, withBrowser } from '../run-queue.mjs';
 
 const LIB = pathToFileURL(new URL('../run-queue.mjs', import.meta.url).pathname).href;
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }); let failed = 0;
@@ -33,6 +33,11 @@ await check('a process that holds the only place starts another: its jobs run in
   await withBrowser(async () => { const k = child(dir, run); assert.equal(await Promise.race([ended(k).then(() => 'ended'), sleep(8000).then(() => { k.kill('SIGKILL'); return 'it waits for the process that waits for it'; })]), 'ended'); }, { slots: 1, dir }); assert.equal(readFileSync(`${dir}.log`, 'utf8').trim().split('\n').join(''), '+-+-+-');
   let other = null; const k = child(dir, `await sleep(300); ${run}`); process.env.STARDUST_BROWSER_HOLDERS = ''; const k2 = child(dir, 'await withBrowser(async () => { note("2+"); await sleep(900); note("2-"); }, { slots: 1, dir, pollMs: 20 });'); process.env.STARDUST_BROWSER_HOLDERS = was || ''; other = await Promise.all([ended(k), ended(k2)]); assert.ok(other);
   assert.match(readFileSync(`${dir}.log`, 'utf8').trim().split('\n').slice(6).join(''), /^2\+2-\+-\+-\+-$/); assert.deepEqual(readdirSync(dir), []);
+});
+await check('two processes started by the holder of the only place share it, one job at a time; one started beside its work, not to be waited for, asks for its own', async (base) => {
+  const dir = join(base, 'browsers'); const run = 'await Promise.all([1, 2].map(() => withBrowser(async () => { note("+"); await sleep(200); note("-"); }, { slots: 1, dir, pollMs: 20 })));'; const log = () => { try { return readFileSync(`${dir}.log`, 'utf8').trim().split('\n').join(''); } catch { return ''; } };
+  await withBrowser(() => Promise.all([child(dir, run), child(dir, run)].map(ended)), { slots: 1, dir }); assert.equal(log(), '+-+-+-+-'); let k = null;
+  await withBrowser(async () => { const was = process.env.STARDUST_BROWSER_HOLDERS; Object.assign(process.env, notInMine()); k = child(dir, run.replaceAll('"+"', '"b"')); process.env.STARDUST_BROWSER_HOLDERS = was; await sleep(1200); assert.equal(log(), '+-+-+-+-', 'it works while the only place is in use'); }, { slots: 1, dir }); await ended(k); assert.equal(log(), '+-+-+-+-b-b-'); assert.deepEqual(readdirSync(dir), []);
 });
 await check('a job that throws gives its place back; its time is told', async (dir) => {
   let t = null; await assert.rejects(withBrowser(async () => { await sleep(120); throw new Error('no'); }, { slots: 1, dir, told: (x) => { t = x; } }), /no/); assert.ok(t.took >= 0.1 && t.waited < 1); assert.deepEqual(readdirSync(dir), []);
