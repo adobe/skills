@@ -1,7 +1,7 @@
 /* eslint-disable max-len, no-restricted-syntax */
 /**
- * skills/replica/scripts/open-work.mjs — which page type can be built now and is not begun, read from the files of the run: the live pictures are there, there is no
- * document of it and no check has seen it. The home page comes before all others until its first check. For run-bg.mjs, whose `wait` does not sit while there is such
+ * skills/replica/scripts/open-work.mjs — which page type can be built now and has no page on the preview host yet, read from the files of the run: the live pictures are there,
+ * deploy-batch.mjs has published none of its pages (a run may write all documents at once, before the first block) and no check has seen one. The home page comes before all others until its first check. For run-bg.mjs, whose `wait` does not sit while there is such
  * work: it ends at once, once for each type, for a helper's work is not seen before it is merged. A run waited 5.6 minutes for the live pictures of all pages after it had been
  * told three times that the home page could be built. A library, no CLI.
  */
@@ -12,25 +12,25 @@ const GATES = 'stardust/replica/gates'; const TOLD = 'open.told';
 const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '').replace(/\.(html?|php|aspx?)$/i, '') || '/'; } catch { return null; } };
 
-/** rows = state.json's pages; captured, begun = (row) => bool; seen = (row) => a check has judged it; home = its path. → [{ type, pages, first }], the home page alone while it is open or was never judged. Pure. */
-export function openTypes(rows, { captured, begun, seen, home = '/' }) {
+/** rows = state.json's pages; captured, published = (row) => bool; seen = (row) => a check has judged it; home = its path. → [{ type, pages, first }], the home page alone while it is open or was never judged. Pure. */
+export function openTypes(rows, { captured, published, seen, home = '/' }) {
   const pages = (rows || []).filter((p) => p && p.slug && p.url && !p.duplicateOf); const by = new Map(); for (const p of pages) by.set(p.type || p.slug, [...(by.get(p.type || p.slug) || []), p]);
   const one = pages.find((p) => pathOf(p.url) === home); const work = (type, l) => ({ type, pages: l.length, first: l.find(captured).slug });
-  if (one && captured(one) && !seen(one)) return begun(one) ? [] : [{ type: one.type || one.slug, pages: 1, first: one.slug, home: true }];
-  return [...by].filter(([, l]) => l.some(captured) && !l.some((p) => begun(p) || seen(p))).sort((a, b) => b[1].length - a[1].length).map(([type, l]) => work(type, l));
+  if (one && captured(one) && !seen(one)) return published(one) ? [] : [{ type: one.type || one.slug, pages: 1, first: one.slug, home: true }];
+  return [...by].filter(([, l]) => l.some(captured) && !l.some((p) => published(p) || seen(p))).sort((a, b) => b[1].length - a[1].length).map(([type, l]) => work(type, l));
 }
 /** The same from the files under `cwd`. A page is captured when its pictures are there and the freeze no longer holds it. */
 export function openWork(cwd = '.') {
   const state = read(join(cwd, 'stardust/state.json')); if (!state) return []; const at = (...p) => join(cwd, ...p); const { held = {} } = read(at(GATES, 'check/freeze.json')) || {};
   let widths; try { widths = readdirSync(at(GATES)).filter((d) => /^all-\d+$/.test(d)); } catch { return []; }
   const captured = (p) => !(p.slug in held) && widths.some((w) => existsSync(at(GATES, w, p.slug, 'baseline.json'))); const seen = (p) => existsSync(at(GATES, 'check/pages', `${p.slug}.json`));
-  const begun = (p) => { const path = pathOf(p.url); return path === null || [path === '/' ? '/index.html' : `${path}.html`, `${path}/index.html`].some((f) => existsSync(at('content', f))); };
-  return openTypes(state.pages, { captured, begun, seen, home: pathOf((state.site || {}).originUrl) || '/' });
+  const sent = read(at('content/.deploy-ledger.json')) || {}; const published = (p) => { const path = pathOf(p.url); return path === null || [path === '/' ? '/index' : path, `${path}/index`].some((k) => /^(live|previewed)$/.test((sent[k] || {}).status)); };
+  return openTypes(state.pages, { captured, published, seen, home: pathOf((state.site || {}).originUrl) || '/' });
 }
 /** The last line of a wait while there is such work. Pure. */
 export function openLine(open) {
   const [a, ...rest] = open; if (!a) return '';
-  return `NEXT: do not wait. ${a.home ? `The home page (${a.first})` : `The page type ${a.type} (${a.pages} page${a.pages > 1 ? 's' : ''}, the first is ${a.first})`} has its live pictures and is not begun: build it now, publish it, check it with --only ${a.first}${rest.length ? `. So can ${rest.length} more type(s): ${rest.slice(0, 5).map((x) => x.first).join(', ')}` : ''}. Wait only if a helper of yours is on ${rest.length ? 'all of them' : 'it'}`;
+  return `NEXT: do not wait. ${a.home ? `The home page (${a.first})` : `The page type ${a.type} (${a.pages} page${a.pages > 1 ? 's' : ''}, the first is ${a.first})`} has its live pictures and is not published: build it now, publish it, check it with --only ${a.first}${rest.length ? `. So can ${rest.length} more type(s): ${rest.slice(0, 5).map((x) => x.first).join(', ')}` : ''}. Wait only if a helper of yours is on ${rest.length ? 'all of them' : 'it'}`;
 }
 /** Which of these types no wait has named yet; `tell` notes that it does now. */
 export function untold(dir, open) { let told = []; try { told = readFileSync(join(dir, TOLD), 'utf8').split('\n'); } catch { /* none */ } return open.filter((x) => !told.includes(x.type)); }

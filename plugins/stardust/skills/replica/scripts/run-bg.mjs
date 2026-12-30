@@ -67,7 +67,7 @@
  *        new one ends the wait at once; each ends one wait only. So does a job
  *        that wrote nothing for five minutes: "no sign of life since <time>".
  *        While check-once.mjs captures or checks and a page type can be built
- *        that nobody has begun, the home page first, it does not wait at all: it
+ *        of which no page is published, home first, it does not wait at all: it
  *        ends at once with that work as its last line, once for each type. A later
  *        wait sits as usual and still names the work last.
  *        Exit 0 = every named job ended; 75 = some still queued/running —
@@ -450,7 +450,7 @@ function waitsInOne(dir, asked) {
   } };
 }
 
-/** While check-once.mjs captures or checks: the page types that can be built and are not begun (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
+/** While check-once.mjs captures or checks: the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
 const isCheck = (st) => [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x));
 const workBeside = (pending) => (pending.some(isCheck) ? openWork(process.cwd()) : []);
 const openBeside = (dir, names, sat = 0) => { const open = workBeside(names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };
