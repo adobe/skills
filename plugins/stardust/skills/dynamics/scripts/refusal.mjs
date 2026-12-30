@@ -5,6 +5,7 @@
  * here, and a person has to press play once. For dynamics-check's video-plays.
  */
 import { goto } from './lib.mjs';
+import { whenReady } from './press.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
 /** Asks until there is an answer, at most `ms`. */
@@ -34,7 +35,7 @@ export async function onSource(ctx, url, player, open = []) {
     await el.scrollIntoViewIfNeeded().catch(() => {}); const frame = await until(3000, () => el.contentFrame()); if (!frame) return { why: `${player} did not load on ${url}` };
     const time = () => frame.evaluate(() => { const v = document.querySelector('video'); return v && !v.paused ? v.currentTime : null; }).catch(() => null);
     const plays = async () => { const a = await time(); await settle(800); return a !== null && await time() > a; };
-    for (const press of [async () => {}, () => el.click({ timeout: 5000 }), () => frame.evaluate(() => (document.querySelector('button[class*="play" i], button[aria-label*="play" i]') || document.querySelector('video') || document.body).click())]) {
+    for (const press of [async () => {}, async () => { await whenReady(el); await el.click({ timeout: 5000 }); }, () => frame.evaluate(() => (document.querySelector('button[class*="play" i], button[aria-label*="play" i]') || document.querySelector('video') || document.body).click())]) {
       await press().catch(() => {}); const said = await until(3500, async () => { const words = refusalIn(await textOf(frame)); return words ? { words } : await plays() && { plays: true }; }); if (said) return said;
     }
     return { why: `${player} neither played on ${url} nor said why` };

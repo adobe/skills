@@ -1,6 +1,6 @@
 /**
  * dynamics/press.mjs — before a feature check presses something on OUR page: the cookie question that lies over it is answered, as the page check does, and what
- * else lies there is named. A control of a form is found inside it whether the list writes its selector in full or not. Never used on the source's page.
+ * else lies there is named. A control of a form is found inside it whether the list writes its selector in full or not. On the source's page only whenReady is used.
  */
 import { consentAnswer } from './lib.mjs';
 
@@ -20,6 +20,24 @@ export const wasAnswered = (c) => answered.has(c);
 export async function clearWay(target, c, f) {
   answered.delete(c);
   try { await target.click({ trial: true, timeout: TRY_MS }); } catch (e) { if (coverOf(e.message) && !asksItself(c, f) && await consentAnswer(target.page())) answered.add(c); }
+}
+
+const READY_MS = 8000; const STILL_MS = 1000; const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+/**
+ * Before a player in a frame is pressed: many load it only when a visitor comes near, and a press before it is there, or while its box still moves, is lost. So as a
+ * visitor does: go there, and wait until the frame has loaded and stood still for a second; READY_MS at most, then it is pressed all the same. No frame there = nothing to
+ * wait for. target = the frame, or what holds it (a locator or an element).
+ */
+export async function whenReady(target, max = READY_MS) {
+  const end = Date.now() + max; await target.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {}); await wait(300); let was = ''; let since = 0;
+  const brief = (p, ms) => Promise.race([p.catch(() => null), wait(ms).then(() => null)]);
+  while (Date.now() < end) {
+    const one = target.elementHandle ? await brief(target.elementHandle({ timeout: 1000 }), 1500) : target; if (!one) return; // eslint-disable-line no-await-in-loop
+    const el = await one.evaluateHandle((e) => (e.localName === 'iframe' ? e : e.querySelector('iframe'))).then((h) => h.asElement()).catch(() => null); if (!el) return; // eslint-disable-line no-await-in-loop
+    const frame = await el.contentFrame().catch(() => null); const there = frame && frame.url() && frame.url() !== 'about:blank' && await brief(frame.evaluate(() => document.readyState === 'complete'), 1000); // eslint-disable-line no-await-in-loop
+    const at = there ? JSON.stringify(await el.boundingBox().catch(() => null)) : ''; if (at !== was) { was = at; since = Date.now(); } else if (at && Date.now() - since >= STILL_MS) return; // eslint-disable-line no-await-in-loop
+    await wait(200); // eslint-disable-line no-await-in-loop
+  }
 }
 
 /**

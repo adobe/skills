@@ -111,7 +111,7 @@ import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
-import { clearWay, coverOf, fieldOf, inForm, wasAnswered } from './press.mjs';
+import { clearWay, coverOf, fieldOf, inForm, wasAnswered, whenReady } from './press.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
@@ -403,7 +403,7 @@ export function judgeMartechRequests(hosts, c) {
 /** Starts the film of a video-plays check on our page once. refused = the player takes this machine for a robot. */
 async function filmLook(c, ctx, origin, f) {
   const { page, thirdParty } = await openPage(ctx, origin, c.path);
-  if (c.trigger) { await clearWay(page.locator(c.trigger).first(), c, f); await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
+  if (c.trigger) { const target = page.locator(c.trigger).first(); await clearWay(target, c, f); await whenReady(target); await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
   const frames = c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe'; const iframe = await page.locator(frames).count() > 0;
   const videoSel = c.videoSelector || 'video';
   const video = await sampleVideo(page, videoSel);
@@ -411,7 +411,7 @@ async function filmLook(c, ctx, origin, f) {
   if (video && c.reducedMotionPauses) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); }
+    if (c.trigger) { await whenReady(page.locator(c.trigger).first()); await page.click(c.trigger, { timeout: 8000 }); }
     await settle(2000);
     reduced = await sampleVideo(page, videoSel);
   }
