@@ -294,6 +294,11 @@ export function installActions() {
     .filter((c, _, l) => !['plain', 'choice'].includes(c.kind) || c.e.matches('input') || !l.some((o) => o !== c && o.e.contains(c.e)));
   /** Of controls found at different places of the page, { id, kind } each: the ids of those that are one with another. A tall wrapper is near the window before the button inside it is. */
   S.doubles = (found) => { const l = found.map((c) => ({ ...c, e: S.els[c.id] })); const kept = new Set(single(l)); return l.filter((c) => !kept.has(c)).map((c) => c.id); };
+  /** How a control is made, without what it says: its elements in turn, a drawing as one. Two of a list are made alike, whatever stands on them. */
+  const madeOf = (e) => { const walk = (n) => `${n.tagName.toLowerCase()}${/^svg$/i.test(n.tagName) || !n.children.length ? '' : `(${[...n.children].map(walk).join()})`}`; return `${walk(e)} ${e.getAttribute('role') || ''}${e.hasAttribute('aria-expanded') ? ' opens' : ''}`; };
+  // what chooses among others, a tab, a filter, an entry of a menu: by its role or state, or by what the page calls it or the box it stands in
+  const chooses = (e) => { if (e.matches('[aria-pressed],[aria-selected],[role=radio],[role=switch]') || e.closest('nav,form,fieldset,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=radiogroup],[role=toolbar]')) return true;
+    for (let i = 0, p = e; i < 4 && p && p !== document.body; i += 1, p = up(p)) if (/(^|[\s_-])(tabs?|filters?|facets?|sort|sorting|pagination|pager|menu)([\s_-]|$)/i.test(`${p.id} ${p.getAttribute('class') || ''}`)) return true; return false; };
   /** Every control a visitor sees. `among`: only these row ids and what surrounds them (what an action has just shown); `view`: only what is near the window. */
   S.controls = (among, view) => {
     fresh(); const near = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 && b.bottom > -50 && b.top < innerHeight + 50; };
@@ -319,6 +324,7 @@ export function installActions() {
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
         foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), ...(facts ? { facts } : {}), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        ...(!news && /^(button|plain|hover)$/.test(kind) && !chooses(e) ? { made: madeOf(e) } : {}),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
       }];

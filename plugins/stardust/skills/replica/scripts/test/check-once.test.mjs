@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { docFile, noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmNotes, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, notServed, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, refusedLines, roundsUsed, sameFilm, unmoved, unmovedLines, verdict, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { alikeLine, docFile, noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmNotes, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, notServed, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, refusedLines, roundsUsed, sameFilm, unmoved, unmovedLines, verdict, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import { repairsOf } from '../../../dynamics/scripts/used.mjs';
+import { UNUSED } from '../actions-compare.mjs';
 import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
 
@@ -392,6 +393,7 @@ check('noTimeLine: controls the time was up for are counted, most first; other n
   const late = { control: ['Menu'], what: 'not compared', detail: 'not used on the live page: no time left' }; const other = { ...late, detail: "not used on the live page: another company's" }; const page = (slug, w, notes) => ({ slug, widths: { [w]: { pass: true, actions: { problems: [], notes } } } });
   assert.equal(noTimeLine([page('a', 360, [other]), { slug: 'b' }, { slug: 'c', widths: { 768: { pass: true } } }]), '');
   assert.match(noTimeLine([page('a', 360, [late, other]), page('b', 1440, [late, { ...late, what: 'not found here' }])]), /^3 control\(s\) not compared, no time left: b 1440 px \(2\), a 360 px \(1\)\. /);
+  const like = { ...late, detail: `not used on the live page: ${UNUSED.kind}` }; assert.equal(alikeLine([page('a', 360, [late, other])]), ''); assert.equal(noTimeLine([page('a', 360, [like])]), ''); assert.match(alikeLine([page('a', 360, [like, late]), page('b', 1440, [like, like])]), /^Not checked, 3 alike: b 1440 px \(2\), a 360 px \(1\)\. .*no script of your own/);
 });
 console.log(failed ? `\ncheck-once: ${failed} check(s) failed` : '\ncheck-once: all checks passed');
 process.exit(failed ? 1 : 0);
