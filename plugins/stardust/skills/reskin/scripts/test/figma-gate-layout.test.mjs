@@ -5,7 +5,7 @@
 // playwright (prints a skip line otherwise). Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,8 @@ if (playwrightOk && existsSync(ROOT_MODULES)) {
   cpSync(join(RESKIN, 'scripts'), join(scripts, 'reskin'), { recursive: true, filter: (src) => src !== join(RESKIN, 'scripts', 'test') });
   cpSync(join(SKILLS, 'diff', 'scripts'), join(scripts, 'diff'), { recursive: true });
   mkdirSync(join(scripts, 'replica'), { recursive: true });
-  for (const f of ['pixel-compare.mjs', 'failing-rows.mjs', 'png-fast.mjs', 'run-capped.mjs', 'run-bg.mjs']) cpSync(join(SKILLS, 'replica', 'scripts', f), join(scripts, 'replica', f));
+  const listed = [...readFileSync(join(RESKIN, 'reference', 'gates.md'), 'utf8').match(/- `skills\/replica\/scripts\/`[^(]*/)[0].matchAll(/`([\w-]+\.mjs)`/g)].map((m) => m[1]);
+  for (const f of listed) cpSync(join(SKILLS, 'replica', 'scripts', f), join(scripts, 'replica', f));
   cpSync(join(SKILLS, 'stardust', 'scripts'), join(scripts, 'stardust'), { recursive: true, filter: (src) => src !== join(SKILLS, 'stardust', 'scripts', 'test') });
   symlinkSync(ROOT_MODULES, join(p.root, 'node_modules'));
 
@@ -38,6 +39,12 @@ if (playwrightOk && existsSync(ROOT_MODULES)) {
   await check('the copy has no test/ directory and every sibling the setup names', () => {
     assert.ok(!existsSync(join(scripts, 'reskin', 'test')));
     for (const f of ['reskin/figma/errors.mjs', 'reskin/figma-gate/join.mjs', 'reskin/render/root-tokens.mjs', 'stardust/browser.mjs', 'stardust/live-session.mjs', 'diff/measure-live.mjs', 'replica/pixel-compare.mjs', 'stardust/state.mjs']) assert.ok(existsSync(join(scripts, f)), f);
+  });
+
+  await check('every replica script the guide lists starts with what it lists: nothing it imports is left out', () => {
+    assert.ok(listed.length > 9, listed.join());
+    for (const f of listed) for (const [, need] of readFileSync(join(scripts, 'replica', f), 'utf8').matchAll(/^import [^\n]*from '\.\/([\w-]+\.mjs)'/gm)) assert.ok(listed.includes(need), `${f} imports ${need}`);
+    const r = spawnSync(process.execPath, [join(scripts, 'replica', 'run-bg.mjs'), '--help'], { cwd: p.root, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr);
   });
 
   await check('--help from the copy: exit 0 with the usage', () => {

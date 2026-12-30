@@ -2322,7 +2322,7 @@ check('the unit check (gate-evidence --unit) counts a pass only while gate-all w
   const { root, out, gateAll, shots, done } = sandbox(['good', 'bad']);
   try {
     const rep = join(root, 'stardust/scripts/replica');
-    for (const f of ['gate-evidence.mjs', 'run-bg.mjs', 'run-capped.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f));
+    for (const f of ['gate-evidence.mjs', 'run-bg.mjs', 'open-work.mjs', 'run-capped.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f));
     const unit = () => { const r = spawnSync(process.execPath, [join(rep, 'gate-evidence.mjs'), '--unit', 'good,bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
     let r = gateAll(['--only', 'good,bad']);
     assert.equal(r.status, 2, r.stderr);
