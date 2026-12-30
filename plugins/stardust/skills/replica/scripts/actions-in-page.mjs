@@ -277,11 +277,13 @@ export function installActions() {
   S.controls = (among, view) => {
     fresh(); const near = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 && b.bottom > -50 && b.top < innerHeight + 50; };
     const news = among && new Set(among); const isNew = (e) => !news || news.has(S.ids.get(e)) || [...e.querySelectorAll('*')].some((c) => news.has(S.ids.get(c)));
+    // the button that sends a form can be drawn by CSS alone and has no row then: it came with the form's fields, where all of those are new
+    const cameWith = (e) => { if (!news || !e.form || !/^(submit|image)$/.test(e.type)) return false; const fields = [...e.form.elements].filter((f) => kindOf(f) === 'field' && shown(f)); return fields.length > 0 && fields.every((f) => news.has(S.ids.get(f))); };
     const list = [];
     for (const e of all()) {
       if (view && !near(e)) continue; const a = link(e); if (a && a !== e) continue;
       let kind = kindOf(e); const word = kind === 'button' ? arrowOf(e) : null;
-      if (!kind || !shown(e) || !(isNew(e) || (word && isNew(word)))) continue;
+      if (!kind || !shown(e) || !(isNew(e) || (word && isNew(word)) || cameWith(e))) continue;
       if (kind === 'button' && !e.matches('button,summary,input,a') && e.offsetWidth * e.offsetHeight > 120000) continue; // a whole section that calls itself a button
       if (kind === 'button' && e.form && e.type === 'submit') kind = 'send';
       list.push({ e, kind, word });
