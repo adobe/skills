@@ -19,7 +19,7 @@ export function atHour(clock, h) {
 }
 /**
  * Runs IN THE PAGE of ours: what stands at each of these places, { box, n, blocks } → [{ seen: [{ name, by }], of, look, own }]. of = our designs that lie on each other there, 0 = one box, whose
- * colours change at most; look = the same text while the same is shown; own = a block that reads the hour is part of it. `why`: by = our rule that shows a design, found by taking it away.
+ * colours change at most; look = the same text while the same is shown; fades = one of them is on its way in or out, which on a busy machine can stand at its start for a second; own = a block that reads the hour is part of it. `why`: by = our rule that shows a design, found by taking it away.
  */
 export function placesAtHour({ places, why }) {
   const name = (e) => `${e.localName}${e.id ? `#${e.id}` : ''}${[...e.classList].slice(0, 2).map((c) => `.${c}`).join('')}`; const drawn = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -37,7 +37,8 @@ export function placesAtHour({ places, why }) {
     const list = groups.sort((a, b) => Math.abs(a.length - n) - Math.abs(b.length - n))[0] || []; const seen = list.filter(drawn);
     const covers = all.filter((e) => shared(rect(e), box) >= 0.5 && rect(e)[2] * rect(e)[3] >= 0.4 * box[2] * box[3]);
     const paint = (e) => { const c = getComputedStyle(e); return `${name(e)} ${c.opacity} ${c.visibility} ${c.backgroundColor} ${c.backgroundImage}`; };
-    return { of: list.length, seen: seen.map((e) => ({ name: name(e), by: why && seen.length > 1 ? shownBy(e) : null })), look: [...new Set([...list, ...covers])].map(paint).join('\n'), own: blocks.some((b) => [...document.querySelectorAll(`.${CSS.escape(b)}`)].some((e) => shared(rect(e.closest('.section') || e), box) >= 0.5)) };
+    const fades = list.some((e) => e.getAnimations().some((a) => (a.pending || a.playState === 'running') && Number.isFinite(a.effect?.getComputedTiming().endTime)));
+    return { of: list.length, fades, seen: seen.map((e) => ({ name: name(e), by: why && seen.length > 1 ? shownBy(e) : null })), look: [...new Set([...list, ...covers])].map(paint).join('\n'), own: blocks.some((b) => [...document.querySelectorAll(`.${CSS.escape(b)}`)].some((e) => shared(rect(e.closest('.section') || e), box) >= 0.5)) };
   });
 }
 const built = () => document.readyState === 'complete' && ![...document.querySelectorAll('[data-block-status]')].some((e) => e.dataset.blockStatus !== 'loaded');
@@ -49,7 +50,7 @@ export async function lookAllDay(open, places, blocks, clock, alive = () => {}) 
       const h = todo.shift(); alive(); let page = null;
       try {
         page = await open(atHour(clock, h)); const end = Date.now() + LIMIT_MS; let was = ''; let since = 0; // one that fades into the next is both for a moment
-        while (Date.now() < end) { const ready = await page.evaluate(built); const now = JSON.stringify(await page.evaluate(placesAtHour, { ...ask, why: false })); if (!ready || now !== was) { was = now; since = Date.now(); } else if (Date.now() - since >= SETTLE_MS) break; await page.waitForTimeout(STEP_MS); }
+        while (Date.now() < end) { const ready = await page.evaluate(built); const seen = await page.evaluate(placesAtHour, { ...ask, why: false }); const now = JSON.stringify(seen); if (!ready || now !== was || seen.some((p) => p.fades)) { was = now; since = Date.now(); } else if (Date.now() - since >= SETTLE_MS) break; await page.waitForTimeout(STEP_MS); }
         out[h] = await page.evaluate(placesAtHour, { ...ask, why: true });
       } catch { out[h] = null; } finally { if (page) await page.context().close().catch(() => {}); }
     }
