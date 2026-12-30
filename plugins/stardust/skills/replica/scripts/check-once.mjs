@@ -464,7 +464,7 @@ export const OWED = 'pictures pass, actions owed';
 /** A width whose picture, text and links pass and whose actions were not used with the code of now: no pass, and no failed round. Pure. */
 export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons: [why] });
 /** Where the live page's own were never recorded: there is nothing to compare with, the pictures are judged all the same. */
-export const UNRECORDED = `${OWED}: the live page's are not recorded`;
+export const UNRECORDED = `${OWED}: the live page's are not recorded by these scripts`;
 /** The same width once they were used. Pure. */
 export function withActions({ owed, timeUp, ...r }, actions) { const reasons = actionReasons(actions); const now = { ...r, actions, pass: !reasons.length, reasons, ...(actions.error ? { error: actions.error } : {}) }; return withTime({ ...now, ...actionsLost(now) }); }
 export const UNJUDGED = 'not judged yet: its check is running or was stopped, run check again';
@@ -1009,6 +1009,8 @@ function liveActions(o, slug, w) {
   const own = dirs(slug); if (!own) return null; const owner = own.first.header.same ? (dirs(own.first.header.same) || {}).first : null;
   return { ...own, owner: owner && !owner.header.same && owner.header.key === own.first.header.key ? owner : null };
 }
+/** They are recorded, only by a version of these scripts whose records are not compared with this one's. */
+const otherVersion = (o, slug, w) => !liveActions(o, slug, w) && referenceDirs(o, slug, w).some((d) => existsSync(join(d, 'actions', 'record.json')));
 const ourActions = (o, slug, w) => join(tableDir(o, w), slug, 'actions-here');
 let eyes = null; // how two pictures of an open state are compared
 async function pictureEyes() {
@@ -1017,14 +1019,14 @@ async function pictureEyes() {
 }
 /** The page whose menus stand for this header of ours, and its record: a page can have handed them on since. */
 function menusOf(o, r, w) { let slug = null; let at = r; for (let i = 0; at && at.header.same && i < 5; i += 1) { slug = at.header.same; at = actionRecord(ourActions(o, slug, w)); } return { slug, record: at && !at.header.same ? at : null }; }
-const NO_ACTIONS = `the live page's actions are not recorded: start ${FREEZE_JOB}, then check`;
+const whyNoActions = (o, slug, w) => `the live page's actions are ${otherVersion(o, slug, w) ? 'recorded by another version of these scripts, whose records are not compared' : 'not recorded'}: start ${FREEZE_JOB}, then check`;
 /**
  * The actions of one page × width against the live page's → { key, of, used, compared, problems, notes } or { error }. `old` = the last answer: it
  * stands while both sides' records do. A header that both sides have from the same earlier page was judged there.
  */
 async function judgeActions(o, slug, w, old, why = null) {
   const here = actionRecord(ourActions(o, slug, w)); if (!here) return { error: `its actions could not be used: ${why || 'no record'}` };
-  const live = liveActions(o, slug, w); if (!live) return { error: NO_ACTIONS };
+  const live = liveActions(o, slug, w); if (!live) return { error: whyNoActions(o, slug, w) };
   const there = here.header.same === live.first.header.same; const { slug: on, record: menus } = here.header.same && !there ? menusOf(o, here, w) : {};
   const keeper = menus && live.first.header.same ? liveActions(o, on, w) : null; const shared = !!keeper && keeper.first.header.key === live.first.header.key;
   const of = [`rules ${RULES}`, ...[here, live.first, live.second, live.owner, menus, ...(shared ? [keeper.first, keeper.second] : [])].map((r) => (r ? r.at : '-'))].join(' '); if (old && !old.error && old.of === of && old.key === here.made.key) return old;
@@ -1695,7 +1697,7 @@ async function checkNow(o) {
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
   if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
-  if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : `Start ${FREEZE_JOB} again, it takes only what is missing`}, then check. No round is used by it, and the pictures are judged: repair what they show`);
+  const otherWay = silent.filter((x) => x.ws.some((w) => otherVersion(o, x.slug, w))); if (silent.length) console.log(`cannot pass yet, the live page's menus and actions are not recorded${otherWay.length ? ` by this version of the scripts (${otherWay.length === silent.length ? 'there are records' : `of ${otherWay.map((x) => x.slug).join(', ')} there are records`} of another one, which are not compared)` : ''}: ${silent.map((x) => `${x.slug} (${x.ws.join(', ')})`).join(', ')}. ${freezeSays().running ? 'The running freeze takes them once more' : `Start ${FREEZE_JOB} again, it takes only what is missing`}, then check. No round is used by it, and the pictures are judged: repair what they show`);
   if (tagged.size) { const hosts = [...new Set([...tagged.values()].flat())]; console.log(`${tagged.size} page(s) ask for measuring services on this test address (${some([...tagged.keys()])}: ${hosts.slice(0, 4).join(', ')}${hosts.length > 4 ? ` and ${hosts.length - 4} more` : ''}). Nothing left this browser, but every other visitor of it is counted in the customer's figures: load tags only on the customer's own domain (dynamics/reference/martech.md)`); log(o, 'measuring kept in', { pages: tagged.size, hosts }); }
   // of a page that passes this stands in summary.md only: to change it for that alone costs a check of it. Here where it, or one of its own blocks, is changed anyway
   if (o.stage !== 'prototype') { const own = (slug) => Object.keys((chosen.has(slug) && inputs(chosen.get(slug)).blocks) || {}).filter((b) => !/^(header|footer|fragment)$/.test(b)); const tall = heightsAnyway(pages, own); tall.slice(0, 3).forEach((l) => console.log(`while you repair it: ${l} than on the live page. Fails nothing, needs no check of its own`)); if (tall.length > 3) console.log(`… and ${tall.length - 3} more such pages in ${join(out, 'summary.md')}`); }
