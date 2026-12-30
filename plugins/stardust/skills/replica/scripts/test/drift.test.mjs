@@ -14,6 +14,8 @@ const page = (tall = {}, off = {}, room = {}) => { let y = 0; return Array.from(
 const live = page(); assert.equal(firstDrift(live, page()), null); assert.equal(firstDrift(live, page({}, { 4: 5 })), null, 'one that is off alone moves nothing');
 assert.deepEqual(firstDrift(live, page({ 3: 0.14, 7: 0.14 })), { y: 300, kind: 'image', text: 'Text 3', next: 'Text 4', live: 100, ours: 100.14, more: 1 });
 { const d = firstDrift(live, page({ 1: 0.03, 3: 0.03 })); assert.equal(d.y, 100, 'two that add up'); assert.equal(d.ours, 100.03); }
+{ const d = firstDrift(live, page({ 1: 0.02, 3: 0.04, 5: 0.04 })); assert.equal(d.text, 'Text 3', 'the first of the largest, not the first that is off by a step of rounding'); }
+assert.equal(firstDrift(live, page({ 1: 0.02 }, { 4: 0.3, 5: 0.3, 6: 0.3, 7: 0.3, 8: 0.3, 9: 0.3, 10: 0.3, 11: 0.3 }))?.room, true, 'one that explains a small part of it is not the cause: the room is');
 { const d = firstDrift(live, page({}, {}, { 5: -0.4 })); assert.equal(d.room, true); assert.deepEqual([d.y, d.live, d.ours], [400, 100, 99.6]); }
 assert.equal(firstDrift(live, page().slice(0, 3)), null); assert.equal(firstDrift([], []), null);
 const table = { cols: ['end', 'parent', 'sel', 'y', 'h'], rows: [[5, -1, 'body', 0, 500], [3, 0, 'figure', 10, 100.36], [3, 1, 'div', 10, 100.36], [3, 2, 'img', 10, 100.1], [4, 0, 'p', 120, 20]] };

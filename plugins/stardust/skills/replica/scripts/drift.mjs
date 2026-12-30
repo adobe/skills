@@ -36,10 +36,12 @@ export function firstDrift(live, ours) {
   const count = (l) => l.reduce((m, i) => m.set(i.key, (m.get(i.key) || 0) + 1), new Map()); const [a, b] = [count(live), count(ours)]; const queue = new Map(); for (const i of ours) queue.set(i.key, [...(queue.get(i.key) || []), i]);
   const pairs = live.filter((i) => i.box[1] > 0 && a.get(i.key) === b.get(i.key)).map((i) => ({ l: i, o: queue.get(i.key).shift() })).filter((p) => p.o.box[1] > 0).sort((p, q) => p.l.box[0] - q.l.box[0]);
   const off = (p) => p.o.box[2] - p.l.box[2]; const taller = (p) => p.o.box[3] - p.l.box[3]; const before = 0; // both begin at the top
+  // a box that is off by one step of the browser's rounding stands above most drifts and is not what makes them
+  const largest = (l, step) => { const by = l.map((p) => Math.abs(taller(p))); return by.reduce((n, v) => n + v, 0) >= Math.abs(step) - STEP / 2 ? l.find((p, i) => by[i] >= Math.max(...by) * 0.6) : null; };
   for (let i = 0; i < pairs.length; i += 1) {
     const here = off(pairs[i]); const next = pairs.slice(i, i + LASTS); if (Math.abs(here - before) < STEP || next.filter((p) => (off(p) - before) * Math.sign(here - before) >= STEP).length < Math.min(OF, next.length)) continue;
     const step = here - before; const above = pairs.slice(0, i).filter((p) => p.l.box[2] + p.l.box[3] <= pairs[i].l.box[2] + 1); const gap = (p) => pairs[i].o.box[2] - p.o.box[2] - pairs[i].l.box[2] + p.l.box[2];
-    const cause = above.filter((p) => Math.abs(taller(p) - step) < STEP / 2).pop() || above.find((p) => taller(p) * Math.sign(step) >= STEP / 5); // one that is off by as much, or the first of several that add up to it
+    const cause = above.filter((p) => Math.abs(taller(p) - step) < STEP / 2).pop() || largest(above.filter((p) => taller(p) * Math.sign(step) >= STEP / 5), step); // one that is off by as much, or of several that add up to it the first of the largest
     const p = cause || above.at(-1); if (!p || (!cause && Math.abs(gap(p) - step) >= STEP)) return null; // nothing recorded explains it: nothing is said
     const more = pairs.filter((q) => q !== p && q.l.box[2] > p.l.box[2] && q.l.kind === p.l.kind && Math.abs(taller(q)) >= STEP / 5 && cause).length;
     const base = { y: Math.round(p.l.box[2]), kind: p.l.kind, text: p.l.text || '', next: pairs[i].l.text || '' };
