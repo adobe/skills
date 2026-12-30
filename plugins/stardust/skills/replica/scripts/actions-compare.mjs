@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 21; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 22; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;

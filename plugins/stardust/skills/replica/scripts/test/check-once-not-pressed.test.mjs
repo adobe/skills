@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { pressItems } from '../actions-compare.mjs';
+import { RULES, pressItems } from '../actions-compare.mjs';
 import { forClose, judged } from '../not-seen.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
@@ -30,6 +30,7 @@ await t.check('one answer for two controls; then the pages pass, and a person pr
   r = await t.run(); assert.deepEqual(passes(), [true, true, true, true], r.out); const c = forClose(JSON.parse(t.get('stardust/replica/gates/check/summary.json')).rows); assert.equal(c.person.length, 3); assert.match(c.person[0].text, /is pressed by no check, here or on the live page: .*Built in blocks\/offer\. Press it once on ours$/); assert.equal(c.nothing.length, 1); assert.match(c.nothing[0].text, /Subscribe is pressed by no check; a press shows a visitor nothing/);
 });
 await t.check('it stands in the next check, and falls with the block; the live page is not asked for any of it', async () => {
-  r = await t.run(); assert.deepEqual(passes(), [true, true, true, true], r.out); t.put('blocks/offer/offer.js', 'export default () => 1;\n'); r = await t.run(); assert.deepEqual(passes(), [false, false, true, true], r.out); assert.match(why('votes'), /Answers entered before have fallen, blocks\/offer is new/); assert.equal(t.loads.live, loads);
+  const file = 'stardust/replica/gates/check/pages/link.json'; const old = t.file('link'); old.widths[360].actions.of = old.widths[360].actions.of.replace(`rules ${RULES}`, `rules ${RULES - 1}`); old.widths[360].actions.compared = 99; t.put(file, JSON.stringify(old)); // a verdict by the rules before these
+  r = await t.run(); assert.deepEqual(passes(), [true, true, true, true], r.out); const { of, compared } = t.record('link').actions; assert.ok(of.startsWith(`rules ${RULES} `) && compared !== 99, 'compared again by the rules of now'); t.put('blocks/offer/offer.js', 'export default () => 1;\n'); r = await t.run(); assert.deepEqual(passes(), [false, false, true, true], r.out); assert.match(why('votes'), /Answers entered before have fallen, blocks\/offer is new/); assert.equal(t.loads.live, loads);
 });
 await t.end();
