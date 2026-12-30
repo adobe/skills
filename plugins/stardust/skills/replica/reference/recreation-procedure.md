@@ -489,7 +489,8 @@ verbatim** — this is precisely the step agents skip when unprompted.
 **The evidence rule: motion is OBSERVED at runtime, never inferred from
 static classes or CSS rules.** Run `../scripts/motion-observe.mjs` ONCE per
 archetype live URL (full down+up scroll traversal; `--click` each
-carousel/widget control; `--hover` each distinct card/teaser/button
+carousel/widget control that opens, turns or shows something, never one
+that sends or adds (`check-once.md`); `--hover` each distinct card/teaser/button
 family; reuse the JSON — observation costs live hits like any probe).
 Implement ONLY behaviors that measurably fired, with the recorded trigger
 mechanism, durations, and thresholds. Static source CSS is then the

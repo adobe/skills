@@ -72,8 +72,11 @@ pointer, what starts by itself, films, forms (their size, their fields, the addr
 closed: go through all of it on one page of every type, at 1440 and 360, while the check runs that says so in its first lines (`NOW: this
 check judges a page of every type`, once in a run). Enter at once what you compared, before you repair (`by-hand.mjs --did …`): every later
 check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. **On
-the live page a form is only looked at**: read its messages in its code. On ours only `form-flow` presses the send button,
-empty or filled, never you by hand: a form that does not check its fields sends at once, to the customer. Put
+the live page press only what opens, turns, closes or shows something. Never what sends, saves, adds, removes from a list, orders,
+books, votes, rates, signs in or up, also not with empty fields**: it reaches the customer's own systems. If you aren't sure, don't
+press it. Compare such a control by reading its markup and its script, a form's messages too, and name it in the report as `not pressed
+on live`. The same on ours when it would reach the real outside service: there only `form-flow` presses a send button, empty or filled,
+never you by hand. Put
 the faults in one list, fix them together with what the check found, publish once, check once: each late change to
 shared code makes every page that uses it due again. A fault you still find after that check is fixed too: again all of
 them together, then one check.
@@ -229,7 +232,7 @@ What the time did not suffice for is used once more, alone. If that is not enoug
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
-own): the check cannot tell what it does. Use each one on the live page and on ours, repair ours where it does less, and
+own): the check cannot tell what it does. Use each one on ours, and on the live page as far as the rule above lets you, repair ours where it does less, and
 say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them. `BY NAME ONLY`
 names lists of which only the first entries were opened (a third menu level, a long list of choices): look at the others.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
