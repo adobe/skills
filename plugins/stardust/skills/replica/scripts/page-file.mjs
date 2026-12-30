@@ -7,11 +7,12 @@
  *          → stardust/replica/page-files/<slug>.md. Reads the frozen captures only: no browser, no request.
  *          Every text, picture, control and coloured box of the page, in its order: words, address, type, and its box at every width.
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
- *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
+ *        node page-file.mjs off <slug> <url of our page> [--widths …]
  *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, then what is another copy or part of its picture, one line for all widths; of
- *          more than LINES the largest (--all: every one). A font that only has another name here is said once, for all pages. Not said: what needs no repair, as another line height that moves nothing, a map's own words, a file of
+ *          more than 25 the 25 largest, which is what to repair first: the smaller ones often go with them, and the check says what is left. --all = every line,
+ *          only when those are repaired and the check still names something this list does not explain. A font that only has another name here is said once, for all pages. Not said: what needs no repair, as another line height that moves nothing, a map's own words, a file of
  *          another shape at a width whose picture passed the last check. Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
- *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
+ *        node page-file.mjs off <slug> <slug> … <our host> [--widths …]
  *          → the same of several pages in one browser: what is off alike on two or more of them comes first, once, with its pages
  *        node page-file.mjs styles <slug> <part> [--up <n>] [--nth <n>] [--widths …]
  *          → what is set on the elements of one part, and at which width it switches: layout, padding, gaps, borders, shadows, gradients,
@@ -504,7 +505,7 @@ async function main(argv) {
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
     const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); let results = []; let fonts = [];
     await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
-    ({ names: fonts, pages: results } = oneFont(results)); const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = fonts.length > 0 || results.some((x) => x.rows.length);
+    ({ names: fonts, pages: results } = oneFont(results)); const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: repair these first, the check says what is left`); }; const off = fonts.length > 0 || results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
     if (fonts.length) console.log(`${several ? '\n' : ''}${fonts.map((l) => `- ${l}`).join('\n')}`);
     if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
