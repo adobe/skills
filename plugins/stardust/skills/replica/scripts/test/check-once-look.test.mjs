@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* eslint-disable no-console, max-len, object-curly-newline */
 /**
- * check-once.mjs lookInPage: what draws nothing by itself does not change the look of a page (an element's margins, the order in which the families of
- * @font-face came, a font without a file that no text uses), and each of the three does where it draws something. Real Chrome.   Run: node <this file>
+ * check-once.mjs lookInPage: what draws nothing by itself does not change the look of a page (an element's margins, its least and largest size, where words may break, the order in which the families of
+ * @font-face came, a font without a file that no text uses), and each of them does where it draws something. Real Chrome.   Run: node <this file>
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -22,6 +22,14 @@ try {
   await check('margins: another way to the same place is the same look; a box that moved is not, nor a margin that only ::before has', async () => {
     const at = (right, x) => look(`.b{width:100px;margin-right:${right}px;margin-left:${x}px}p{width:100px}`, TWO); const same = await at(0, 9); assert.equal(await at(50, 9), same, 'nothing stands to its right'); assert.notEqual(await at(0, 10), same);
     const sign = (m) => look(`.b::before{content:"x";float:left;margin-top:${m}px}p{width:100px;height:60px}`, TWO); assert.notEqual(await sign(4), await sign(5));
+  });
+  await check('where words may break and how large a box may be: the same look where every line and box stays, another one where one moves', async () => {
+    const LONG = 'Donaudampfschifffahrtsgesellschaft'; const text = (css, words, tag = 'p') => look(`${tag}{width:120px;font:16px sans-serif}${css}`, `<${tag}>${words}</${tag}>`);
+    for (const rule of ['overflow-wrap:break-word', 'overflow-wrap:anywhere', 'word-break:break-all', 'line-break:anywhere']) { const short = await text('', 'One two'); assert.equal(await text(`body{${rule}}`, 'One two'), short, rule); assert.notEqual(await text(`body{${rule}}`, LONG), await text('', LONG), rule); }
+    for (const rule of ['max-width:200px', 'min-width:10px', 'max-height:900px', 'min-height:5px', 'max-inline-size:200px']) assert.equal(await text(`p{${rule}}`, 'One two'), await text('', 'One two'), rule);
+    for (const rule of ['max-width:90px', 'min-width:130px', 'max-height:10px', 'min-height:50px', 'min-block-size:50px']) assert.notEqual(await text(`p{${rule}}`, 'One two'), await text('', 'One two'), rule);
+    assert.notEqual(await text('textarea{overflow-wrap:normal}', LONG, 'textarea'), await text('textarea{overflow-wrap:anywhere}', LONG, 'textarea'), 'the lines of a field are not read');
+    const put = (words, rule) => look(`p{width:120px;height:90px}p::before{content:"${words}";display:block;height:60px;${rule}}`, '<p>x</p>'); assert.notEqual(await put(LONG, 'overflow-wrap:anywhere'), await put(LONG, ''), 'nor those of words a style puts in'); assert.equal(await put('', 'overflow-wrap:anywhere'), await put('', ''));
   });
   await check('a change of colour that is still on its way is drawn as it ends: the look is the one of the page at rest', async () => {
     const css = 'p{color:#111;transition:color 5s}p.on{color:#c00}'; const rest = await look(css, '<p>Words</p>'); const back = () => p.evaluate(async () => { const e = document.querySelector('p'); const f = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); await f(); e.className = 'on'; await f(); e.getAnimations().forEach((a) => a.finish()); e.className = ''; await f(); e.removeAttribute('class'); });

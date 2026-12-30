@@ -939,7 +939,8 @@ export function shownInPage() {
  * What a page draws, as one short string, or null when that cannot be told (a canvas). Runs in the browser. Every box that is
  * drawn: its place, all its computed styles, those of ::before and ::after, its text with the place of every line, the
  * file and state of its images, the address of films and frames; the fonts that loaded; the rules computed styles do not show.
- * What draws nothing by itself is left out: an element's margins (its place says it), in which order the families of @font-face came (within one
+ * What draws nothing by itself is left out: an element's margins and its least and largest size (its place says them), where its words may break (the place of every
+ * line says it; not in a text field and in words a style puts in, whose lines are not read), in which order the families of @font-face came (within one
  * family the order counts), and whether a font without a file is loaded where the one before it in every such text is. Two equal looks draw the same picture. The host's own name does not count.
  */
 export function lookInPage(refused = []) {
@@ -947,15 +948,14 @@ export function lookInPage(refused = []) {
   const plain = (t) => String(t).replaceAll(location.origin, '').replaceAll(location.host, '');
   const add = (t) => { const x = plain(t); for (let i = 0; i < x.length; i += 1) { const c = x.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ 31, 2654435761); b = Math.imul(b ^ 37, 1597334677); };
   const box = (r) => [r.x + scrollX, r.y + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(' ');
-  const all = (cs) => names.map((n) => cs.getPropertyValue(n)).join(';');
   for (const m of document.getAnimations()) { try { if (m.constructor.name === 'CSSTransition') m.finish(); else { m.pause(); m.currentTime = 0; } } /* a change of colour on its way, after a note was closed over a link: drawn as it ends */ catch { /* not ours to stop */ } }
-  let canvas = false; const range = document.createRange(); const placed = names.filter((n) => !n.startsWith('margin-')); const texts = new Set(); // the font lists in use
+  let canvas = false; const range = document.createRange(); const BREAKS = /^(overflow-wrap|word-break|(-webkit-)?line-break)$/; const boxed = names.filter((n) => !/^(margin-.*|(min|max)-(width|height|inline-size|block-size))$/.test(n)); const placed = boxed.filter((n) => !BREAKS.test(n)); const drawn = names.filter((n) => !BREAKS.test(n)); const texts = new Set(); // the font lists in use
   const walk = (node) => {
     for (const n of node.childNodes) {
       if (n.nodeType === 3) { if (n.data.trim()) { range.selectNodeContents(n); add(n.data); for (const r of range.getClientRects()) add(box(r)); } } else if (n.nodeType === 1 && !/^(script|style|link|meta|title|noscript|template)$/i.test(n.tagName)) {
         const cs = getComputedStyle(n); if (cs.display === 'none') continue;
-        add(n.tagName); add(box(n.getBoundingClientRect())); add(placed.map((k) => cs.getPropertyValue(k)).join(';')); texts.add(cs.fontFamily); if (n.scrollTop || n.scrollLeft) add(`${n.scrollTop} ${n.scrollLeft}`);
-        for (const p of ['::before', '::after']) { const q = getComputedStyle(n, p); if (!/^(none|normal)$/.test(q.content)) { add(p); add(all(q)); texts.add(q.fontFamily); } }
+        add(n.tagName); add(box(n.getBoundingClientRect())); add((n.localName === 'textarea' ? boxed : placed).map((k) => cs.getPropertyValue(k)).join(';')); texts.add(cs.fontFamily); if (n.scrollTop || n.scrollLeft) add(`${n.scrollTop} ${n.scrollLeft}`);
+        for (const p of ['::before', '::after']) { const q = getComputedStyle(n, p); if (!/^(none|normal)$/.test(q.content)) { add(p); add((/[\p{L}\p{N}]/u.test(q.content.replace(/url\([^)]*\)/g, '')) ? names : drawn).map((k) => q.getPropertyValue(k)).join(';')); texts.add(q.fontFamily); } }
         const tag = n.localName;
         if (tag === 'canvas') canvas = true;
         if (tag === 'img') add(`${n.currentSrc || n.src} ${n.complete && n.naturalWidth > 0}`);
