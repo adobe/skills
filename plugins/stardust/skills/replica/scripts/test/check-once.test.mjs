@@ -389,10 +389,11 @@ check('actions: a problem fails the width and asks for a second look, a note doe
   const old = { ...bad, fails: 1 }; assert.equal(roundsUsed(old, bad), 1); assert.equal(roundsUsed(old, of({ key: 'k2', problems: [p], notes: [] })), 2);
   assert.match(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k1', problems: [p] } } }), /it draws what it drew/); assert.equal(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k2', problems: [] } } }), null);
 });
-check('noTimeLine: controls the time was up for are counted, most first; other notes are not, and nobody fails for it', () => {
+check('noTimeLine: controls the live page had no time for are counted and named, most first; what ours had no time for is not, nor a note', () => {
   const late = { control: ['Menu'], what: 'not compared', detail: 'not used on the live page: no time left' }; const other = { ...late, detail: "not used on the live page: another company's" }; const page = (slug, w, notes) => ({ slug, widths: { [w]: { pass: true, actions: { problems: [], notes } } } });
   assert.equal(noTimeLine([page('a', 360, [other]), { slug: 'b' }, { slug: 'c', widths: { 768: { pass: true } } }]), '');
-  assert.match(noTimeLine([page('a', 360, [late, other]), page('b', 1440, [late, { ...late, what: 'not found here' }])]), /^3 control\(s\) not compared, no time left: b 1440 px \(2\), a 360 px \(1\)\. /);
+  const open = (slug, width, ...names) => ({ slug, widths: { [width]: { actions: { notes: [other], problems: [...names.map((n) => ({ control: ['Map', n], what: 'not judged', time: true, there: true })), { control: ['Own'], what: 'cannot be used', time: true }] } } } });
+  assert.match(noTimeLine([open('a', 360, 'P1'), open('b', 1440, 'P2', 'P3')]), /^3 control\(s\) not compared, no time left: b 1440 px \(2: "Map › P2", "Map › P3"\); a 360 px \(1: "Map › P1"\)\. /);
   const like = { ...late, detail: `not used on the live page: ${UNUSED.kind}` }; assert.equal(alikeLine([page('a', 360, [late, other])]), ''); assert.equal(noTimeLine([page('a', 360, [like])]), ''); assert.match(alikeLine([page('a', 360, [like, late]), page('b', 1440, [like, like])]), /^Not checked, 3 alike: b 1440 px \(2\), a 360 px \(1\)\. .*no script of your own/);
 });
 console.log(failed ? `\ncheck-once: ${failed} check(s) failed` : '\ncheck-once: all checks passed');

@@ -131,7 +131,7 @@ export const missingOf = (list, path = []) => list.flatMap((c) => { const way = 
 /** What another load has to use for them: these, and for one that came only after something had been used (`late`, the cross of a map's card) what had been pressed before it (`came`), for that alone. Pure. */
 export const waysTo = (list) => [...missingOf(list), ...[...new Set(list.filter((c) => c.late && c.came && missingOf([c]).length).map((c) => c.came))].flatMap((name) => { const c = list.find((x) => x.did && !x.late && nameOf(x) === name); return c ? [`${stepOf(c, list)}\n`] : []; })];
 const NO_ANSWER = [UNUSED.time, UNUSED.left, UNUSED.header, UNUSED.reach, UNUSED.gone, UNUSED.under]; // of another load: these stay open
-export const MORE_LOADS = 2; // of the live page, for what the first one did not reach
+export const MORE_LOADS = 6; // of the live page at most, for what the first one did not reach. One that brings nothing is the last one
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, live = [], alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
@@ -571,7 +571,7 @@ export function joinMissing(r, next, rename = (f) => f) {
   } }; if (!why) walk(r.controls, next.controls);
   if (next) { r.forms.push(...next.forms); r.requests.push(...next.requests); r.ms += next.ms; r.at = next.at; if (joined) { r.used += next.used; r.tries += next.tries; } for (const m of (joined && next.restless) || []) if (!r.restless.some((x) => x.k === m.k && x.t === m.t)) r.restless.push(m); }
   r.late = lateOf(r.controls); if (r.left) { r.left.lost = unusedOf(r.controls, UNUSED.left); if (!r.left.lost && !r.left.open) delete r.left; }
-  r.more = { loads: (r.more?.loads || 0) + 1, joined: (r.more?.joined || 0) + joined, ms: (r.more?.ms || 0) + (next?.ms || 0), ...(why ? { why } : {}) }; return { joined, why };
+  r.more = { loads: (r.more?.loads || 0) + 1, joined: (r.more?.joined || 0) + joined, ms: (r.more?.ms || 0) + (next?.ms || 0), ...(why ? { why } : {}), ...(joined ? {} : { end: true }) }; return { joined, why };
 }
 /** The same for the record in `dir`, with the pictures of the one in `from`. */
 export function joinRecord(dir, from) {

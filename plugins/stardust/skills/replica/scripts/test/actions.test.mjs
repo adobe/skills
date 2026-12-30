@@ -293,7 +293,7 @@ await check('choices with no form around them are used, eight of a long list; a 
   assert.deepEqual(of(a, 'Choose a number').map((x) => x.unused || 'used'), [...Array(8).fill('used'), ...Array(4).fill(UNUSED.like)]); assert.deepEqual(of(a, 'Country').map((x) => x.unused), Array(3).fill(UNUSED.form)); assert.equal(say(a, b), ''); assert.match(say(a, dead), /^action "Choose a time › Night" [^\n]+$/); assert.ok(a.ms < 45000, `${a.ms} ms`);
 });
 await check('a header that was used on an earlier page: listed, not used again', () => { const h = menus.controls.filter((c) => c.at === 'header'); assert.equal(menus.header.same, 'home'); assert.ok(h.length > 2 && h.every((c) => c.unused === UNUSED.header && !c.did)); assert.equal(menus.header.key, live.get('menu 1440').header.key); });
-await check('out of time: listed as not used, and that fails our page', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.deepEqual(n.problems, []); assert.ok(n.notes.some((x) => /no time left/.test(x.detail))); });
+await check('out of time: listed as not used, and that fails our page; out of time on the live page: open, by name', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.ok(n.problems.length); assert.ok(n.problems.every((x) => x.time && x.there && /not used on the live page: no time left/.test(x.detail)), 'the live page is what is owed, not a fault of ours'); });
 await check('the record in words names what opens, its links and its place', () => { const t = actionsText(live.get('menu 1440'), { header: true }); assert.match(t, /\*\*Tours\*\* \(header.*pointed at; shows 4 things in 0, 80, 642 × /); assert.match(t, /- Night tours → http.*\/tours\/night-tours/); });
 
 await check('the menus are a text of their own: every control is in one of the two, none in both, and the page says where the menus are', () => {
@@ -311,8 +311,9 @@ await check('a panel that several controls open alike is written once: then wher
 });
 const did = (more = {}) => ({ by: 'press', appeared: [], box: null, gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null, none: false, ...more }); const rec = (controls, more = {}) => ({ header: { key: 'k' }, controls, links: [], words: [], ...more });
 const said = (l, b) => { const r = compareActions(rec(l), rec(b), { place }); return [r.problems.map(sayAction), r.notes.map((n) => `${n.what}: ${n.detail}`)]; };
+const look = (rows, more = {}) => ({ rows: Object.fromEntries(rows.map((r) => [r.id, r])), state: { scroll: 0, path: '/', media: [], ...more } });
 await check('changes: a row that was rebuilt and looks the same did not change; one that moves by itself says nothing', () => {
-  const look = (rows, more = {}) => ({ rows: Object.fromEntries(rows.map((r) => [r.id, r])), state: { scroll: 0, path: '/', media: [], ...more } }); const r = (id, t, x = 0) => ({ id, k: 'text', t, x, y: 0 });
+  const r = (id, t, x = 0) => ({ id, k: 'text', t, x, y: 0 });
   assert.deepEqual(changes(look([r(1, 'a')]), look([r(2, 'a')])).appeared, []); assert.deepEqual(changes(look([r(1, 'a')]), look([r(1, 'b')]), new Set([1])).appeared, []); assert.equal(changes(look([r(1, 'a')]), look([r(1, 'a', 50)])).moved[0].dx, 50);
   const media = (l, m) => changes(look([], { media: l }), look([], { media: m })).media; const v = (id, plays) => ({ id, plays }); assert.deepEqual(media([v(1, true)], [v(2, true)]), [], 'it was playing before and was only made anew');
   assert.deepEqual(media([v(1, true)], [v(2, true), v(3, true)]), ['plays']); assert.deepEqual(media([v(1, true)], [v(1, false), v(2, true)]), ['stops', 'plays']); assert.deepEqual(media([], [v(1, false)]), []);
