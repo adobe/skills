@@ -97,7 +97,9 @@ them together, then one check.
    for the others**: rebuild and check it that way as soon as you know its cause. If it fails there too, it gets one more
    check at once, as soon as it is changed: `check --only <slug>`, this once only. When you find a page's cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
-   more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
+   more by the whole gate. The output says what still stands in the way. If it fails that one too and you change it since,
+   it gets **one final check**: with the check of all pages, without `--only`, when nothing else is open. So repair all its
+   causes in one go; nothing comes after it, pass or not. All of these are kept while
    another page is in work, and the output names it: fix all of them first, then check without `--only`. A page whose
    film, map or widget is refused to our address cannot pass: use the features before the last checks
    (`dynamics-check.mjs --require-operated`), then it holds up no other page. Its other faults are yours.
