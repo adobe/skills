@@ -22,6 +22,7 @@ const EXEMPT = {
   'dynamics/scripts/tags-check.mjs': [1, 'our own page under the customer\'s address, in a browser that reaches nobody'],
   'extract/scripts/crawl.mjs': [3, 'the cookie question'],
   'extract/scripts/style-census.mjs': [1, 'the cookie question'],
+  'replica/scripts/card-links.mjs': [1, 'one press on our own page, after which every request is stopped'],
   'stardust/scripts/live-session.mjs': [4, 'the cookie question, and what closes a note that opened by itself'],
 };
 

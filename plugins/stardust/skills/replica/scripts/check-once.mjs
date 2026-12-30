@@ -37,7 +37,7 @@ import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs'
 import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from './drift.mjs';
 import { hardSpaces, spacesLine } from './hard-spaces.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
-import { cardRepairs, deadPictures, overLine, overLink, overRepairs, shortLayers } from './card-links.mjs';
+import { cardRepairs, deadPictures, kindsPlaces, overFaults, overKinds, overLine, overLink, overRepairs, pressKinds, shortLayers } from './card-links.mjs';
 import { dayLines, dayRepairs, lookAllDay, readsHour } from './day-designs.mjs';
 import { SHEETS_DIR, sheetsKept } from './live-sheets.mjs';
 import { headRepairs, headsInPage, lostHeads } from './reader-heads.mjs';
@@ -443,7 +443,7 @@ export function widthResult(row, read) {
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!pixelOk && read && read.drift) r.reasons = r.reasons.map((l) => (/^pixel /.test(l) ? `${l} (${read.drift})` : l)); // on the line it explains: a line of its own would count as a cause
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
-  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []));
+  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []), ...(read.dead || []));
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error, ...actionsLost(r) }; }
@@ -1426,6 +1426,20 @@ async function checkNow(o) {
       } finally { await b.close().catch(() => {}); }
     });
   };
+  /** What lies over the link of a card and leads nowhere (card-links.mjs): one of each kind is pressed on ours, where most of them are, in a load of its own. A press that does nothing is a fault at every width where the kind is (`dead`). */
+  const pressCards = async (slug, build, seen) => {
+    const { newPage, goto } = front; const reads = Object.fromEntries(Object.entries(seen).filter(([, x]) => x && x.read && !x.read.error && !x.reused && x.read.above).map(([w, x]) => [w, x.read])); const open = () => overKinds(reads).filter((k) => !k.said);
+    if (open().length) await browse(o, { step: 'press cards', slug, kinds: open().length }, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' });
+      try {
+        for (let left = Object.keys(reads).length; left; left -= 1) { const n = (x) => open().filter((k) => k.widths.includes(x)).length; const best = Object.keys(reads).filter((x) => !reads[x].above.pressed).sort((x, y) => n(y) - n(x))[0]; if (!best || !n(best)) break; // at most one load a width, mostly one in all
+          const page = await newPage(b, { viewport: { width: Number(best), height: 900 }, locale: languageOf(o, slug, Number(best)) }); reads[best].above.pressed = true;
+          try { await front.uncounted(page.context(), build); await openToWatch(page, async () => { const r = await goto(page, build, { waitUntil: 'load', timeout: 60000 }); if (r && r.status() >= 400) throw new Error(`build answered ${r.status()}`); }, tidyOf(slug, Number(best))); const said = await pressKinds(page, open().map((k) => k.key)); for (const r of Object.values(reads)) for (const [key, what] of said) for (const p of kindsPlaces(r.above, key)) p.said = what; } catch (e) { log(o, 'press cards', { slug, width: Number(best), error: last(e.message.split('\n')[0]) }); } finally { await page.close().catch(() => {}); }
+        }
+      } finally { await b.close().catch(() => {}); }
+    });
+    for (const [w, lines] of Object.entries(overFaults(reads))) reads[w].dead = lines;
+  };
   /** Where the live page keeps several designs in one place and our code reads the hour: ours once at every hour of a day (day-designs.mjs), at the widest width up to 1440. A line, no fault. */
   const days = new Map(); const allDay = async (slug, build, seen, got) => {
     if (o.stage === 'prototype') return; const w = o.widths.filter((x) => x <= 1440).sort((a, b) => b - a)[0]; const { read, reused } = seen[w] || {}; if (!read || read.error || reused) return; if (days.has(slug)) { read.day = days.get(slug); return; }
@@ -1711,7 +1725,7 @@ async function checkNow(o) {
     // on it from its first check on: their repair takes as long as that of the pictures
     const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
     const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
-    await watchOurs(slug, build, seen); await allDay(slug, build, seen, got);
+    await watchOurs(slug, build, seen); await allDay(slug, build, seen, got); await pressCards(slug, build, seen);
     const own = Object.keys(entriesOf.get(slug) || {}).filter((k) => k.startsWith('block ')).map((k) => k.slice(6)); const asks = {}; // the files it asked for, as they are now
     for (const w of o.widths) { const l = reuse(w) ? (prev.widths[w] || {}).asked : got[w] && got[w].asked && Object.fromEntries(filesAsked(got[w].asked, own).map((f) => [f, noteOf(f, began)])); if (l && Object.keys(l).length) asks[w] = l; }
     // what no check presses, on either side: the page passes with an answer only

@@ -217,7 +217,8 @@ chooses the state and not the browser, say so in your report.
 is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:
 position the card, and nothing between it and the link. The line says so too when the link covers less than nine tenths of the picture,
 or only its own words. The other way round, **a press on … does nothing**: something in the card lies over the link, mostly an arrow with a
-`mask` or a positioned picture (REPAIR, one line for a kind of card; the cure is in SKILL.md, "What moves and what reacts"). The result says how
+`mask` or a positioned picture (one line for a kind of card; the cure is in SKILL.md, "What moves and what reacts"). It fails, for one of the kind was
+pressed on ours and nothing came of it; a script on the card that answers makes it right. The result says how
 many points were asked; a kind of card that was never asked is named: press it by hand, as what is lost only under the pointer.
 
 **A link to a place in its own page that is not there** (`leads nowhere`) fails, also where the live page's link was not used, unless the

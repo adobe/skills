@@ -9,7 +9,7 @@
  * (and `pointer-events` says nothing here: it is off everywhere while the picture is taken).
  * The other way round the layer reaches everything and something in the card lies over it: an arrow with a mask, a positioned picture, a lifted text. overLink asks the page itself
  * what is on top, point by point, after the picture, when it answers a visitor again. Not seen: what is lost only under the pointer.
- * All of it are lines to repair, they fail nothing. Imported by check-once.mjs and close-run.mjs.
+ * The layer that is too short is a line to repair and fails nothing. What lies over it fails the page once a real press there did nothing (pressKinds). Imported by check-once.mjs and close-run.mjs.
  */
 const SHOWN = 3; // cards named in the line
 
@@ -56,7 +56,7 @@ export function shortLayers() {
 }
 /**
  * Runs IN THE PAGE, thawed: every card whose link is stretched over all of it is asked every 8 to 24 px, and in the middle of each of its parts, what is on top there. In the card, and in no link or control: a press there does nothing →
- * { cards, asked: points, kinds: { card: [how many, how many of them answered] }, places: [{ href, text, card, layer, what, why, n, box }] }. The card itself (its border) does not count. The page is scrolled within this one call and
+ * { cards, asked: points, kinds: { card: [how many, how many of them answered] }, places: [{ href, text, card, layer, what, why, n, at: a point of it, box }] }. The card itself (its border) does not count. The page is scrolled within this one call and
  * back, so it draws nothing and hears of nothing in between. A card has no answer outside the window (in a row that slides), or under something: an open dialog takes the answer from all of them.
  */
 export function overLink() {
@@ -76,11 +76,11 @@ export function overLink() {
     for (const [dx, dy] of spots.sort((p, q) => p[1] - q[1])) {
       if (performance.now() - from > LIMIT) break; const y = top + dy; if (y - window.scrollY < high * 0.15 || y - window.scrollY > high * 0.9) to(y - high * 0.16); // a header that stays lies over the first part of the window
       const x = b.left + dx; const v = y - window.scrollY; if (v < 0 || v >= high || x < 0 || x >= window.innerWidth) continue;
-      const e = document.elementFromPoint(x, v); if (!e || !card.contains(e)) continue; out.asked += 1; if (e === card) continue; if (!kept.has(e)) kept.set(e, own(e, card)); if (!kept.get(e)) dead.set(e, (dead.get(e) || 0) + 1);
+      const e = document.elementFromPoint(x, v); if (!e || !card.contains(e)) continue; out.asked += 1; if (e === card) continue; if (!kept.has(e)) kept.set(e, own(e, card)); if (!kept.get(e)) { const d = dead.get(e) || dead.set(e, { n: 0, at: [x + at[0], y] }).get(e); d.n += 1; }
     }
     const kind = kindOf(card); const k = (out.kinds[kind] ??= [0, 0]); k[0] += 1; if (out.asked > before) k[1] += 1; const over = new Map(); // the outermost box that is lifted over the layer, with all that is in it
-    for (const [e, n] of dead) { let what = e; for (let x = e; x !== card; x = x.parentElement) if (lifts(x).length) what = x; over.set(what, (over.get(what) || 0) + n); }
-    for (const [e, n] of over) { const r = e.getBoundingClientRect(); out.places.push({ href: a.href, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60), card: kind, layer: `${nameOf(a)}${drawn[0]}`, what: nameOf(e), why: lifts(e).join(', '), n, box: [r.left + at[0], r.top + window.scrollY, r.width, r.height].map(Math.round) }); }
+    for (const [e, n] of dead) { let what = e; for (let x = e; x !== card; x = x.parentElement) if (lifts(x).length) what = x; const o = over.get(what) || over.set(what, { n: 0, at: n.at }).get(what); o.n += n.n; }
+    for (const [e, { n, at: spot }] of over) { const r = e.getBoundingClientRect(); out.places.push({ href: a.href, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60), card: kind, layer: `${nameOf(a)}${drawn[0]}`, what: nameOf(e), why: lifts(e).join(', '), n, at: spot.map(Math.round), box: [r.left + at[0], r.top + window.scrollY, r.width, r.height].map(Math.round) }); }
   }
   window.scrollTo({ left: at[0], top: at[1], behavior: 'instant' }); return out;
 }
@@ -99,17 +99,40 @@ export function cardRepairs(widths = {}) {
     return `${[...v.widths].join(', ')}: ${what} what the title opens: ${t.slice(0, SHOWN).map((x) => `"${x}"`).join(', ')}${t.length > SHOWN ? ` and ${t.length - SHOWN} more` : ''}. ${why}`;
   });
 }
-/** The lines of a page about what lies over the link of its cards: one for each kind of card and what lies there, with the widths. Pure. */
-export function overRepairs(widths = {}) {
-  const by = new Map(); for (const [w, r] of Object.entries(widths)) for (const p of (r.above || {}).places || []) { const what = p.what.split('.').slice(0, 2).join('.'); const k = `${p.card} ${what} ${p.why}`; const v = by.get(k) || by.set(k, { ...p, what, widths: new Set(), cards: new Map() }).get(k); v.widths.add(w); v.cards.set(p.href, p.text); }
-  return [...by.values()].map((v) => {
-    const t = [...v.cards.values()]; return `${[...v.widths].join(', ')}: a press on ${v.what} does nothing in ${t.length > 1 ? `${t.length} cards` : 'a card'} (${v.card}): ${t.slice(0, SHOWN).map((x) => `"${x}"`).join(', ')}${t.length > SHOWN ? ` and ${t.length - SHOWN} more` : ''}. The link is stretched over the whole card (${v.layer}) and this lies over it${v.why ? ` (${v.why})` : ''}: give it pointer-events: none, or the layer a z-index above it`;
-  });
+const kindOf = (p) => `${p.card} ${p.what.split('.').slice(0, 2).join('.')} ${p.why}`; // an icon of another name is the same kind
+/** The places of one kind at one width. */
+export const kindsPlaces = (above, key) => (above.places || []).filter((p) => kindOf(p) === key);
+/** The places of a page in their kinds, all widths together. `said` = what the press on one of the kind did: 'nothing', 'answers', or nobody pressed. Pure. → [{ key, what, card, why, layer, said, widths, texts }] */
+export function overKinds(widths = {}) {
+  const by = new Map(); for (const [w, r] of Object.entries(widths)) for (const p of (r.above || {}).places || []) { const key = kindOf(p); const v = by.get(key) || by.set(key, { key, ...p, what: p.what.split('.').slice(0, 2).join('.'), said: undefined, widths: new Set(), cards: new Map() }).get(key); v.said ??= p.said; v.widths.add(w); v.cards.set(p.href, p.text); }
+  return [...by.values()].map(({ cards, ...v }) => ({ ...v, widths: [...v.widths], texts: [...cards.values()] }));
+}
+/** One kind in words, without its widths: the same at each of them. */
+const sayOver = ({ what, card, why, layer, texts: t }) => `a press on ${what} does nothing in ${t.length > 1 ? `${t.length} cards` : 'a card'} (${card}): ${t.slice(0, SHOWN).map((x) => `"${x}"`).join(', ')}${t.length > SHOWN ? ` and ${t.length - SHOWN} more` : ''}. The link is stretched over the whole card (${layer}) and this lies over it${why ? ` (${why})` : ''}: give the layer z-index: 1, or this pointer-events: none`;
+/** The faults: kinds where a real press did nothing, each with the widths it is at. Pure. → { width: [line] } */
+export function overFaults(widths) { const out = {}; for (const k of overKinds(widths)) if (k.said === 'nothing') for (const w of k.widths) (out[w] ??= []).push(sayOver(k)); return out; }
+/** The lines of what nobody could press: told, no fault. Pure. */
+export const overRepairs = (widths) => overKinds(widths).filter((k) => !k.said).map((k) => `${k.widths.join(', ')}: ${sayOver(k)}. Nobody pressed it: it was not there again in a load of its own`);
+/**
+ * One real press for each kind, on our own page, opened and scrolled through: a script on the card may answer where no link does, and nothing in the page tells that before. From here on every request
+ * is stopped, so the page stays where it is; it answers when it wants to leave, opens a window or a dialog, or changes its address. → Map(key → 'nothing' | 'answers'), without those that are not there.
+ */
+export async function pressKinds(page, keys, { waitMs = 700 } = {}) {
+  const said = new Map(); let answers = false; const yes = () => { answers = true; }; const leaves = (q) => { try { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) yes(); } catch { /* of no frame */ } }; const dialog = (d) => { yes(); d.dismiss().catch(() => {}); }; const popup = (p) => { yes(); p.close().catch(() => {}); };
+  await page.route('**/*', (r) => r.abort().catch(() => {})); page.on('request', leaves); page.on('dialog', dialog); page.on('popup', popup); const state = () => page.evaluate(() => `${window.location.href} ${document.querySelectorAll('dialog[open],[aria-expanded=true]').length}`).catch(() => { yes(); return ''; });
+  try {
+    for (const key of keys) {
+      const { places } = await page.evaluate(overLink); const p = places.find((x) => kindOf(x) === key); if (!p) continue; answers = false;
+      const y = await page.evaluate(([, at]) => { window.scrollTo({ top: Math.max(0, at - window.innerHeight / 2), behavior: 'instant' }); return at - window.scrollY; }, p.at); const before = await state();
+      await page.mouse.click(p.at[0], y); await page.waitForTimeout(waitMs); if (await state() !== before) yes(); said.set(key, answers ? 'answers' : 'nothing');
+    }
+  } finally { page.off('request', leaves); page.off('dialog', dialog); page.off('popup', popup); }
+  return said;
 }
 /** How much was asked, for all pages in one line: asked nothing must never read as nothing wrong. rows = [{ slug, widths }] → line, or null without such cards. Pure. */
 export function overLine(rows) {
   const all = rows.flatMap((r) => Object.entries(r.widths || {}).filter(([, x]) => x.above && (x.above.cards || x.above.failed)).map(([w, x]) => ({ at: `${r.slug} ${w}`, ...x.above }))); if (!all.length) return null;
   const sum = (f) => all.reduce((n, x) => n + f(x), 0); const none = all.filter((x) => !x.asked).map((x) => x.at); const some = (l) => `${l.slice(0, SHOWN).join(', ')}${l.length > SHOWN ? ` and ${l.length - SHOWN} more` : ''}`;
   const kinds = new Map(); for (const x of all) for (const [k, [n, got]] of Object.entries(x.kinds || {})) { const v = kinds.get(k) || kinds.set(k, [0, 0]).get(k); v[0] += n; v[1] += got; } const left = [...kinds].reduce((n, [, [a, b]]) => n + a - b, 0); const never = [...kinds].filter(([, v]) => !v[1]).map(([k, v]) => `${k} (${v[0]})`);
-  return `Cards with a link stretched over them, all pages and widths: ${sum((x) => x.cards)}, asked at ${sum((x) => x.asked)} points, a press does nothing at ${sum((x) => x.places.length)} places${left ? `; ${left} gave no answer, outside the window or under something${never.length ? '' : ', each like one that did'}` : ''}${never.length ? `; NEVER ASKED, look at them by hand: ${some(never)}` : ''}${none.length ? `; NO ANSWER AT ALL on ${some(none)}: something lies over the page` : ''}`;
+  return `Cards with a link stretched over them, all pages and widths: ${sum((x) => x.cards)}, asked at ${sum((x) => x.asked)} points, a press does nothing at ${sum((x) => x.places.filter((p) => p.said !== 'answers').length)} places${left ? `; ${left} gave no answer, outside the window or under something${never.length ? '' : ', each like one that did'}` : ''}${never.length ? `; NEVER ASKED, look at them by hand: ${some(never)}` : ''}${none.length ? `; NO ANSWER AT ALL on ${some(none)}: something lies over the page` : ''}`;
 }
