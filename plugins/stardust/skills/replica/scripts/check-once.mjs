@@ -26,7 +26,7 @@ import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
-import { CHOICES_MS, judgeChoices, tryChoices } from './choices.mjs';
+import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
@@ -1456,7 +1456,7 @@ async function checkNow(o) {
   const choicesOf = async (p, slug, w, record) => {
     const { goto, keepIn, newContext, newPage, uncountedScript } = front; const url = p.url(); const go = (page, to) => goto(page, to, { waitUntil: 'load' });
     const open = async () => { const ctx = await newContext(p.context().browser(), { viewport: { width: w, height: 900 }, reducedMotion: 'reduce', locale: languageOf(o, slug, w) }); await ctx.addInitScript({ content: uncountedScript(url) }); await keepIn(ctx, url); const page = await newPage(ctx); await go(page, url); return page; };
-    record.choices = await tryChoices(open, record, { go }).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
+    record.choices = await worthALoad(p, record).then((where) => tryChoices(open, where, { go })).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
     if (record.choices.groups.length || record.choices.tabs.length || record.choices.error) { writeFileSync(join(ourActions(o, slug, w), 'record.json'), `${JSON.stringify(record)}\n`); log(o, 'choices', { slug, width: w, groups: record.choices.groups.length, tried: record.choices.groups.reduce((n, g) => n + g.tried, 0), took: Math.round((record.choices.ms || 0) / 100) / 10, ...(record.choices.error ? { error: record.choices.error } : {}) }); }
   };
   /** What a read of this page × width does after it was read: use its actions. */

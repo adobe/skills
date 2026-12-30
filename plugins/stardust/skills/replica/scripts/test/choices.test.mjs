@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
 import { useActions } from '../actions-use.mjs';
-import { judgeChoices, noneOnLive, tryChoices, whereChoices } from '../choices.mjs';
+import { judgeChoices, noneOnLive, tryChoices, whereChoices, worthALoad } from '../choices.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1500)}`); } };
 const group = (more) => ({ groups: [{ group: 'By type', by: 'Filters', kind: 'box', choices: 3, tried: 3, none: 3, left: 'none', says: 'No match', ...more }], tabs: [] });
@@ -21,7 +21,7 @@ await check('no fault where the live record shows the same: each of these choice
   assert.equal(noneOnLive(live(empty, empty), g), true); assert.equal(noneOnLive(live(empty, did([{ k: 'text', t: 'Row 2', href: '/2' }])), g), false); assert.equal(noneOnLive(live(empty, undefined), g), false); assert.equal(noneOnLive(null, g), false);
   assert.equal(judgeChoices({ groups: [g], tabs: [] }, live(empty, empty)).problems.length, 0);
 });
-await check('a page without choices needs no load', () => { assert.equal(whereChoices({ controls: [] }).any, false); assert.deepEqual(whereChoices({ controls: [{ text: 'Filters', kind: 'button', inside: [{ kind: 'choice', text: '' }] }, { text: 'Menu', at: 'header', inside: [{ kind: 'field' }] }] }).openers, ['Filters']); });
+await check('which panels are looked into: those that held choices, not a menu nor a form', () => { const c = (text, inside, more) => ({ text, kind: 'button', inside, ...more }); assert.deepEqual(whereChoices({ controls: [c('Filters', [{ kind: 'choice', text: '' }]), c('Send', [{ kind: 'field' }]), c('Menu', [{ kind: 'choice' }], { at: 'header' }), c('Later', undefined, { unused: 'no time left' })] }), { openers: ['Filters'], late: ['Later'] }); });
 
 let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  choices (no browser: ${e.message.split('\n')[0]})`); process.exit(failed ? 1 : 0); }
 const now = new Date(); const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const later = key(new Date(now.getFullYear(), now.getMonth() + 1, 15));
@@ -48,7 +48,7 @@ draw();</script>`;
 const sent = []; const server = createServer((q, a) => { const u = new URL(q.url, 'http://x'); if (q.method !== 'GET') sent.push(`${q.method} ${q.url}`); if (u.pathname === '/rows') { const [[c, v]] = [...u.searchParams]; setTimeout(() => { a.setHeader('content-type', 'application/json'); a.end(JSON.stringify(ROWS.filter((r) => !v || r[c] === v))); }, 700); return; } const [, way, column] = u.pathname.split('/'); a.setHeader('content-type', 'text/html'); a.end(html(way, column)); });
 await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`;
 const load = async (path) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); await p.goto(base + path); return p; };
-const tried = async (way, column, options) => { const p = await load(`/${way}/${column}`); const record = await useActions(p, { width: 1440, limitMs: 20000 }); await p.context().close(); return tryChoices(() => load(`/${way}/${column}`), record, { go: (page, to) => page.goto(to), ...options }); };
+const tried = async (way, column, options) => { const p = await load(`/${way}/${column}`); const record = await useActions(p, { width: 1440, limitMs: 20000 }); const where = await worthALoad(p, record); await p.context().close(); return tryChoices(() => load(`/${way}/${column}`), where, { go: (page, to) => page.goto(to), ...options }); };
 const says = (r) => r.groups.map((g) => [g.left, g.tried, g.choices, g.found || g.why || '']); const only = process.argv[2]; const cases = [];
 const test = (what, fn) => cases.push([what, fn]);
 for (const way of ['dialog', 'once', 'fetch', 'select', 'row', 'address']) {
@@ -58,6 +58,7 @@ for (const way of ['dialog', 'once', 'fetch', 'select', 'row', 'address']) {
 test('days: the one day with a result lies in the next month, and is found', async () => { const r = await tried('days', 'Day'); assert.equal(r.groups[0].left, 'some'); assert.match(r.groups[0].found, /^15 /); });
 test('days: none in what is left of this month nor in the next', async () => { const r = await tried('days', 'Date'); assert.equal(r.groups[0].left, 'none'); assert.equal(r.groups[0].tried, 28); });
 test('days: a calendar with one day and no other month says nothing about the others', async () => { const r = await tried('days-short', 'Date'); assert.deepEqual(says(r), [['open', 1, 1, 'only 1 days could be chosen']]); assert.equal(judgeChoices(r).problems.length, 0); });
+test('a page without choices gets no load of its own', async () => { const r = await tried('none', 'Type'); assert.deepEqual([r.groups, r.tabs, r.ms], [[], [], 0]); });
 test('a panel with a field to write in is left alone, and said', async () => { const r = await tried('field', 'Kind'); assert.deepEqual(says(r), [['open', 0, 3, 'it has a field to write in']]); });
 test('a filter that asks another host is not judged, and that host hears nothing', async () => { const r = await tried('other', 'Type'); assert.deepEqual(says(r), [['open', 1, 3, 'it asks api.other.test, which is not asked here']]); });
 test('with its limit reached it is no fault', async () => { const r = await tried('once', 'Kind', { max: 2 }); assert.deepEqual(says(r), [['open', 2, 3, 'only 2 choices of a page are tried']]); assert.equal(judgeChoices(r).problems.length, 0); });

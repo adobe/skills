@@ -12,6 +12,7 @@ import { lockChanges, waitedFor, whyNot, withAnswers } from './actions-in-page.m
 
 export const CHOICES_MAX = 40; // choices of one page that are tried, days beside them
 export const CHOICES_MS = 90000; // for all of them: only what finds nothing takes long
+const OPENERS = 6; // panels of one page that are looked into
 const DAYS = 28; // a calendar goes on for ever: so many days in a row are all of it
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -52,7 +53,7 @@ export function installChoices() {
     for (const g of out.values()) if (g.kind === 'address') for (const c of g.of) c.href = els[c.id].href;
     return [...out.values()].map(({ of, ...g }) => ({ ...g, of }));
   };
-  C.openers = () => [...main().querySelectorAll('button,[role=button],summary')].filter((e) => shown(e) && !off(e) && !over(e) && !away(e)).map((e) => ({ id: id(e), name: clean(e.textContent) || clean(e.getAttribute('aria-label')), y: Math.round(e.getBoundingClientRect().top + window.scrollY) }));
+  C.openers = () => [...main().querySelectorAll('button,[role=button],summary')].filter((e) => shown(e) && !off(e) && !over(e) && !away(e)).map((e) => ({ id: id(e), name: clean(e.textContent) || clean(e.getAttribute('aria-label')), panel: e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded') || e.hasAttribute('aria-controls') }));
   C.tabs = () => [...main().querySelectorAll('[role=tablist]')].filter(shown).map((l) => [...l.querySelectorAll('[role=tab]')].filter(shown).map((e) => ({ id: id(e), name: clean(e.textContent).slice(0, 60), panel: e.getAttribute('aria-controls') })));
   C.inPanel = (panel) => { const e = panel && document.getElementById(panel); return e && shown(e) ? { items: C.items().filter((i) => e.contains(els[i])).length, says: clean(e.innerText).slice(0, 160) } : null; };
   C.panel = () => { const d = [...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true]')].filter(shown).at(-1); return d ? id(d) : null; };
@@ -94,19 +95,24 @@ export function installChoices() {
 }
 
 const SCRIPT = withAnswers(installChoices);
-/** The controls of a record that opened something with choices in it, or that nobody had time for, by name; whether the page itself has some; and its tabs. Nothing of it = the page needs no load. Pure. */
+/** The controls of a record that opened something with choices in it, by name; `late`: buttons nobody had time for, which may do so. Pure. */
 export function whereChoices(record) {
-  const isDay = (l) => l.filter((c) => /^\d{1,2}$/.test(nameOf(c).trim()) || /\b\d{1,2}\b.*\b(19|20)\d\d\b/.test(c.says || '')).length >= DAYS; const deep = (l) => l.some((c) => c.kind === 'choice' || c.kind === 'field' || deep(c.inside || [])) || isDay(l);
-  const page = (record.controls || []).filter((c) => c.at !== 'header' && c.at !== 'footer'); const openers = page.filter((c) => deep(c.inside || []) || (c.inside || []).some((x) => isDay(x.inside || [])) || (c.kind === 'button' && c.unused === UNUSED.time)).map(nameOf);
-  return { openers: [...new Set(openers)], own: page.some((c) => c.kind === 'choice' || c.kind === 'field') || page.filter((c) => c.kind === 'button' && !(c.inside || []).length).length >= 2, any: page.length > 0 };
+  const isDay = (l) => l.filter((c) => /^\d{1,2}$/.test(nameOf(c).trim()) || /\b\d{1,2}\b.*\b(19|20)\d\d\b/.test(c.says || '')).length >= DAYS; const deep = (l) => l.some((c) => c.kind === 'choice' || deep(c.inside || [])) || isDay(l);
+  const page = (record.controls || []).filter((c) => c.at !== 'header' && c.at !== 'footer'); const names = (l) => [...new Set(l.map(nameOf))].filter(Boolean);
+  return { openers: names(page.filter((c) => deep(c.inside || []) || (c.inside || []).some((x) => isDay(x.inside || [])))), late: names(page.filter((c) => c.kind === 'button' && c.unused === UNUSED.time)) };
+}
+/** On the page the check has just used: is there anything to try? What it says costs nothing, a load of its own does. `late` buttons count only where they say that they open a panel. */
+export async function worthALoad(page, record) {
+  const { openers, late } = whereChoices(record); await page.evaluate(SCRIPT); const here = await page.evaluate(() => ({ groups: window.__sdChoices.groups().length, tabs: window.__sdChoices.tabs().length, panels: window.__sdChoices.openers().filter((o) => o.panel).map((o) => o.name) }));
+  const names = [...new Set([...openers, ...late.filter((n) => here.panels.includes(n))])].slice(0, OPENERS); return { openers: names, any: names.length > 0 || here.groups > 0 || here.tabs > 0 };
 }
 
 /**
- * Tries them. `open()` → a load of our page in a context of its own, which is closed here; `go(page, address)` loads it again. → { groups: [{ group, by, choices, tried, none, found, left, why, says }], tabs: [{ tab, says }], ms }
+ * Tries them. `where` = the answer of worthALoad; `open()` → a load of our page in a context of its own, which is closed here; `go(page, address)` loads it again. → { groups: [{ group, by, choices, tried, none, found, left, why, says }], tabs: [{ tab, says }], ms }
  * left = 'some', 'none' (every choice was tried and none left anything) or 'open' with its `why`.
  */
-export async function tryChoices(open, record, { go, max = CHOICES_MAX, ms = CHOICES_MS } = {}) {
-  const from = Date.now(); const where = whereChoices(record); const out = { groups: [], tabs: [], tried: 0 }; if (!where.any) return { ...out, ms: 0 };
+export async function tryChoices(open, where, { go, max = CHOICES_MAX, ms = CHOICES_MS } = {}) {
+  const from = Date.now(); const out = { groups: [], tabs: [], tried: 0 }; if (!where.any) return { ...out, ms: 0 };
   const page = await open(); const { host } = new URL(page.url()); const url = page.url(); let stopped = []; let live = 0; let armed = false; const time = () => ms - (Date.now() - from);
   // once the page stands, nothing leaves its host any more, and nothing is sent to that one either
   await page.route('**/*', (route) => { const q = route.request(); const u = new URL(q.url()); if (!armed || /^(data|blob):/.test(q.url()) || (u.host === host && q.method() === 'GET')) return route.fallback(); if (/^(fetch|xhr|document|script)$/.test(q.resourceType())) stopped.push(u.host); return route.abort('aborted'); });
