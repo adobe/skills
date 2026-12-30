@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'; import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import { bothSay, compareActions, nameOf, sayAction, withHeader } from '../actions-compare.mjs';
-import { ACTIONS_VERSION, actionsText, recordActions } from '../actions-use.mjs';
+import { ACTIONS_VERSION, actionsText, recordActions, useOwed } from '../actions-use.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1500)}`); } };
 const done = () => { console.log(failed ? `\nactions-left: ${failed} check(s) failed` : '\nactions-left: all checks passed'); process.exit(failed ? 1 : 0); };
@@ -43,6 +43,8 @@ const sites = {
   button: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p>${more}<button id="g">Find</button><button id="z">Later</button><p id="y" hidden>Later words</p></main>${router(300)}<script>g.onclick=()=>go('/found');z.onclick=()=>{y.hidden=!y.hidden}</script>`,
   // two of them, before everything else in the page
   two: () => `<main><h1>Home</h1><p>Words of the page</p><button id="g">Find</button><button id="f">Look up</button>${more}</main>${router(300)}<script>g.onclick=()=>go('/found');f.onclick=()=>go('/looked')</script>`,
+  // one of the two stands in a panel, which is opened again for it; a second one of the same name does something else
+  deep: (first) => { const m = '<button id="pm">Our places</button><div id="pn" hidden><p>Where we are</p><p>Come and see</p><button id="p1">Living places</button><button id="p2">Living places</button></div>'; const g = '<button id="g">Find</button>'; return `<main><h1>Home</h1><p>Words of the page</p>${first ? g + m : m + g}${more}</main>${router(300)}<script>pm.onclick=()=>{pn.hidden=!pn.hidden};g.onclick=()=>go('/found');p1.onclick=()=>go('/far');p2.onclick=()=>go('/farther')</script>`; },
   slow: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p><button id="g">Find</button>${more}<button id="z">Later</button><p id="y" hidden>Later words</p></main>${router(2600)}<script>g.onclick=()=>go('/found');z.onclick=()=>{y.hidden=!y.hidden}</script>`,
   dialog: (asks) => `<main><h1>Home</h1><p>Words of the page</p><a id="d" href="/login" aria-haspopup="dialog" aria-expanded="false">Sign in</a>${more}<a href="#far" aria-expanded="false">Further down</a><div id="b" hidden style="position:fixed;inset:200px;background:#fff"><p>Welcome back here</p><p>Your name please</p><button id="c">Close</button></div><h2 id="far" style="margin-top:2000px">Far down</h2><div style="height:1500px"></div></main>${router(300)}<script>d.onclick=(e)=>{if(${asks}&&e.defaultPrevented)return;e.preventDefault();b.hidden=false};c.onclick=()=>{b.hidden=true}</script>`,
   own: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p><button id="q">Quick look</button><div id="b" hidden style="position:fixed;inset:200px;background:#fff"><p>A closer look</p><button id="c">Close</button></div>${more}</main><script>q.onclick=()=>{history.pushState({},'','/look');b.hidden=false};c.onclick=()=>{b.hidden=true};addEventListener('popstate',()=>{b.hidden=true})</script>`,
@@ -56,11 +58,11 @@ const sites = {
   brief: () => `<main><h1>Home</h1><p>Words of the page</p><button id="k">Blink</button></main><script>k.onclick=()=>{setTimeout(()=>history.pushState({},'','/brief'),100);setTimeout(()=>history.replaceState({},'','/'),400)}</script>`,
   plain: () => `${menu()}<main><h1>Home</h1><p>Words of the page</p><a href="/login" aria-haspopup="true">Sign in</a>${more}</main>`,
 };
-let n = 0; const use = async (site, arg, width = 1440, how = {}) => {
+let n = 0; const use = async (site, arg, width = 1440, how = {}, owed = null) => {
   const c = await newContext(browser, { viewport: { width, height: 900 } }); const p = await c.newPage(); const asked = [];
   await p.route('**/*', (r) => { asked.push(new URL(r.request().url()).pathname); return r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title><style>body{margin:0;font:16px/20px Arial}ul{display:flex;gap:40px;margin:0;padding:10px}li{list-style:none}.panel{display:none;position:absolute;top:40px;left:0;width:500px;background:#eee}li.on .panel{display:block}main{padding:260px 20px 0}[hidden]{display:none!important}</style>${sites[site](arg)}</html>` }); }); await p.goto('http://a.test/');
   const pressed = []; const click = p.mouse.click.bind(p.mouse); p.mouse.click = async (x, y, o) => { pressed.push(await p.evaluate(([a, b]) => document.elementFromPoint(a, b)?.closest('a,button')?.textContent || '', [x, y])); return click(x, y, o); };
-  n += 1; const r = await recordActions(p, join(root, String(n)), { width, ...how }); const now = await p.evaluate(() => ({ h1: document.querySelector('h1').textContent, gone: window.gone || null })); await c.close(); return { r, asked, pressed, now, of: (name) => r.controls.find((x) => nameOf(x) === name) };
+  if (!owed) n += 1; const r = await (owed ? useOwed(p, join(root, String(n)), owed, { width, ...how }) : recordActions(p, join(root, String(n)), { width, ...how })); const now = await p.evaluate(() => ({ h1: document.querySelector('h1').textContent, gone: window.gone || null })); await c.close(); return { r, asked, pressed, now, of: (name) => r.controls.find((x) => nameOf(x) === name) };
 };
 const shows = (c) => (c.did?.appeared || []).map((r) => r.t).filter(Boolean);
 await check('menu words that are links are never pressed to close their panel: it says that it does not close, and the next menu and the page are recorded', async () => {
@@ -79,6 +81,14 @@ await check('one that is known to leave the page is used last: everything else i
   const first = (await use('two')).r; assert.deepEqual([first.left.after, first.leavers], ['Find', [{ way: 'Find', to: '/found' }]]); assert.ok(first.left.lost > 0);
   const { r, of, pressed } = await use('two', undefined, 1440, { leavers: [...first.leavers, { way: 'Not here', to: '/x' }] }); assert.deepEqual(shows(of('More')), []); assert.deepEqual([r.left.after, r.leavers.map((x) => x.way)], ['Look up', ['Find', 'Look up']]); assert.equal(of('Find').did.goes, '/found'); assert.ok(!pressed.includes('Find'), 'pressed on the page that came');
   const whole = await use('two', undefined, 1440, { leavers: r.leavers }); assert.equal(whole.r.left, undefined); assert.deepEqual(shows(whole.of('More')), ['These are more words']); assert.deepEqual([whole.of('Find').did.goes, whole.of('Look up').did.goes], ['/found', '/looked']); assert.equal(whole.pressed.at(-1), 'Find'); assert.equal(compareActions(whole.r, whole.r, { place }).problems.length, 0);
+});
+await check('ours is not told where a leaver leads: one that was not pressed is owed, and says it does nothing until it was used in a load of its own', async () => {
+  const known = [{ way: 'Find' }, { way: 'Look up' }]; const { r, of, pressed } = await use('two', undefined, 1440, { leavers: known }); assert.equal(pressed.at(-1), 'Find'); assert.equal(of('Find').did.goes, '/found'); assert.deepEqual([of('Look up').did, of('Look up').unused, r.owed], [undefined, 'the page was left before', [{ way: 'Look up', nth: 0 }]]); assert.ok(r.left);
+  const after = await use('two', undefined, 1440, {}, r.owed[0]); assert.deepEqual(after.pressed, ['Look up']); assert.deepEqual([after.of('Look up').did.goes, after.of('Look up').unused, after.r.owed, after.r.left], ['/looked', undefined, undefined, undefined]); assert.deepEqual(shows(after.of('More')), ['These are more words']);
+});
+for (const first of [true, false]) await check(`the same where they stand in a panel, two of one name, ${first ? 'after' : 'before'} the one in the page: each is owed and used alone`, async () => {
+  let { r, of } = await use('deep', first, 1440, { leavers: [{ way: 'Find' }, { way: 'Our places › Living places' }] }); assert.equal(r.owed.length, 2, JSON.stringify(r.owed)); for (let i = 0; r.owed; i += 1) { assert.ok(i < 2, JSON.stringify(r.owed)); ({ r, of } = await use('deep', first, 1440, {}, r.owed[0])); } // eslint-disable-line no-await-in-loop
+  assert.deepEqual([of('Find').did.goes, ...of('Our places').inside.map((c) => c.did?.goes)], ['/found', '/far', '/farther']); assert.equal(r.left, undefined, JSON.stringify(r.left));
 });
 for (const how of ['menu', 'one']) await check(`a language is chosen after everything else (${how}): the page's own buttons are used, and nothing is lost by leaving`, async () => {
   const { r, of, pressed } = await use('tongues', how); assert.equal(r.left, undefined, JSON.stringify(r.left)); assert.deepEqual(shows(of('Tell more')), ['These are more words']); assert.equal(pressed.at(-1).toLowerCase(), 'en'); if (how === 'one') { assert.equal(of('EN').did.goes, '/en'); return; }

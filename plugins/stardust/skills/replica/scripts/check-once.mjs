@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
-import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
+import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions, useOwed } from './actions-use.mjs';
 import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -471,6 +471,7 @@ export function finalLine(slug, { now, again }) {
   return `${now.length ? `NOW: ${slug} fails again. Repair now, no look changes it: ${l(now)}. ` : `${slug} fails again. `}The live page is looked at again for: ${l(again) || 'nothing else'}. Not judged yet, no round is used`;
 }
 export const OWED = 'pictures pass, actions owed';
+const OWED_LOADS = 6; // of our own page, for controls that were not pressed since another one had left it: what is still open then is said as not judged
 /** A width whose picture, text and links pass and whose actions were not used with the code of now: no pass, and no failed round. Pure. */
 export const owe = (r, why = OWED) => ({ ...r, pass: false, owed: true, reasons: [why] });
 /** Where the live page's own were never recorded: there is nothing to compare with, the pictures are judged all the same. */
@@ -1391,6 +1392,8 @@ async function checkNow(o) {
   const load = async (browser, slug, url, w, newer, use = null) => { // at the hour of its live picture (capture-clock.mjs)
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
     const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), first: turnsAt(o, slug, w).map((t) => t.every), lacks: lacksOf(slug, w), tidy: tidyOf(slug, w), use: use && ((page, read, files) => use(page, read, files, fullLook(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    // a control that leaves our page by a script and was not pressed, for another one had left it before: each in a load of its own, for nobody may say what it does without having pressed it
+    for (let next = use && use.next(); next; next = use.next()) { const x = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, locale: languageOf(o, slug, w), tidy: tidyOf(slug, w), use: next }); if (x.stopped) break; } if (use) use.end();
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived }); tags(slug, r);
     return { ...r, look: fullLook(r.look) };
@@ -1460,20 +1463,26 @@ async function checkNow(o) {
     record.choices = await worthALoad(p, record).then((where) => tryChoices(open, where, { go })).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
     if (record.choices.groups.length || record.choices.tabs.length || record.choices.error) { writeFileSync(join(ourActions(o, slug, w), 'record.json'), `${JSON.stringify(record)}\n`); log(o, 'choices', { slug, width: w, groups: record.choices.groups.length, tried: record.choices.groups.reduce((n, g) => n + g.tried, 0), took: Math.round((record.choices.ms || 0) / 100) / 10, ...(record.choices.error ? { error: record.choices.error } : {}) }); }
   };
-  /** What a read of this page × width does after it was read: use its actions. */
+  /** What a read of this page × width does after it was read: use its actions. next() = the same for one that is still owed (useOwed), in a load of its own, or null; end() = after the last of them. */
   const use = (slug, w) => {
-    const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
-    return async (p, read, files) => {
-      const from = Date.now(); let mine = null; let done; const live = liveActions(o, slug, w); // ours tries as many controls as the live page's record did, in at most twice the time: where that one used the menus as well, it had twice the time
+    const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`; let owed = []; let how = {}; let finish = null;
+    const first = async (p, read, files) => {
+      const from = Date.now(); let mine = null; let done; owed = []; const live = liveActions(o, slug, w); // ours tries as many controls as the live page's record did, in at most twice the time: where that one used the menus as well, it had twice the time
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 4 * ACTION_LIMIT_MS + 40000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, leavers: live ? [live.first, live.owner].flatMap((x) => (x && (x.leavers || (x.left ? [{ way: x.left.after, to: x.left.to }] : []))) || []) : [], ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) }); if (done) { done(); done = null; } // who waits for the menus has them
+        how = { width: w, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []) };
+        // which controls leave the live page by a script, and not where to: what ours does is seen on ours, never taken from there
+        const leavers = live ? [...new Set([live.first, live.owner].flatMap((x) => (x && (x.leavers ? x.leavers.map((l) => l.way) : x.left ? [x.left.after] : [])) || []))].map((way) => ({ way })) : [];
+        const r = await recordActions(p, ourActions(o, slug, w), { ...how, earlier, leavers, more: () => ({ made: made(build, doc, files()) }) });
+        owed = (r.owed || []).slice(0, OWED_LOADS); if (done && !owed.length) { done(); done = null; } // who waits for the menus has them
         if (w === ACTION_WIDTHS[0]) await choicesOf(p, slug, w, r);
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
-      } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); const error = last(e.message.split('\n')[0]); if (!(lostUse(error) && (used.get(key) || {}).error)) used.set(key, { error }); } finally { if (done) done(); ended(slug, w); }
+      } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); const error = last(e.message.split('\n')[0]); if (!(lostUse(error) && (used.get(key) || {}).error)) used.set(key, { error }); } finally { finish = () => { finish = null; if (done) done(); ended(slug, w); }; if (!owed.length) finish(); }
       return used.get(key);
     };
+    const next = () => { const one = owed.shift(); return one ? async (p) => { const r = await useOwed(p, ourActions(o, slug, w), one, how); log(o, 'actions', { slug, width: w, owed: one.way, left: (r.owed || []).length }); return { ok: true }; } : null; };
+    return Object.assign(first, { next, end: () => finish && finish() });
   };
   // the menus of a header are used on the page that has it first on the live site: the others wait for it before they take a browser
   const waits = new Map(); const ended = (slug, w) => { const x = waits.get(`${slug} ${w}`); if (x) x.done(); };
@@ -1674,7 +1683,7 @@ async function checkNow(o) {
       const b = await front.openBrowser({ mode: 'chrome' });
       try {
         await pool([...open.filter((w) => !inLoad.includes(w)), ...inLoad], 3, async (w) => {
-          const act = inLoad.includes(w) && use(slug, w); const read = await load(b, slug, build, w, [], act && (async (tab, r, own, drawn) => { got[w] = { ...r, look: drawn }; told[w](); return await all ? act(tab, r, own) : null; }));
+          const act = inLoad.includes(w) && use(slug, w); const read = await load(b, slug, build, w, [], act && Object.assign(async (tab, r, own, drawn) => { got[w] = { ...r, look: drawn }; told[w](); return await all ? act(tab, r, own) : null; }, { next: act.next, end: act.end }));
           if (seen[w] && read.error && await all) used.set(`${slug} ${w}`, { error: read.error }); else if (read.used && read.used.error) used.set(`${slug} ${w}`, read.used); if (!seen[w]) got[w] = read; told[w]();
         });
       } finally { await b.close().catch(() => {}); }
