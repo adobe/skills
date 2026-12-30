@@ -32,6 +32,7 @@ const FIRST = 1000; const LAST = 4000; // ms: the two moments after the first
 const BETWEEN = [4150, 4400]; // ms: two more for an animation without an end that shows no change in those: at 1 s and 3 s apart one that repeats every second looks the same each time
 const NEAR = 200; // px a drawing of ours may stand higher or lower
 export const SAME = 4; // fields a side
+export const EMPTY_FROM = 200 * 200; const EMPTY_PART = 0.01; const PATIENCE_MS = 5000; // px: a drawing of this size that paints less than 1 % of its open cells, also when it is given this long, is not seen
 
 /** Runs IN THE PAGE: the drawings, in document order; the elements stay behind in window.__sdMoves. `animations`: those without an end as well. */
 export function drawingsNow({ animations = true, keep = true } = {}) {
@@ -187,19 +188,27 @@ const settle = (page, to) => page.evaluate(async (y) => { window.scrollTo({ top:
 const stage = async (page, list) => { const over = await page.evaluate(aloneInPage, { list, cell: CELL }); await page.waitForTimeout(100); return over; };
 /** Whatever happens in between, the page is shown whole again. */
 const whole = async (page, fn) => { try { return await fn(); } catch (e) { const n = await page.evaluate(() => (window.__sdMoves || []).length).catch(() => 0); await page.evaluate(hideDrawings, { which: Array.from({ length: n }, (_, i) => i), hide: false, all: true }).catch(() => {}); await page.evaluate(aloneInPage, { list: null }).catch(() => {}); throw e; } };
-const drawing = async (page) => { await page.waitForTimeout(600); }; // it starts to draw when it comes into view
+const drawing = async (page, ms = 600) => { await page.waitForTimeout(ms); }; // it starts to draw when it comes into view
 /** Photographs the open page at moments counted from the first: `shot` → { width, height, data }. */
 function camera(shot) { let since = 0; return { async at(ms, page) { const wait = since ? since + ms - Date.now() : 0; if (wait > 0) await page.waitForTimeout(wait); const start = Date.now(); const p = await shot(); if (!since) since = start; return p; } }; }
 
 /** Of all pairs of these pictures the one in which most of the box has changed: → changedCells of it. */
 const mostChanged = (pictures, box) => pictures.flatMap((x, k) => pictures.slice(k + 1).map((y) => changedCells(x, y, box))).reduce((a, b) => (count(b) > count(a) ? b : a));
 
-/** The live side, before the page is frozen. → what the record keeps as `moves`; [] = nothing on it moves by itself or could. */
-export const measureDrawings = (page, how) => whole(page, () => drawingsOf(page, how));
-async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} }) {
+/**
+ * The live side, before the page is frozen. → { moves, empty }: what the record keeps as `moves` ([] = nothing on it moves by itself or could), and the large drawings that show
+ * nothing though nothing lies over them, not in a second look that waits longer either. Such a place is not seen: a visitor's own computer may draw something there.
+ */
+export async function measureDrawings(page, how) {
+  const names = async () => (await page.evaluate(drawingsNow, { animations: false, keep: false })).map((a) => a.name).sort().join();
+  const look = async (rest) => { const there = await names(); const empty = []; const moves = await whole(page, () => drawingsOf(page, { ...how, empty, rest })); return { there, moves, empty: empty.map(({ name, at }) => ({ name, at })) }; };
+  let r = await look(600); if (r.empty.length || await names() !== r.there) r = await look(PATIENCE_MS); // some pages put a drawing in only once its place was in view
+  return { moves: r.moves, empty: r.empty };
+}
+async function drawingsOf(page, { shot, vh, animations = true, alive = () => {}, empty, rest }) {
   await settle(page, 0); const areas = await page.evaluate(drawingsNow, { animations }); const out = [];
   for (const { from, which } of windowsOf(areas, vh)) {
-    const scroll = await settle(page, from); await drawing(page); alive(); const first = await shot(); const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, first)]));
+    const scroll = await settle(page, from); await drawing(page, rest); alive(); const first = await shot(); const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, first)]));
     for (const seen of roundsOf(which.filter((i) => box.get(i)[2] > CELL && box.get(i)[3] > CELL), box)) {
       const over = await stage(page, seen.map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)]; alive();
       const early = new Map(seen.map((i) => [i, changedCells(p[0], p[1], box.get(i))])); const all = (i) => new Uint8Array(early.get(i).length).fill(1); const enough = (m) => m.share >= LIVE_SHARE && m.fields >= LIVE_FIELDS;
@@ -212,6 +221,7 @@ async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} 
         const b = box.get(i); const drawn = changedCells(end, blank, b); const shows = changedCells(full, without, b); const solid = new Set(over[i]);
         for (let k = 0; k < drawn.length; k += 1) if (solid.has(k) || (drawn[k] && !shows[k])) { drawn[k] = 0; early.get(i)[k] = 0; late.get(i)[k] = 0; } // a visitor does not see it there
         const own = count(drawn); for (let k = 0; k < drawn.length; k += 1) if (early.get(i)[k] || late.get(i)[k]) drawn[k] = 1; // what passed there
+        const open = drawn.length - solid.size; if (areas[i].kind === 'canvas' && b[2] * b[3] >= EMPTY_FROM && open >= drawn.length / 2 && count(drawn) < EMPTY_PART * open) empty.push({ ...areas[i], at: [b[0], b[1] + scroll, b[2], b[3]] });
         if (!count(drawn)) continue; let gap = 1; let by = movedBy(early.get(i), drawn, b);
         if (!enough(by) && p.length > 2) { gap = 3; by = movedBy(late.get(i), drawn, b); }
         const colours = p.map((x) => coloursOf(x, b, drawn)); const at = [b[0], b[1] + scroll, b[2], b[3]];
@@ -360,6 +370,8 @@ export function moveProblems(live, ours, asked = true) {
     if (!b.moved) return [bad(`${what} at ${placed(a)} moves on the live page and ${b.share > 0.01 ? `hardly does here: ${Math.round(b.share * 100)} % of it changes in ${b.fields} of 16 fields, there ${Math.round(a.share * 100)} % in ${a.fields}` : 'stands still here'}: rebuild its movement with our own code`)];
     return b.colour === false ? [bad(`the drawing at ${placed(a)} moves here through other colours than on the live page: ${b.distance} apart at the nearest moment, ${b.limit} is allowed. With less motion it can look right and still be another drawing`)] : []; });
 }
+/** What nobody has seen: a large drawing that is empty in the live picture. The page does not pass on it. Pure. */
+export const emptyProblems = (empty) => (empty || []).map((a) => ({ kind: 'moves', text: `the drawing at ${placed(a)} is empty in the live picture, in two looks: NOT SEEN, a visitor may see one there. Read in the live page's script what it draws, build that, and tell the owner that no check has compared it` }));
 /** What the owner and the builder are told, and what fails nothing. Pure. */
 export function moveNotes(live, ours, width = '', less = null, differs = null) {
   if (!live) return ['the live picture is from before movement was measured: nobody has checked whether its drawings move here too']; const out = [];

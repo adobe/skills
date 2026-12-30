@@ -19,7 +19,7 @@ const open = async (rest) => {
   return { page, close: () => page.close(), shot: async () => { shots += 1; if (shots === 2) await page.evaluate(() => { window.begun = performance.now(); }); return PNG.sync.read(await page.screenshot()); } };
 };
 try {
-  const there = await open(null); const live = await measureDrawings(there.page, { shot: there.shot, vh: 640 }); await there.close(); assert.equal(live.length, 1); assert.equal(live[0].moves, true); assert.equal(live[0].gap, 1);
+  const there = await open(null); const { moves: live } = await measureDrawings(there.page, { shot: there.shot, vh: 640 }); await there.close(); assert.equal(live.length, 1); assert.equal(live[0].moves, true); assert.equal(live[0].gap, 1);
   const look = async (rest) => { loads = 0; const o = await open(rest); const [r] = await measureOurs(o.page, live, { shot: o.shot, vh: 640, again: () => open(rest) }); await o.close(); return { ...r, loads }; };
   const rests = await look(2000); assert.equal(rests.moved, true, JSON.stringify(rests)); assert.equal(rests.loads, 1); console.log('ok - it rests while the first pair is taken and moves in the later one: it moves, no second load');
   const stands = await look(1e7); assert.equal(stands.moved, false, JSON.stringify(stands)); assert.equal(stands.loads, 2); console.log('ok - one that never moves still stands still, and two loads say so');
