@@ -61,10 +61,10 @@ await check('no way around: a route of the script that goes on, context.request,
 });
 // every export of browser.mjs is in one of these two: a new one breaks the first check below, and whoever adds it says here whether a page can be reached with it
 const NO_PAGE = `acceptConsent attachOriginAuth beingDrawn botChallengeError browserIdentity browserTier browserUserAgent captchaMarker challengeMarker checkLanding chromeMajor consentAnswerInPage consentGoneInPage contextOptions defaultWaitUntil
-denialMarker denialProbeInPage dismissOverlays documentUrl documentUrlInPage dropLiveStorageState installFastClose isChallengeResponse isInstalledChrome isLiveHttpUrl isNavigating isOurs isSourceChange isTransportError keepIn keepOursIn keptIn
+denialMarker denialProbeInPage dismissOverlays documentUrl documentUrlInPage drawingUnsure dropLiveStorageState installFastClose isChallengeResponse isInstalledChrome isLiveHttpUrl isNavigating isOurs isSourceChange isTransportError keepIn keepOursIn keptIn
 layoutOverflow liveHostStateDir liveMaxParallel liveMaxWaitMs livePaceMs liveResponseSignalRecorded liveStateEnabled liveStateRoot liveStateTtlMs liveStopped liveThrottleDecision logLiveNavigation measures normalizeDenialText noteCloser
 overlaysShowing paceLiveNavigation paceSlot pageDenial pageSizeInPage persistLiveStorageState platformLabel playwrightDisabledFeatures recordLiveBotSignal recordLiveNavigationSuccess redirectChain refuseBlockPage releaseOnExit resetLivePacing
-resolveSiteAuth shotPlan sourceChangedLine standardHeaders stealthEnabled stoppedLine tryAcquireLiveLock guarded uncounted uncountedScript withDeadline withInstalledChromeFlags`.split(/\s+/);
+resolveSiteAuth shadersOf shotPlan sourceChangedLine standardHeaders stealthEnabled stoppedLine tryAcquireLiveLock guarded uncounted uncountedScript withDeadline withInstalledChromeFlags`.split(/\s+/);
 const own = 'const { chromium } = await F.loadPlaywright(); const real = chromium.launch; chromium.launch = ({ channel, ...x } = {}) => real({ ...x, headless: true, args: [...(x.args || []), RULE] });'; // no window, and the made-up hosts
 const REACH = { // each leaves an open page of the live site in q
   openBrowser: ['const q = await (await (await F.openBrowser(OPEN)).newContext()).newPage(); await q.goto(LIVE);'],

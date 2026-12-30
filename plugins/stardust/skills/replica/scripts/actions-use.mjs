@@ -339,10 +339,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // ---- the list. Many pages show a control only when a visitor comes near it: it is made while going down the page
   const known = new Set(); // what was found already
   // a page learns that it was scrolled when its next frame is drawn: on a busy machine, or before the first picture of a browser, that is later than any fixed wait. Where no frames come the fixed wait has to do
-  const drawn = (ms) => page.evaluate((max) => new Promise((ok) => { setTimeout(() => ok(false), max); requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); }), ms);
-  const list = async () => {
-    let frames = true; const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
-    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); [frames] = await Promise.all([frames && drawn(y ? 2000 : 8000), sleep(y ? 130 : 30)]); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
+  // its end is timed here, not in the page: a timer left there would be one of the page's own to all that waits for those
+  const drawn = (ms) => { let t; return Promise.race([page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); })), new Promise((ok) => { t = setTimeout(ok, ms, false); })]).finally(() => clearTimeout(t)); };
+  let frames = true; const list = async () => { // frames: a page behind another one draws nothing, or one picture now and then: asked once, not at every step
+    const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); [frames] = await Promise.all([frames && drawn(y ? 1000 : 4000), sleep(y ? 130 : 30)]); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
     (await act('doubles', [...got.values()].map(({ id, kind }) => ({ id, kind })))).forEach((id) => { known.add(id); got.delete(id); });
     await scrollTo(0); await sleep(120); await see(); if (quit) { quit.lost = true; return []; } return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
   };
