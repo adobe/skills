@@ -2135,6 +2135,16 @@ await checkAsync('installFastClose: a browser that heeds no SIGTERM is killed af
   } finally { child.kill('SIGKILL'); }
 });
 
+await checkAsync('the loads of a project\'s live pages are counted in it: not ours, no query, nothing outside a project; a named file comes first', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-loads-')); const was = process.cwd(); process.chdir(dir);
+  try {
+    session.logLiveNavigation('https://shop.example/a', {}); assert.equal(fs.existsSync('stardust'), false); mkdirSync('stardust');
+    for (const url of ['https://shop.example/a?token=1#b', 'https://main--x--y.aem.page/a', 'http://localhost:3000/a']) session.logLiveNavigation(url, {});
+    const lines = readFileSync(session.LIVE_LOADS, 'utf8').trim().split('\n').map((l) => JSON.parse(l)); assert.deepEqual(lines.map((l) => l.url), ['https://shop.example/a']); assert.ok(Date.parse(lines[0].at));
+    session.logLiveNavigation('https://shop.example/c?d', { STARDUST_LIVE_NAV_LOG: 'named.jsonl' }); assert.match(readFileSync('named.jsonl', 'utf8'), /"url":"https:\/\/shop\.example\/c\?d"/); assert.equal(readFileSync(session.LIVE_LOADS, 'utf8').trim().split('\n').length, 1);
+  } finally { process.chdir(was); }
+});
+
 rmSync(GOTO_STATE_ROOT, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nlive-session: all ${checks} checks passed`);
 process.exit(failed ? 1 : 0);

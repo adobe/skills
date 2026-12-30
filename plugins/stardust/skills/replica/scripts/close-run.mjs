@@ -29,7 +29,7 @@
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
- * They change no answer; a page that is not captured because the server answered with a sister site's is open.
+ * One says how often the run opened the live site, and when (live-session.mjs). They change no answer; a page that is not captured because the server answered with a sister site's is open.
  * Lines `not in the feature list` name what the live pages ask of a service and neither parity.json's features nor its `leftOut` name (services.mjs of the dynamics
  * skill, from the capture). The report says what becomes of each. They change no answer.
  * When the features have to be used again it starts as a job of run-bg.mjs: started directly it prints that command, exit 64, no answer (STARDUST_DIRECT=1
@@ -57,6 +57,11 @@ await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).cat
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json'; const MOVE = 'stardust/replica/before-the-domain-moves.md';
+/** What the run's browser opened of the live site, from live-session.mjs: the site's visitor figures can hold it, and the owner may want to take it out. rows = [{ at, url }]. → a sentence or null. Pure. */
+export function visitsLine(rows, source) {
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }; const own = rows.filter((r) => r && r.at && host(r.url) === host(source)).sort((a, b) => (a.at < b.at ? -1 : 1)); if (!own.length) return null;
+  const when = (t) => `${t.slice(0, 10)} ${t.slice(11, 16)}`; return `the live site was opened ${own.length} time${own.length > 1 ? 's' : ''} by this run's browser (${new Set(own.map((r) => r.url)).size} addresses), between ${when(own[0].at)} and ${when(own.at(-1).at)} UTC: its visitor figures can contain these visits`;
+}
 /** A picture that is broken on the live page and works here is the owner's to decide. This line is the only place that says so. */
 const BROKEN_ON_LIVE = { todo: 'put the file back on the live site, or accept that the new page shows the picture' };
 const AROUND = 8; // px: a frame or a shadow around the place
@@ -224,7 +229,8 @@ export async function closeRun(argv, tools = TOOLS) {
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
-  for (const l of [...sister.named, ...(untimed ? [untimed] : [])]) console.log(`for the report — ${l}`);
+  const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
+  for (const l of [...sister.named, ...(untimed ? [untimed] : []), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
   let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices(); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);

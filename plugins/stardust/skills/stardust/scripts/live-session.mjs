@@ -61,6 +61,7 @@
  * the site set, so OS-temp storage and repository scoping are deliberate.
  * STARDUST_LIVE_NAV_LOG=<file> appends one JSON line per gotoLive call on a live URL ({ at, pid, script, url }):
  * the count of live navigations a run made (the replica gates read the live side from a snapshot; this checks it).
+ * Without it, in a project (a stardust/ folder), the loads of pages that are not ours go to stardust/replica/live-loads.jsonl, without what follows a ?.
  * The escalation ladder is documented in replica/reference/source-fidelity-gate.md.
  */
 
@@ -1512,11 +1513,16 @@ async function gotoLiveNavigation(page, url, {
   return resp;
 }
 
+/** Where the loads of a project's live pages are counted, unless STARDUST_LIVE_NAV_LOG names a file. Our own pages are not in it. */
+export const LIVE_LOADS = path.join('stardust', 'replica', 'live-loads.jsonl');
 /** STARDUST_LIVE_NAV_LOG: one JSON line per live navigation ({ at, pid, script, url }); never throws. */
 export function logLiveNavigation(url, env = process.env) {
-  const file = env.STARDUST_LIVE_NAV_LOG;
-  if (!file || !isLiveHttpUrl(url)) return;
-  try { appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, script: path.basename(process.argv[1] || ''), url })}\n`); } catch { /* a count, never a failure */ }
+  if (!isLiveHttpUrl(url)) return;
+  let file = env.STARDUST_LIVE_NAV_LOG;
+  try {
+    if (!file && existsSync('stardust') && !EDS_HOST_RE.test(new URL(url).hostname)) { file = LIVE_LOADS; mkdirSync(path.dirname(file), { recursive: true }); url = url.split(/[?#]/)[0]; } // eslint-disable-line no-param-reassign
+    if (file) appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, script: path.basename(process.argv[1] || ''), url })}\n`);
+  } catch { /* a count, never a failure */ }
 }
 
 /** Navigate with adaptive per-host success and bot-signal accounting. */

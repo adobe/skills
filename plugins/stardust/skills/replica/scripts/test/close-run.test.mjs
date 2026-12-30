@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { answer, brokenPictures, closeRun, explain, featuresLeft, filesRefused, placesOfService, refusedFilms } from '../close-run.mjs';
+import { answer, brokenPictures, closeRun, explain, featuresLeft, filesRefused, placesOfService, refusedFilms, visitsLine } from '../close-run.mjs';
 import { buildDigest } from '../../../dynamics/scripts/lib.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
@@ -69,6 +69,10 @@ const live = 'https://main--x--y.aem.live'; const said = []; const log = console
 };
 const good = [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: true, detail: '' }]; const last = () => said.at(-1);
 await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0, look_once 0$/); assert.equal(said.filter((l) => /^by hand, fails nothing: not compared yet: pointer/.test(l)).length, 1, 'told, no other answer'); assert.match(JSON.parse(readFileSync('stardust/replica/closing.json', 'utf8')).byHand, /not compared yet/); });
+await check('how often the run opened the live site is a line for the report, from its own list: other hosts and broken lines are left out', async () => {
+  const at = (h, url) => ({ at: `2026-01-02T${h}:05:00.000Z`, url }); assert.equal(visitsLine([at('12', `${site}/a`), at('09', `${site}/a`), at('10', `${site}/b`), at('23', 'https://other.example/')], site), "the live site was opened 3 times by this run's browser (2 addresses), between 2026-01-02 09:05 and 2026-01-02 12:05 UTC: its visitor figures can contain these visits"); assert.equal(visitsLine([], site), null);
+  put('stardust/replica/live-loads.jsonl', `${JSON.stringify(at('09', `${site}/a`))}\nbroken\n`); try { assert.equal(await run([], good), 0); assert.equal(said.filter((l) => /^for the report — the live site was opened 1 time by/.test(l)).length, 1, said.join('\n')); } finally { rmSync('stardust/replica/live-loads.jsonl'); }
+});
 await check('what is still to repair and fails nothing is named, and changes no answer: a photo that came too small, a widget without a link', async () => {
   const small = { slug: 'n', path: '/n', pass: true, widths: { 360: { pass: true, pictures: { first: null, soft: [{ src: `${site}/card.jpg`, ours: 'https://x.test/media_1.jpg?width=750', shown: 300, live: 2400, px: 750 }] } } } };
   assert.equal(await run([small], [...good, { feature: 'map', id: 'map', type: 'link-without-data', pass: true, repair: true, detail: 'no link to it' }]), 0, said.join('\n'));
