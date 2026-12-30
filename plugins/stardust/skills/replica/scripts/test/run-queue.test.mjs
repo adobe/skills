@@ -28,6 +28,12 @@ await check('a killed holder and a killed waiter block nobody', async (dir) => {
   for (let i = 0; i < 100 && readdirSync(dir).length < 2; i += 1) await sleep(50); await sleep(100); k.kill('SIGKILL'); await ended(k); rmSync(`${dir}.log`, { force: true }); assert.equal(readdirSync(dir).length, 2, 'a place and a ticket are left');
   let t = null; await withBrowser(async () => {}, { slots: 1, dir, pollMs: 20, told: (x) => { t = x; } }); assert.ok(t.waited < 3, JSON.stringify(t)); assert.deepEqual(readdirSync(dir), []);
 });
+await check('a process that holds the only place starts another: its jobs run in that place one after the other, and wait like all once it is given back', async (base) => {
+  const dir = join(base, 'browsers'); const was = process.env.STARDUST_BROWSER_HOLDERS; const run = 'const one = () => withBrowser(async () => { note("+"); await sleep(150); note("-"); }, { slots: 1, dir, pollMs: 20 }); await Promise.all([one(), one(), one()]);';
+  await withBrowser(async () => { const k = child(dir, run); assert.equal(await Promise.race([ended(k).then(() => 'ended'), sleep(8000).then(() => { k.kill('SIGKILL'); return 'it waits for the process that waits for it'; })]), 'ended'); }, { slots: 1, dir }); assert.equal(readFileSync(`${dir}.log`, 'utf8').trim().split('\n').join(''), '+-+-+-');
+  let other = null; const k = child(dir, `await sleep(300); ${run}`); process.env.STARDUST_BROWSER_HOLDERS = ''; const k2 = child(dir, 'await withBrowser(async () => { note("2+"); await sleep(900); note("2-"); }, { slots: 1, dir, pollMs: 20 });'); process.env.STARDUST_BROWSER_HOLDERS = was || ''; other = await Promise.all([ended(k), ended(k2)]); assert.ok(other);
+  assert.match(readFileSync(`${dir}.log`, 'utf8').trim().split('\n').slice(6).join(''), /^2\+2-\+-\+-\+-$/); assert.deepEqual(readdirSync(dir), []);
+});
 await check('a job that throws gives its place back; its time is told', async (dir) => {
   let t = null; await assert.rejects(withBrowser(async () => { await sleep(120); throw new Error('no'); }, { slots: 1, dir, told: (x) => { t = x; } }), /no/); assert.ok(t.took >= 0.1 && t.waited < 1); assert.deepEqual(readdirSync(dir), []);
 });
