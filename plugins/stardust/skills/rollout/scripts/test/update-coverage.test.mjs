@@ -507,5 +507,16 @@ await check('--gate refuses a --wide report and a table that names no width, say
   assert.deepEqual(read(), { status: 'deployed' });
 });
 
+await check('--status verified is refused while a width fails, and accepted once an override covers it', async () => {
+  const { proj, gate, read } = onePage();
+  await gate(1440, FAIL);
+  const r = await run(['a', '--status', 'verified'], proj);
+  assert.equal(r.code, 1); assert.match(r.err, /1440: pixel 20%/); assert.match(r.err, /overrides\.json/);
+  assert.equal(read().status, 'failed');
+  await gate(1440, { ...FAIL, passWithOverride: true, override: { verdict: 'PASS (source capture)', reason: 'the owner accepted it' } });
+  const ok = await run(['a', '--status', 'verified'], proj);
+  assert.equal(ok.code, 0, ok.err); assert.equal(read().status, 'verified');
+});
+
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');
 process.exit(failed ? 1 : 0);

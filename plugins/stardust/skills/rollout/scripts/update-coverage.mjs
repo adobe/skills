@@ -13,8 +13,8 @@
  *   heightDelta, clipped, content, reasons, override, table, at}, replacing that width only; `delivery.gate.pass`
  *   is the answer over the recorded widths (reference/coverage-model.md § Gate result). A failing width (no
  *   documented override) flips the page from deployed / verified to `failed` (error `gate: <w>: <reasons>`); it
- *   returns to `deployed` once no width fails. verify.mjs never marks a page `verified` while its
- *   `delivery.gate.pass` is false (#125 — completion derives from one place). A row whose pixel step errored
+ *   returns to `deployed` once no width fails. Neither verify.mjs nor `--status verified` marks a page `verified`
+ *   while its `delivery.gate.pass` is false (#125 — completion derives from one place). A row whose pixel step errored
  *   (`error` set, no percentage — a capture that never happened, an unstable reference) and whose other
  *   criteria (clip, content, units) measured no failure is not a verdict: it changes no status, keeps a
  *   verdict already measured at that width (adding only the error), else records `pass: null` for it;
@@ -22,8 +22,8 @@
  *   The width is the table's `_provenance.breakpoint`, else the `all-<w>` in its path; a table with neither, and
  *   a gate-all --wide report, are refused (exit 1).
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
- *   matched row that passes, on a page no width fails, is also pinned — `delivery.pinned` {by: 'first-page', table, at} — and a
- *   pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
+ *   matched row that passes, on a page no width fails, is also pinned — `delivery.pinned` {by: 'first-page',
+ *   table, at} — and a pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
  *   origin + the row's path), so `verify.mjs --slug <slug>` (the slug is printed) records it verified
  *   through the gate, never by hand. Rows match by slug OR path, so the inventory's slug need not be
  *   the track's. inventory.mjs never re-flags a pinned row `stale` when its migrated HTML changes;
@@ -282,6 +282,10 @@ if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exi
 
 const url = arg('url', null);
 page.delivery = page.delivery || {};
+if (status === 'verified' && page.delivery.gate && page.delivery.gate.pass === false) {
+  console.error(`rollout: "${slug}" fails the gate (${(page.delivery.gate.reasons || []).join('; ') || 'FAIL'}) — not verified. Fix it, or document the difference in the table's overrides.json; then run gate-all.mjs and --gate again.`);
+  process.exit(1);
+}
 page.delivery.status = status;
 if (status === 'deployed') { page.delivery.deployedAt = now; if (url) page.delivery.deployedUrl = url; }
 if (status === 'verified') { page.delivery.verifiedAt = now; if (url) page.delivery.deployedUrl = url; }
