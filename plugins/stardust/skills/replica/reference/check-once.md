@@ -197,6 +197,10 @@ runs on. So let the code follow the visitor's clock as the live page does; never
 by the check: a copy that is wrong only at another hour. Read the hours from the live page's script. Where the server
 chooses the state and not the browser, say so in your report.
 
+**A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
+is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer: position
+the card, and nothing between it and the link. A picture that is lost only under the pointer is not seen: look at it by hand.
+
 **What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
 where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the
 likely cause: mostly an `overflow` on `body` or another box around it, which switches sticky off (`overflow: clip` does not).
