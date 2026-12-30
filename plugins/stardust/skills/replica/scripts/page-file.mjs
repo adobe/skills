@@ -33,7 +33,7 @@ import { stylesOf } from './page-styles.mjs';
 import { sheetAt } from './live-sheets.mjs';
 
 /** One look proves a change, never that there is none: a card that changes every few seconds stood still for 30 s on a busy machine. It fails nothing. */
-export const STOOD_STILL = 'untouched for 30 s on this machine, it stood still. That proves nothing: look at it by hand on the live page';
+export const STOOD_STILL = 'untouched for 30 s on this machine, it stood still. That proves nothing: read in the live page\'s script whether it changes by itself, and when; if it does, build that';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;

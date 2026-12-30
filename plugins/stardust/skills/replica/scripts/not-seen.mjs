@@ -6,13 +6,13 @@
  * Usage: node not-seen.mjs                                   what the last check could not see, and which answers stand
  *        node not-seen.mjs --page <slug,…> --name "<name>" --script <address|file> --words "<words in it>" --why "<one sentence>" [--built <blocks/name>]
  *   --page    several where the same script makes the same thing on each: every page gets its own answer
- *   --name    as the check says it: canvas.wave
+ *   --name    as the check says it: canvas.wave, div.slide (2), or a place with several designs that stood still while it was watched
  *   --script  the live page's script that makes it: its address, or a file you saved (the page's own HTML for a script inside it)
  *   --words   words that stand in that script, at the place you mean: 12 characters or more. The place is kept, a wrong one is refused
  *   --why     what the script does there, for the report
  *   --built   it does show something: you built it, here. Build it with the same means as the live page (a canvas for a canvas), so that both pictures show the
  *             same. A person looks at it once in an ordinary browser: the page passes, and close-run.mjs counts it under look_once
- *             Without --built you say: by itself it shows nothing (confetti after a press). The page passes, the report names it
+ *             Without --built you say: by itself it shows nothing (confetti after a press), or never changes (tabs, a slider that waits for its arrows). The page passes, the report names it
  *
  * An answer is for one thing on one page. It falls when the page's document, the block you named or the live picture is new: look again, enter it again.
  * Writes: stardust/replica/not-seen.json. Exit 1: nothing was entered.
@@ -26,6 +26,8 @@ import { codeNow } from './by-hand.mjs';
 const FILE = 'stardust/replica/not-seen.json'; const PAGES = ['check', 'check-prototype'].map((d) => `stardust/replica/gates/${d}/pages`); const WORDS_MIN = 12; const AROUND = 60;
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const sumOf = (f) => { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16); } catch { return null; } };
+/** The words for an answer, by kind: a drawing that is empty on the live page; a place with several designs that stood still there. */
+const SAYS = { empty: { nothing: 'shows nothing by itself on the live page', built: 'is not seen by any check, here or on the live page' }, still: { nothing: 'does not change by itself on the live page', built: 'changes by itself on the live page, and no check saw it there' } }; const says = (x) => SAYS[x.kind] || SAYS.empty;
 export const answersNow = () => readJson(FILE)?.answers || [];
 /** What is new since an answer was entered: words, or null. now = { live, doc, code }. Pure. */
 export function newSince(answer, width, now) {
@@ -48,11 +50,11 @@ export function judged(items, { slug, width, answers, now }) {
 export const stateOf = ({ doc, live }) => ({ live, doc: sumOf(doc), code: codeNow() });
 /** Do the answers a recorded pass was given for still stand? */
 export const stillAnswered = (unseen, slug, width, now) => (unseen || []).every((x) => { const a = x.answer && answersNow().find((y) => y.page === slug && y.kind === x.kind && y.name === x.name); return !!a && !newSince(a, width, now()); });
-const answered = (rows) => { const by = new Map(); for (const r of rows) for (const [w, x] of Object.entries(r.widths || {})) for (const u of x.unseen || []) if (u.answer) { const k = `${r.slug}\0${u.kind}\0${u.name}`; const e = by.get(k) || { page: r.path || r.slug, slug: r.slug, name: u.name, ...u.answer, widths: [] }; e.widths.push(w); by.set(k, e); } return [...by.values()]; };
+const answered = (rows) => { const by = new Map(); for (const r of rows) for (const [w, x] of Object.entries(r.widths || {})) for (const u of x.unseen || []) if (u.answer) { const k = `${r.slug}\0${u.kind}\0${u.name}`; const e = by.get(k) || { page: r.path || r.slug, slug: r.slug, kind: u.kind, name: u.name, ...u.answer, widths: [] }; e.widths.push(w); by.set(k, e); } return [...by.values()]; };
 /** For close-run.mjs, from the pages that pass: person = built and seen by no check, nothing = shows nothing by itself. → { person: [{ page, text }], nothing: [text] } Pure. */
 export function forClose(rows) {
   const all = answered(rows.filter((r) => r.pass)); const at = (x) => `${x.page} at ${x.widths.join(', ')}: ${x.name}`;
-  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} is not seen by any check, here or on the live page: ${x.why} (${x.place}). Built in ${x.built}. Look at it once in an ordinary browser, beside the live page` })), nothing: all.filter((x) => !x.built).map((x) => `${at(x)} shows nothing by itself on the live page: ${x.why} (${x.place})`) };
+  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).built}: ${x.why} (${x.place}). Built in ${x.built}. Look at it once in an ordinary browser, beside the live page` })), nothing: all.filter((x) => !x.built).map((x) => `${at(x)} ${says(x).nothing}: ${x.why} (${x.place})`) };
 }
 
 const pageFiles = (slug) => PAGES.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.json') && (!slug || f === `${slug}.json`)).map((f) => readJson(join(d, f))) : [])).filter(Boolean);
@@ -61,7 +63,7 @@ async function read(script) {
   const r = await fetch(script, { signal: AbortSignal.timeout(20000) }).catch((e) => ({ ok: false, status: e.message })); if (!r.ok) throw new Error(`${script} answers ${r.status}: save the script yourself and give the file`); return r.text();
 }
 function list() {
-  const lines = pageFiles().flatMap((p) => { const by = new Map(); for (const [w, r] of Object.entries(p.widths || {})) for (const u of r.unseen || []) { const k = `${u.name}: ${u.answer ? `${u.answer.built ? `built in ${u.answer.built}` : 'shows nothing by itself'}, ${u.answer.why}` : 'NO ANSWER'}`; by.set(k, [...(by.get(k) || []), w]); } return [...by].map(([k, ws]) => `${p.slug} at ${ws.join(', ')}: ${k}`); });
+  const lines = pageFiles().flatMap((p) => { const by = new Map(); for (const [w, r] of Object.entries(p.widths || {})) for (const u of r.unseen || []) { const k = `${u.name}: ${u.answer ? `${u.answer.built ? `built in ${u.answer.built}` : says(u).nothing}, ${u.answer.why}` : 'NO ANSWER'}`; by.set(k, [...(by.get(k) || []), w]); } return [...by].map(([k, ws]) => `${p.slug} at ${ws.join(', ')}: ${k}`); });
   return lines.length ? lines : ['the last check saw everything it looked for'];
 }
 /** One answer: what the last check named, with the page and the live picture as they are now. */
@@ -80,7 +82,7 @@ async function main(argv) {
   const text = await read(o.script); const at = text.indexOf(o.words); if (at < 0) throw new Error(`these words do not stand in ${o.script}`); const when = new Date().toISOString();
   const entries = [...new Set(o.page.split(',').map((x) => x.trim()).filter(Boolean))].map((page) => entryOf(page, o, { code, built, text, at, when })); const same = (a) => entries.some((e) => a.page === e.page && a.kind === e.kind && a.name === e.name);
   mkdirSync(dirname(FILE), { recursive: true }); const tmp = `${FILE}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify({ answers: [...answersNow().filter((a) => !same(a)), ...entries] }, null, 1)}\n`); renameSync(tmp, FILE);
-  for (const e of entries) console.log(`entered: ${e.page} at ${Object.keys(e.live).join(', ')}: ${e.name} ${built ? `built in ${built}, a person looks at it once` : 'shows nothing by itself'} (${e.place})`); console.log('Check again');
+  for (const e of entries) console.log(`entered: ${e.page} at ${Object.keys(e.live).join(', ')}: ${e.name} ${built ? `built in ${built}, a person looks at it once` : says(e).nothing} (${e.place})`); console.log('Check again');
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };
 if (process.argv[1] && fileURLToPath(import.meta.url) === real(process.argv[1])) main(process.argv.slice(2)).catch((e) => { console.error(`not-seen: ${e.message}. Nothing was entered`); process.exitCode = 1; });

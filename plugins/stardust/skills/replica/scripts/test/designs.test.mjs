@@ -3,11 +3,12 @@
 /**
  * designs.mjs: a place where the live page shows one of several designs. Pure: what settles it. Then check-once.mjs with a real Chrome: a card that changes by itself
  * on the live page fails when ours stands still or changes to something else, and passes when ours changes between the same designs. One that a button changes, and
- * one that never changes, are no fault. The live page changes the card only from its second load on, as if its first picture had held it.
+ * one that never changes, wait for somebody who reads the live page's script and enters it (not-seen.mjs). The live page changes the card only from its second load on, as if its first picture had held it.
  * Four that were taken for settled once: quotes on a white ground, a strip that never rests, the same list twice with one of them turning, a place that stands 300 px lower now. And two that fade: no picture shows two designs at once.
  *   node test/designs.test.mjs
  */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -60,11 +61,11 @@ check('where no live picture says how it has to look, an entrance that is still 
 const freeze = await t.freeze(); const first = await t.run(); const seenAt = (p) => JSON.parse(t.get(`stardust/replica/gates/check/designs/${p}.json`)).places;
 await t.check('the freeze watches each such place on the live page and says what it saw', () => {
   assert.equal(freeze.code, 0, freeze.out); assert.match(freeze.out, /freeze self: several designs in one place, div\.card.*: the live page changes it by itself, seen after \d+ s\. Build the change: 3 design\(s\) in /);
-  for (const p of ['quiet', 'button']) assert.match(freeze.out, new RegExp(`freeze ${p}: .* watched, untouched for 30 s on this machine, it stood still\\. That proves nothing: look at it by hand`)); assert.equal(visits.self, 2, 'one load more');
+  for (const p of ['quiet', 'button']) assert.match(freeze.out, new RegExp(`freeze ${p}: .* watched, untouched for 30 s on this machine, it stood still\\. That proves nothing: read in the live page`)); assert.equal(visits.self, 2, 'one load more');
 });
-await t.check('a still picture of the card fails, with its place, and so does one that changes to something else; the button and the quiet one pass', () => {
+await t.check('a still picture of the card fails, with its place, and so does one that changes to something else; the button and the quiet one stay open until somebody has read the script', () => {
   assert.equal(first.code, 2, first.out); const say = (p) => t.record(p).reasons.join('; '); assert.match(say('self'), /^3 designs stand in one place on the live page, one is seen: div\.card\S* at 16,\d+ \(328 × 200\)\. It changes by itself, seen after \d+ s; ours never changes there in 30 s$/);
-  assert.match(say('other'), /ours changes there, but not from one of these designs to another$/); assert.ok(t.record('button').pass, say('button')); assert.ok(t.record('quiet').pass, say('quiet')); assert.match(t.record('quiet').notes.join('; '), /360: several designs in one place, div\.card[^;]*it stood still\. That proves nothing/);
+  assert.match(say('other'), /ours changes there, but not from one of these designs to another$/); for (const p of ['button', 'quiet']) { assert.ok(!t.record(p).pass); assert.match(say(p), /^several designs in one place, div\.card[^;]*it stood still\. That proves nothing[^]*not-seen\.mjs --page \w+ --name "div\.card[^"]*"[^;]*$/, 'and nothing else'); }
 });
 await t.check('quotes on a white ground differ in a few pixels only and are designs; a dot that blinks on ours is none', () => {
   const [q] = seenAt('quotes'); assert.equal(q.shots.length, 3, JSON.stringify(q)); assert.ok(q.least < 0.1, `least ${q.least}`); assert.match(t.record('quotes').reasons.join('; '), /ours changes there, but not from one of these designs to another/);
@@ -79,6 +80,11 @@ await t.check('three designs that fade into each other in 0.7 s: three pictures,
   assert.deepEqual(shots('fade').map((g) => at(g, 300, 150)).sort(), ['0,0,119', '0,119,0', '119,0,0']);
   const inked = (g) => [0, 100, 200].map((x) => { for (let y = 0; y < 30; y += 1) for (let i = x; i < x + 60; i += 1) if (g.data[(y * g.width + i) * 4] < 250) return 1; return 0; }).join(''); assert.deepEqual(shots('words').map(inked).sort(), ['001', '010', '100']); assert.ok(seenAt('words')[0].most < 0.01);
 });
-better = true; const now = ['self', ...Object.keys(both)]; for (const p of now) t.put(`content/${p}.html`, `<main><div>${p}, it changes now</div></main>`); const again = await t.run('--only', now.join(','));
-await t.check('ours changes as the live page does: they pass', () => { for (const p of now) assert.ok(t.record(p).pass, `${p}: ${t.record(p).reasons.join('; ')}\n${again.out}`); });
+const pages = ['self', ...Object.keys(both)]; for (const p of pages) t.put(`content/${p}.html`, `<main><div>${p}, it changes now</div></main>`); better = true; t.put('live.txt', 'next.addEventListener("click", go)');
+const enter = (p, ...args) => new Promise((ok) => { execFile(process.execPath, ['stardust/scripts/replica/not-seen.mjs', '--page', p, '--name', t.record(p).unseen[0].name, '--script', 'live.txt', '--words', 'addEventListener("click"', '--why', 'a button changes it', ...args], { cwd: t.cwd }, (e, out, err) => ok(`${e ? e.code : 0} ${out}${err}`)); });
+await t.check('what was read is entered: it never changes by itself, or it does and a person looks at ours once', async () => {
+  for (const p of ['quiet', 'twice']) assert.match(await enter(p), new RegExp(`^0 entered: ${p} at 360: div\\.card.* does not change by itself on the live page`)); assert.match(await enter('button', '--built', 'styles/styles.css'), /^0 entered: button .* a person looks at it once/);
+});
+const now = [...pages, 'quiet', 'button']; const again = await t.run('--only', now.join(','));
+await t.check('ours changes as the live page does, or its place is answered: they pass', () => { for (const p of now) assert.ok(t.record(p).pass, `${p}: ${t.record(p).reasons.join('; ')}\n${again.out}`); });
 await t.end(); process.exitCode ||= failed ? 1 : 0;

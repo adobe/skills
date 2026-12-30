@@ -225,8 +225,8 @@ because every capture holds the page's timers. The freeze watches each such plac
 and says what came; the page file names it, with pictures of the designs. Where the live page changes by itself, ours is watched
 too, at every width, and fails until it changes between the same designs. "It stood still" is said only when no other design was
 drawn and no more than 1 % of the picture changed. It proves nothing (on a busy machine a card that changes every few seconds stood
-still): the page file and the check name the place, look at it by hand on the live page. A sentence in the report does not settle it. A design that stays for more than
-30 s is not noticed. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
+still, and a design that stays for more than 30 s is not noticed). The page does not pass before you have read in the live page's script whether the place changes
+by itself, and entered it with `not-seen.mjs`, as for an empty drawing above: it changes by a control only, and the page passes; or it changes by itself, you build that and name the block with `--built`. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
 
 **A place that follows the visitor's clock** is compared at the hour of the frozen picture only. Where the live page keeps several
 designs in one place and our code reads the hour, the check opens ours once at every hour, without a live load, and names as REPAIR
