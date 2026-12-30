@@ -1697,7 +1697,7 @@ if (playwrightHere) {
     const root = mkdtempSync(join(tmpdir(), 'crawl-app-'));
     const crawlOf = async (args) => {
       const out = join(root, String(args.length) + args.join('').replace(/\W/g, ''));
-      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore' });
+      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore', cwd: root });
       const code = await Promise.race([new Promise((ok) => { run.on('exit', ok); }), new Promise((ok) => { setTimeout(() => ok('timeout'), 90000); })]);
       if (code === 'timeout') run.kill();
       assert.equal(code, 0, `the crawl ends: ${args.join(' ')}`);
