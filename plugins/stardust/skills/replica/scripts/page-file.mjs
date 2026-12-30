@@ -26,6 +26,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spacesApart, textOf } from './hard-spaces.mjs';
+import { QUEUE, withBrowser } from './run-queue.mjs';
 import { isLarge, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
 import { stylesOf } from './page-styles.mjs';
 import { sheetAt } from './live-sheets.mjs';
@@ -403,7 +404,11 @@ const OTHERS = 3; // pages whose header and footer are read to know what is shar
 
 const TABS = 5; // pages open at once in the one browser: the widths of a page
 /** Our pages as the source was read: asks = [{ url, widths }]; as soon as all widths of one are there, got(its number, sides or an Error) is called, so that no page is kept longer. */
-async function ourSides(asks, got) {
+const ourSides = (asks, got) => {
+  const slots = Number(process.env.STARDUST_MAX_BROWSERS) || 3; const told = ({ waited }) => { if (waited >= 1) console.error(`[page-file] waited ${waited} s for its turn: the browsers of a project are ${slots} in all, and one of them at a time compares`); }; const t0 = Date.now();
+  return withBrowser(() => withBrowser(() => { told({ waited: Math.round((Date.now() - t0) / 1000) }); return readOurs(asks, got); }, { slots }), { slots: 1, dir: `${QUEUE}-off` }); // eslint-disable-line no-use-before-define
+};
+async function readOurs(asks, got) {
   const tool = (f) => import([`../../diff/scripts/${f}`, `../diff/${f}`].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
   const [{ openBrowser, openPage, visit }, { clipInventoryInPage, inPage, morePrelude }, { snapshotTableInPage }] = [await tool('measure-live.mjs'), await tool('clip-probe.mjs'), await tool('live-snapshot-capture.mjs')];
   const browser = await openBrowser();
