@@ -5,7 +5,7 @@
  *   node test/drift.test.mjs
  */
 import assert from 'node:assert/strict';
-import { driftHint, exactOf, firstDrift, isDrift, sayDrift } from '../drift.mjs';
+import { driftHint, exactOf, exactOurs, firstDrift, isDrift, sayDrift } from '../drift.mjs';
 import { nudged } from '../pixel-compare.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
@@ -36,6 +36,9 @@ const t = await siteFixture('drift', { slugs: ['creeps', 'real'], css: 'body{mar
   body: (p, side) => `<main><h1>Page ${p}</h1>${p === 'creeps' ? long(side === 'live' ? 40.37 : 40.67) : long(40.37, side === 'live' ? '#246' : '#a24')}</main>` });
 if (!t) process.exit(0);
 let r = await t.freeze(); assert.equal(r.code, 0, r.out); r = await t.run(); const why = (p) => t.record(p).reasons.join('\n');
+await t.check('the record of our page says how wide each text is, where that is known', () => {
+  const box = [1, 2, 3, 4]; assert.deepEqual(exactOurs([{ n: 3, text: 'A', kind: 'text', x: 47.2, w: 363.9 }, { n: 4, text: 'B', kind: 'text' }], { 3: box, 4: box }).map((x) => x.across), [[47, 364], undefined]);
+});
 await t.check('one box a little too high: it is named, with both heights, and the page still fails', () => {
   assert.equal(t.record('creeps').pass, false, r.out); assert.match(why('creeps'), /^pixel [\d.]+% > 1% \(hint: [\d.]+ of the [\d.]+ % is text and pictures 1 or 2 px too high or low\. It begins at y \d+: the box of the picture "drawing 5" is 40\.36 px high on the live page and 40\.6\d here: take the height of the live box\)$/m, `${why('creeps')} ${JSON.stringify((({ pct, nudged, aligned }) => ({ pct, nudged, used: aligned.used, why: aligned.reason }))(JSON.parse(t.get('stardust/replica/gates/all-360/creeps/pixel.json'))))}`);
 });

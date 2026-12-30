@@ -26,7 +26,8 @@ export function exactOf(items, { cols, rows }) {
   const c = Object.fromEntries(cols.map((k, i) => [k, i])); const own = new Set(items.map((i) => i.n)); const inside = new Map(); for (const n of own) for (let p = n; p >= 0 && rows[p]; p = rows[p][c.parent]) inside.set(p, (inside.get(p) || 0) + 1);
   return items.filter((i) => rows[i.n]).map((i) => { let box = i.n; for (let p = rows[i.n][c.parent]; p >= 0 && rows[p] && rows[p][c.sel] !== 'body' && inside.get(p) === 1; p = rows[p][c.parent]) box = p; return { key: key(i), text: i.text, kind: i.kind, box: [rows[i.n][c.y], rows[i.n][c.h], rows[box][c.y], rows[box][c.h]] }; });
 }
-export const exactOurs = (items, boxes) => items.filter((i) => boxes[i.n]).map((i) => ({ key: key(i), text: i.text, kind: i.kind, box: boxes[i.n] }));
+/** Ours, for the record of a read: `across` = where it stands from the left and how wide it is; nothing compares that yet. Pure. */
+export const exactOurs = (items, boxes) => items.filter((i) => boxes[i.n]).map((i) => ({ key: key(i), text: i.text, kind: i.kind, box: boxes[i.n], ...(Number.isFinite(i.x) && Number.isFinite(i.w) ? { across: [i.x, i.w].map(Math.round) } : {}) }));
 
 /**
  * The first box after which ours stands higher or lower than before, by its height or by the room below it → { y, kind, text, live, ours, room, more } or null.
