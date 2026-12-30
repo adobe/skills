@@ -89,7 +89,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Data for search engines (`application/ld+json` in the captured pages): ours has the same kinds, from one script written
   before the first check. Its fields are those of the live page, filled from the page's own metadata and visible text:
   never a fact the page does not show. What is the same on every page stands in one file; addresses are the new site's.
-- Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages.
+- Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages. An index of all pages
+  leaves out `/library/**`, the documents for authors. A field with a page's text, for a search, takes what a visitor reads: not the
+  heading, which has its own field, and no block that holds settings or links for the code.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait.
@@ -167,15 +169,16 @@ the part you need.
 **While the last check of all pages runs, do everything else.** Before you start it: every repair, also of what the check
 only lists and fails nothing by, the lists of pages, and the `redirects` sheet, written and published: a document or a line
 of code that changes later makes the features be used once more. Right after its start, start
-`dynamics-check.mjs --require-operated --live <live host>` too: they share the browsers. While both run, publish the block library and write
-the report, all but the table and what the closing command says. Then `close-run.mjs`, once: it finds the features used and takes seconds.
+`dynamics-check.mjs --require-operated --live <live host>` too: they share the browsers. While both run: `record-delivery.mjs` once, then
+the block library (before it, the library counts as older than the pages), and the report, all but the table and what the closing command says. Then `close-run.mjs`, once: it finds the features used and takes seconds.
 What it says of a film or service that takes this machine for a robot is its last word: no further try, no comparison of your own.
 
 **Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
 answers with one word.
 - `done`: only then write `rollout I-dashboard end` and `replica handoff end`.
 - `open`: go on with what it lists. If a page still fails after `check-once.md`'s steps, finish everything else, write
-  the report and stop without those two lines: say that the site is not ready, and why.
+  the report and stop without those two lines: say that the site is not ready, and why. Where it prints a `blocked` line
+  too, nothing is left for you: do as with the next answers.
 - `owner_needed`, `check_cannot_see`, `look_once` (an outside player takes the machine for a robot, on the live site too:
   a person presses play once, more tries are of no use): nothing is left for you to do. Its lines come first in the
   report, the site is not ready, no page and no feature passes by it. Add the `blocked` line it prints to
