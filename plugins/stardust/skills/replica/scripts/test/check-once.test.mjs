@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { docFile, noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmNotes, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { docFile, noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmNotes, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, verdict, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import { repairsOf } from '../../../dynamics/scripts/used.mjs';
 import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
@@ -177,6 +177,11 @@ check('firstOfTypes: one page of every type without a result, where its document
   assert.deepEqual(go(p('a1', 'article', { built: false }), p('a2', 'article'), p('t', 'tool', { built: false }), p('c', 'contact', { live: false })), ['a2', 'tool: not built yet; contact: no live pictures yet']);
   assert.deepEqual(go(p('a1', 'article'), p('a2', 'article', { asked: true })), ['a2', ''], 'one that is judged anyway'); assert.deepEqual(go(p('a1', 'article', { tried: true, asked: true }), p('a2', 'article')), ['a2', ''], 'an error is no result'); assert.deepEqual(go(p('a1', 'article', { tried: true })), ['a1', '']);
   assert.deepEqual(go(p('a1', 'article', { busy: true }), p('a2', 'article')), ['', ''], 'another check judges one now'); assert.deepEqual(go(p('x', ''), p('y', '')), ['x', ''], 'pages without a type count as one');
+});
+check('verdict: each check leaves what a page was, is and why; nothing where nothing changed', () => {
+  const p = (inputs, r, more = {}) => ({ slug: 'a', inputs, rounds: 2, widths: { 360: { pass: true, pct: 0.2, reasons: [] }, 1440: r }, ...more }); const ok = p('x', { pass: true, pct: 0.3, reasons: [] }); const bad = p('y', { pass: false, pct: 0.4, reasons: ['film: a.mp4 is another', 'x'.repeat(400), ...Array(12).fill('').map((_, i) => `r${i}`)] });
+  assert.equal(verdict(ok, ok), null); assert.equal(verdict({}, { slug: 'a', widths: {} }), null); const v = verdict(ok, bad); assert.deepEqual([v.is, v.was, v.changed, v.round, v.pct, v.why.length, v.more], ['fail', 'pass', true, 2, { 360: 0.2, 1440: 0.4 }, 12, 2]); assert.match(v.why[0], /film: a\.mp4/); assert.ok(v.why[1].length <= 200);
+  assert.equal(verdict({ slug: 'a' }, ok).was, null); assert.equal(verdict({ ...ok, inputs: 'y' }, bad).changed, false, 'it fails and nothing of it changed: that is told too'); assert.deepEqual([verdict({ ...ok, inputs: 'w' }, ok).is, verdict({ ...ok, inputs: 'w' }, ok).why], ['pass', undefined]);
 });
 check('sameFilm: its address, its file or its running time and shape; unknown is not the same', () => {
   const f = (src, more = {}) => ({ src: `https://${src}`, seconds: null, size: null, bytes: null, ...more }); const t = { seconds: 15, size: [1920, 1080] };

@@ -29,6 +29,7 @@ await t.check('no film, another film, one that stands still, one the live page d
   for (const p of ['none', 'other', 'paused', 'extra']) assert.equal(t.record(p).pass, false, p);
   assert.match(why('none'), /film: a\.webm does not play here/); assert.match(why('other'), /film: b\.webm \(6 s\) is not the live page's a\.webm \(4 s\)/); assert.match(why('paused'), /film: a\.webm does not play here/); assert.match(why('extra'), /film: a\.webm does not play on the live page/);
 });
+await t.check('the log keeps the verdict of each page, for summary.json is written over', () => { const l = t.steps('verdict'); assert.equal(l.length, slugs.length); const x = l.find((v) => v.slug === 'other'); assert.deepEqual([x.is, x.was], ['fail', null]); assert.match(x.why[0], /film: b\.webm/); });
 await t.check('moved, smaller, or fitted differently: fails', () => {
   for (const p of ['moved', 'small', 'fit']) assert.equal(t.record(p).pass, false, p);
   assert.match(why('moved'), /film: a\.webm has another place or size: 240×400 at 120, 0, on the live page 360×400 at 0, 0/); assert.match(why('small'), /another place or size: 360×330 at 0, 0/); assert.match(why('fit'), /cut or stretched differently/);

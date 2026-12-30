@@ -14,7 +14,7 @@
  *
  * A page is finished before the next ones are started, and its result is written then (gates/check[-prototype]/pages/
  * <slug>.json): a stopped job keeps them, and concurrent --only runs do not overwrite each other. A page whose check
- * began and did not end is `pending` and passes nowhere. summary.json is rebuilt from the pages. Every browser takes a
+ * began and did not end is `pending` and passes nowhere. summary.json is rebuilt from the pages: the last check; each verdict before it stands in log.jsonl (step verdict). Every browser takes a
  * place in the project's one queue (run-queue.mjs).
  */
 import { createHash } from 'node:crypto';
@@ -518,6 +518,15 @@ export function heightsAnyway(rows, blocksOf) {
 }
 /** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each; data for search engines, and a menu that says where the visitor is, that the live page has and ours has not. → lines */
 export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows), ...firstRepairs(rows), ...headRepairs(rows), ...wideRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...overRepairs(r.widths), ...dayRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
+/**
+ * A page's verdict of this check for the log: summary.json holds the last check only, and the page's record is written over. What it was before, whether anything of the page changed since, the
+ * percentage at each width and why. null = as before, and nothing changed: nothing to keep. Pure.
+ */
+export function verdict(prev, page) {
+  const short = (p) => (!p || !Object.keys(p.widths || {}).length ? null : ((r) => ({ is: r.pass ? 'pass' : r.owed ? 'owed' : r.lost ? 'lost' : 'fail', reasons: r.reasons }))(pageRow({ ...p, pending: undefined }))); const [was, now] = [short(prev), short(page)]; if (!now) return null;
+  const changed = !(prev && prev.inputs && prev.inputs === page.inputs); if (was && !changed && was.is === now.is && String(was.reasons) === String(now.reasons)) return null; const l = now.reasons;
+  return { slug: page.slug, is: now.is, was: was && was.is, changed, round: roundsOf(page), pct: Object.fromEntries(Object.entries(page.widths).map(([w, r]) => [w, r.pct ?? null])), ...(l.length ? { why: l.slice(0, 12).map((x) => x.slice(0, 200)), ...(l.length > 12 ? { more: l.length - 12 } : {}) } : {}) };
+}
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -1766,7 +1775,7 @@ async function checkNow(o) {
       writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid, ...(o.stage !== 'prototype' && isHome(p) ? { looks: process.pid } : {}) }); const changing = [...(allow[slug] || []).map((x) => x.text), ...o.widths.flatMap((w) => { const l = liveSide(o, slug, w); return l ? l.items.filter((i) => i.text && (i.variable || l.variable.some((v) => i.y < v.y + v.h && i.y + i.h > v.y))).map((i) => i.text) : []; })];
       const line = finalNow(page.widths, wait, { changing, late: o.widths.filter((w) => { const r = seen[w].read; return r && ((r.arrived || {}).came > 0 || (r.late || []).length); }) }); if (!page.final) console.log(finalLine(slug, line)); log(o, 'fails again', { slug, now: line.now.length, again: line.again.length }); return wait;
     }
-    writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
+    writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row); const said = verdict(prev, page); if (said) log(o, 'verdict', said);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : row.final && !row.lost ? `✗ ${FAILED_FINAL}` : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
     const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, early: !!page.early || !!page.late, left: chosen.size - pages.length }); if (back) { console.log(back); onceRepaired(slug, page); }
     if (Date.now() - written > 20000) summarize();
