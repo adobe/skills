@@ -241,7 +241,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : b.unused === UNUSED.left ? { time: true, left: true } : {}));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
-    const halted = b && [...(l.did?.stopped || []), ...(b.did?.stopped || [])].join(', '); const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => (halted ? note('not compared', `${what}: ${halted} was stopped, and what shows then may be its failure`) : problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) })); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
+    const halted = b && [...(l.did?.stopped || []), ...(b.did?.stopped || [])].join(', '); const start = startAt(live, l.y); const say = (what, detail = '', more = {}) => (halted ? note('not compared', `${what}: ${halted} was stopped, and what shows then may be its failure`) : problems.push({ control: way, what, detail, ...more, ...(start.length ? { start } : {}) })); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const unknown = () => say('not judged', `not used on the live page${live.more ? `, in ${live.more.loads + 1} loads` : ''}: ${UNUSED.time}`, { time: true, there: true }); const d = l.did; const from = problems.length;
     if (l.foreign) { note('not compared', UNUSED.foreign); return; }
     // a button or a menu word that only leads away on the live page may be a link here
     const to = l.href || (d && !d.appeared.length && d.goes);
@@ -252,7 +252,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (d?.unclear) { say('not judged', `${b ? '' : 'not found here; '}on the live page only ${told(d.unclear)} changed, which also moves there by itself`, { time: true, plays: true }); return; }
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
       if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like, UNUSED.changes, UNUSED.stopped].includes(l.unused);
-      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : build.left ? { time: true, left: true } : {}); else note('not found here', `not used on the live page: ${l.unused}`); return;
+      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : build.left ? { time: true, left: true } : {}); else if (l.unused === UNUSED.time) unknown(); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
@@ -263,7 +263,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
       const tops = [d.top, b.did.top]; const known = tops.every(Number.isFinite); stands = known && Math.abs(tops[0] - tops[1]) <= far;
       if (known && !stands && Math.abs(d.scroll) > 40 && Math.abs(b.did.scroll) < 3) { compared += 1; say('scrolls nowhere', `on the live page ${d.scroll} px, to "${l.there.slice(0, 40)}"`); return; }
     }
-    if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
+    if (!d) { if (l.unused === UNUSED.time) { unknown(); return; } if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (l.unsure) note('not checked', 'whether it opens something here before it leads away');
     if (d.none) return; if (b.unused === UNUSED.stopped || (b.unused === UNUSED.form && wouldChange(nameOf(l)))) { note('not compared', `not used here: ${b.unused === UNUSED.form ? UNUSED.changes : b.unused}${b.stopped ? ` (${b.stopped.join(', ')})` : ''}`); return; }
     // the live page's was used, so it opens something. That ours is not pressed is no reason to pass it

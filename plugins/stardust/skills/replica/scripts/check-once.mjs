@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
-import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, barredOf, heldOf, recordActions, useOwed } from './actions-use.mjs';
+import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, MORE_LOADS, barredOf, heldOf, joinRecord, missingOf, recordActions, useOwed } from './actions-use.mjs';
 import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -422,8 +422,10 @@ const LIES_UNDER = 'not judged, no round used: a panel of the page stayed open o
 const WAS_LEFT = 'not judged, no round used: a control left the page while it was used:';
 /** Nor what changes on the live page only where something also moves by itself: nobody can tell what the press did. */
 const BY_ITSELF = 'not judged, no round used: on the live page only what also moves there by itself changed. Use each there and on ours, and say what you saw:';
+/** Nor what the live page itself had no time for, in all its loads: what ours does was compared with nothing. */
+const NOT_THERE = 'not judged, no round used: nobody saw what the live page does there. It is no fault of ours and no pass:';
 /** The width with that: alone it is owed, beside a failure it is said. `timeUp` = in how many checks in a row (timesUp). Pure. */
-function withTime(r) { const l = ((r.actions || {}).problems || []).filter((p) => p.time); if (!l.length) return r; const say = (head, x) => (x.length ? [`${head} ${x.slice(0, 3).map(sayAction).join('; ')}${x.length > 3 ? ` … (${x.length})` : ''}`] : []); const line = [...say(TIME_UP, l.filter((p) => !p.under && !p.left && !p.plays)), ...say(LIES_UNDER, l.filter((p) => p.under)), ...say(WAS_LEFT, l.filter((p) => p.left)), ...say(BY_ITSELF, l.filter((p) => p.plays))].join('; '); return r.reasons.length ? { ...r, reasons: [...r.reasons, line] } : { ...owe(r, line), timeUp: l.some((p) => p.what === ONCE_MORE) ? 0 : 1 }; }
+function withTime(r) { const l = ((r.actions || {}).problems || []).filter((p) => p.time); if (!l.length) return r; const say = (head, x) => (x.length ? [`${head} ${x.slice(0, 3).map(sayAction).join('; ')}${x.length > 3 ? ` … (${x.length})` : ''}`] : []); const line = [...say(TIME_UP, l.filter((p) => !p.under && !p.left && !p.plays && !p.there)), ...say(LIES_UNDER, l.filter((p) => p.under)), ...say(WAS_LEFT, l.filter((p) => p.left)), ...say(BY_ITSELF, l.filter((p) => p.plays)), ...say(NOT_THERE, l.filter((p) => p.there))].join('; '); return r.reasons.length ? { ...r, reasons: [...r.reasons, line] } : { ...owe(r, line), timeUp: l.some((p) => p.what === ONCE_MORE) ? 0 : 1 }; }
 /** After two checks in which nothing of the page changed another one does not help: the check cannot see it (close-run.mjs). Pure. */
 export const timesUp = (old, now, same) => (now.timeUp && same && old && old.timeUp ? { ...now, timeUp: old.timeUp + 1 } : now);
 /**
@@ -584,10 +586,10 @@ async function detail(o) {
 export function hintSeconds(pages, widths, browsers) { return Math.min(21600, Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
 /** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
 export function freezeHintSeconds(pages, widths, browsers, again = 0) { return Math.min(21600, 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
-/** How many controls of these pages nobody compared because the time was up, on the live page or on ours: one line, or ''. Those pages can pass. rows = [{ slug, widths }]. Pure. */
+/** How many controls of these pages nobody compared because the time was up on the live page, and which: one line, or ''. Those pages do not pass, for want of an answer. rows = [{ slug, widths }]. Pure. */
 export function noTimeLine(rows) {
-  const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, n: ((x.actions || {}).notes || []).filter((y) => y.detail && y.detail.endsWith(UNUSED.time)).length }))).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
-  return `${l.reduce((s, x) => s + x.n, 0)} control(s) not compared, no time left: ${l.slice(0, 6).map((x) => `${x.slug} ${x.w} px (${x.n})`).join(', ')}${l.length > 6 ? ` and ${l.length - 6} more` : ''}. Nobody knows whether ours do the same there: use the ones that matter by hand, and say the number in the report`;
+  const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, names: ((x.actions || {}).problems || []).filter((y) => y.there).map((y) => `"${y.control.join(' › ')}"`) }))).map((x) => ({ ...x, n: x.names.length })).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
+  return `${l.reduce((s, x) => s + x.n, 0)} control(s) not compared, no time left: ${l.slice(0, 6).map((x) => `${x.slug} ${x.w} px (${x.n}: ${some(x.names, 12, ', ')})`).join('; ')}${l.length > 6 ? `; and ${l.length - 6} more pages` : ''}. The live page was loaded again for them, and there was no time either: nobody knows whether ours do the same. Say the number and the names in the report`;
 }
 /** On which pages a part of the live page had not come when it was used, twice: what stands there does was compared with nothing. One line, or ''. Those pages can pass, a run can do nothing about it. rows = [{ slug, widths }]. Pure. */
 export function notComeLine(rows) {
@@ -834,7 +836,7 @@ async function freeze(o) {
   const readyNow = (p, wrong = false) => { if (!firsts.has(p.slug)) return; if (wrong) firsts.delete(p.slug); else firsts.set(p.slug, firsts.get(p.slug) - 1); if (!firsts.get(p.slug)) open -= 1;
     if (firsts.get(p.slug) === 0 && pathOf(p.url) === home && order.length > 1 && o.stage !== 'prototype' && !existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) console.log(homeFirst(p.slug)); if (!open && firsts.size) { open = -1; console.log(`NOW: the first page of every type has its live pictures. Check these as soon as they are built, the rest is captured meanwhile: --only ${[...firsts.keys()].join(',')}`); } };
   const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let notUsed = 0; let forms = 0; const menus = []; tellChecks();
-  const take = (p, w, into, more = {}, known = false) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug] : [])])).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
+  const take = (p, w, into, more = {}, known = false, missing = null) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug, ...(missing ? ['--missing', missing] : [])] : [])])).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
   const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
   const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = [...sites.gone]; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
@@ -854,11 +856,11 @@ async function freeze(o) {
     }
     writeJson(f, { ...readJson(f), notCome: l.slice(0, 60) });
   };
+  const placeOf = (p, w) => { const archetype = join(GATES, `${p.slug}-${w}`); return o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug); };
   /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
   const frozen = async ({ p, w }, again = false) => {
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
-    const archetype = join(GATES, `${p.slug}-${w}`);
-    const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
+    const dir = placeOf(p, w);
     const had = existsSync(join(dir, 'baseline.json')); if (!had && halted(p, w)) return null; mkdirSync(dir, { recursive: true });
     const acts = ACTION_WIDTHS.includes(w); const at = () => (readJson(join(dir, 'baseline.json')) || {}).capturedAt; const was = at();
     const capture = (into, known) => take(p, w, into, {}, known);
@@ -910,7 +912,15 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
-  await Promise.all([...watches, files]); tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}${sheetsKept(SHEETS_DIR, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {}).sheets)))}`);
+  await Promise.all([...watches, files]);
+  // what the time did not suffice for on the live page, or what came after a control had left it: after all first records, one load at a time, two more of a page and width at most
+  const due = () => (o.stage === 'prototype' || ended ? [] : order.flatMap((p) => used.map((w) => ({ p, w, dir: join(placeOf(p, w), 'actions') }))).filter(({ dir }) => { const r = actionRecord(dir); return r && missingOf(r.controls).length > 0 && (r.more?.loads || 0) < MORE_LOADS; }));
+  let more = due(); if (more.length) console.log(`NOW: freeze: every page has its record. ${more.length} of them (${some([...new Set(more.map((x) => x.p.slug))], 6, ', ')}) had no time for all their controls: the live page is loaded again for those alone, one at a time, ${MORE_LOADS} times at most. Go on meanwhile; these pages can pass after it`);
+  for (; more.length; more = due()) for (const { p, w, dir } of more) {
+    if (halted(p, w)) { more = []; break; } const aside = join(dir, '../actions-only'); rmSync(aside, { recursive: true, force: true }); await take(p, w, aside, { missing: true }, false, join(dir, 'record.json')); if (halted(p, w)) break;
+    const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); notUsed -= x.joined; console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
+  }
+  tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed > 0 ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}${sheetsKept(SHEETS_DIR, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {}).sheets)))}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }
@@ -1587,7 +1597,7 @@ async function checkNow(o) {
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 4 * ACTION_LIMIT_MS + 40000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        how = { width: w, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), barredThere: new Set(live ? [...barredOf(live.first), ...barredOf(live.owner)] : []) };
+        how = { width: w, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS + (live?.first.more?.ms || 0), ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), barredThere: new Set(live ? [...barredOf(live.first), ...barredOf(live.owner)] : []) };
         // which controls leave the live page by a script, and not where to: what ours does is seen on ours, never taken from there
         const leavers = live ? [...new Set([live.first, live.owner].flatMap((x) => (x && (x.leavers ? x.leavers.map((l) => l.way) : x.left ? [x.left.after] : [])) || []))].map((way) => ({ way })) : [];
         const r = await recordActions(p, ourActions(o, slug, w), { ...how, earlier, leavers, more: () => ({ made: made(build, doc, files()) }) });

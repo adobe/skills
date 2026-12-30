@@ -8,7 +8,7 @@
  * (check-once, after a page was read); actions-compare.mjs compares the two records. A library: no CLI.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
 import { noteUnder } from './opened-words.mjs';
@@ -75,12 +75,20 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
  * suffice for is used in as much time again, a slider's dots first. leavers = [{ way, to }], controls that are known to leave the page by a script: they are used last, as a language is. Without `to` (ours: it is not told where the live one leads) one that was not
- * pressed, for the page was left already, is `owed`: { way, nth } in the record, for a load of its own (useOwed). only = such a one: nothing else is used but the way to it. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
+ * pressed, for the page was left already, is `owed`: { way, nth } in the record, for a load of its own (useOwed). only = such a one: nothing else is used but the way to it. missing = the same for what another load did not reach (waysTo), as many as the time is enough for. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  */
 const wayOf = (path, c) => [...path, c].map(nameOf).join(' › ') || `(${c.kind} at ${c.x}, ${c.y})`;
 /** Which one of several of this name it is, among those that stand in the list with it. */
 const nthOf = (c, list, path = []) => list.filter((x) => wayOf(path, x) === wayOf(path, c)).indexOf(c);
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, alive = () => {} }) {
+/** Which control of its list it is, whatever the page calls its elements in another load. */
+const stepOf = (c, list) => { const like = (x) => x.kind === c.kind && nameOf(x) === nameOf(c); return `${c.kind} ${nameOf(c)} ${list.filter(like).indexOf(c)}`; };
+/** The controls of a record that were not used, for the time was up or the page had been left: the way to each, step by step (`missing` for useActions). Pure. */
+export const missingOf = (list, path = []) => list.flatMap((c) => { const way = [...path, stepOf(c, list)]; return [UNUSED.time, UNUSED.left].includes(c.unused) ? [way.join('\n')] : missingOf(c.inside || [], way); });
+/** What another load has to use for them: these, and where one of them came only after something had been used (`late`, the cross of a map's card), what stayed open then, pressed for that alone. Pure. */
+export const waysTo = (list) => [...missingOf(list), ...(list.some((c) => c.late && missingOf([c]).length) ? list.filter((c) => c.did && c.closed === false && !c.late).map((c) => `${stepOf(c, list)}\n`) : [])];
+const NO_ANSWER = [UNUSED.time, UNUSED.left, UNUSED.header, UNUSED.reach, UNUSED.gone, UNUSED.under]; // of another load: these stay open
+export const MORE_LOADS = 2; // of the live page, for what the first one did not reach
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
@@ -288,7 +296,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     return true;
   };
   // a language is chosen after everything else, and the first one that leaves the page tells for the others. Of a calendar two days are used that can be chosen, and none in what a day has opened: there it is the same calendar
-  const leaves = []; const leaver = (c, path = []) => (c.href || c.off ? null : leavers.find((x) => x.way === wayOf(path, c)) || null); const passes = (c, list, path = []) => { const way = wayOf(path, c); return only && !only.way.startsWith(`${way} › `) && !(way === only.way && nthOf(c, list, path) === only.nth); }; const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
+  const leaves = []; const leaver = (c, path = []) => (c.href || c.off ? null : leavers.find((x) => x.way === wayOf(path, c)) || null); const passes = (c, list, path = []) => { if (missing) { c.step = stepOf(c, list); const at = [...path, c].map((x) => x.step).join('\n'); return !missing.some((m) => m === at || m.startsWith(`${at}\n`) || at.startsWith(`${m}\n`)); } const way = wayOf(path, c); return only && !only.way.startsWith(`${way} › `) && !(way === only.way && nthOf(c, list, path) === only.nth); }; const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
   /** Is nothing left of what the first control of this path had opened? */
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
@@ -420,7 +428,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, day, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, day, step, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */
@@ -490,6 +498,26 @@ export async function recordActions(page, dir, { more = () => ({}), ...options }
 const writeRecord = (dir, r) => {
   writeFileSync(join(dir, 'record.md'), actionsText(r)); if (r.controls.some((c) => c.at === 'header')) writeFileSync(join(dir, 'header.md'), actionsText(r, { header: true })); writeFileSync(join(dir, 'record.json'), `${JSON.stringify(r)}\n`);
 };
+/**
+ * What another load of the live page (`next`, used for `missing` alone) has seen, into the record of the first one: only where it is the same page, by the version of these scripts, its header, its height and the list of its
+ * controls, and of an opened panel by the list in there. → { joined: how many controls, why: what was different, or null }. Changes r. Pure but for that.
+ */
+export function joinMissing(r, next, rename = (f) => f) {
+  const names = (l) => l.filter((c) => !c.late).map((c) => `${c.kind} ${nameOf(c)}`).join('\n'); const why = !next ? 'it could not be used' : r.version !== next.version ? 'the scripts are of another version' : r.header.key !== next.header.key ? 'its header is another one' : r.height !== next.height ? `it is ${next.height} px high, not ${r.height}` : names(r.controls) !== names(next.controls) ? 'its list of controls is another one' : null;
+  let joined = 0; const pictures = (c) => { if (c.did?.picture) c.did.picture.f = rename(c.did.picture.f); (c.inside || []).forEach(pictures); };
+  const walk = (had, got) => { for (const c of had) {
+    const m = got.find((x) => stepOf(x, got) === stepOf(c, had)); if (!m) continue; // eslint-disable-line no-continue
+    if (![UNUSED.time, UNUSED.left].includes(c.unused)) { if (c.inside && m.inside && names(c.inside) === names(m.inside)) walk(c.inside, m.inside); } else if (m.did || !NO_ANSWER.includes(m.unused)) { pictures(m); delete c.unused; for (const k of ['unused', 'did', 'after', 'closed', 'shut', 'atOnce', 'went', 'inside', 'unsure', 'under', 'stopped']) if (m[k] !== undefined) c[k] = m[k]; joined += 1; }
+  } }; if (!why) walk(r.controls, next.controls);
+  if (next) { r.forms.push(...next.forms); r.requests.push(...next.requests); r.ms += next.ms; r.at = next.at; if (joined) { r.used += next.used; r.tries += next.tries; } for (const m of (joined && next.restless) || []) if (!r.restless.some((x) => x.k === m.k && x.t === m.t)) r.restless.push(m); }
+  r.late = lateOf(r.controls); if (r.left) { r.left.lost = unusedOf(r.controls, UNUSED.left); if (!r.left.lost && !r.left.open) delete r.left; }
+  r.more = { loads: (r.more?.loads || 0) + 1, joined: (r.more?.joined || 0) + joined, ms: (r.more?.ms || 0) + (next?.ms || 0), ...(why ? { why } : {}) }; return { joined, why };
+}
+/** The same for the record in `dir`, with the pictures of the one in `from`. */
+export function joinRecord(dir, from) {
+  const read = (d) => { try { return JSON.parse(readFileSync(join(d, 'record.json'), 'utf8')); } catch { return null; } }; const r = read(dir); const n = (r.more?.loads || 0) + 1;
+  const said = joinMissing(r, read(from), (f) => { const to = `more${n}-${f}`; try { copyFileSync(join(from, f), join(dir, to)); } catch { /* the record says what was seen */ } return to; }); writeRecord(dir, r); return { ...said, left: missingOf(r.controls).length };
+}
 /**
  * One that the record in `dir` owes (`owed`), in a fresh load of our own page: only the way to it is used, and what it does goes into the record. One that is not reached here either stays what it is there, not used:
  * the page is not judged by that, and it does not pass.

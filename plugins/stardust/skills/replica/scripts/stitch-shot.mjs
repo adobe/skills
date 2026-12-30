@@ -300,6 +300,7 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     other files are written and changes none of them; no navigation. No form is sent. A failure is one
                     line and no record, never another exit code
   --menus <dir> --page <name>   the headers used so far, one file each: menus of the same header are not used again
+  --missing <record.json>   only what that record had no time for, and the way to it
   --help            this text
 
 Origin baseline (opt-in, default OFF — gate.sh --gate-against-baseline): one frozen origin per page and width,
@@ -343,7 +344,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.name
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
-  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, build: false, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null, actions: null, menus: null, page: null };
+  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, build: false, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null, actions: null, menus: null, page: null, missing: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -380,7 +381,7 @@ export function parseArgs(argv) {
     else if (a === '--snapshot') { opts.snapshot = rest[i += 1]; if (!opts.snapshot) throw new UsageError('--snapshot needs <file>'); }
     else if (a === '--sheets') opts.sheets = SHEETS_DIR;
     else if (a === '--snapshot-spec') { try { opts.snapshotSpec = JSON.parse(rest[i += 1]); } catch (e) { throw new UsageError(`--snapshot-spec needs JSON (${e.message})`); } }
-    else if (['--actions', '--menus', '--page'].includes(a)) { opts[a.slice(2)] = rest[i += 1]; if (!opts[a.slice(2)]) throw new UsageError(`${a} needs a value`); }
+    else if (['--actions', '--menus', '--page', '--missing'].includes(a)) { opts[a.slice(2)] = rest[i += 1]; if (!opts[a.slice(2)]) throw new UsageError(`${a} needs a value`); }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a}`); }
     else pos.push(a);
   }
@@ -1336,13 +1337,13 @@ async function notePointer(page, opts, record) {
 async function takeActions(page, opts, alive) {
   const live = () => { const stop = !opts.build && isLiveHttpUrl(page.url()) && liveSession.liveStopped(page.url()); if (stop?.final) throw new Error(liveSession.stoppedLine(stop)); };
   try {
-    live(); const { recordActions, startMoved } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
+    live(); const { recordActions, startMoved, waysTo } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
     const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
     const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
     const known = () => { try { return JSON.parse(readFileSync(join(opts.menus, 'leavers.json'), 'utf8')).leavers; } catch { return []; } };
-    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, leavers: opts.menus ? known() : [], more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) }); live();
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, ...(opts.missing ? { missing: waysTo(JSON.parse(readFileSync(opts.missing, 'utf8')).controls) } : {}), leavers: opts.menus ? known() : [], more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) }); live();
     const learnt = opts.menus ? (r.leavers || []).filter((x) => !known().some((y) => y.way === x.way)) : []; if (learnt.length) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(join(opts.menus, 'leavers.json'), { leavers: [...known(), ...learnt] }); } // for the pages that come after this one
-    if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
+    if (opts.menus && !opts.missing && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.left ? `, ${r.left.lost} not used: ${JSON.stringify(r.left.after)} left the page for ${r.left.to}` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
 }

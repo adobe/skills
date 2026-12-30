@@ -271,7 +271,9 @@ A filter, a day choice or a tab is tried on ours at 1440, in a load of its own: 
 leaves anything of the list. Give the data the column it asks for. A calendar in which 28 days in a row find nothing fails only where
 the live page's record has a day that showed something; else it is a note, `NOT JUDGED`: choose a day on both. `not all tried` fails
 nothing and says why; a panel with a field to write in, and a filter that asks another host, are left alone: try them by hand.
-What the time did not suffice for is used once more, alone. If that is not enough either, the page stays open: `no fault of the page`
+What the live page itself had no time for, `freeze` uses in two more loads at most, after all first records; where the live page is
+another one each time, or it is still too much, those controls stay open: no round, no pass, and the closing line names them for your report.
+What the time did not suffice for on ours is used once more, alone. If that is not enough either, the page stays open: `no fault of the page`
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
