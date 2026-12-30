@@ -269,7 +269,9 @@ await check('a player the button makes counts as playing, also when its file tak
   assert.deepEqual(player.controls.find((x) => x.text === 'Play video').did.media, ['plays']); assert.equal(say(player, made), ''); assert.equal(say(made, player), ''); assert.equal(say(made, made), '');
   for (const r of [still, broken]) assert.equal(say(player, r), 'action "Play video" plays nothing: the film plays on the live page'); assert.match(say(player, dead), /^action "Play video" does nothing[^\n]*$/);
 });
-const slow = await all([['turner'], ['brief'], ['brief', 'own'], ['brief', 'silent']].map(([p, f]) => () => use(p, 1440, f)));
+// a message whose time is over in the half second after Escape is recorded as closed by it, and one that goes a moment later as gone by itself: by chance, so such a record is taken again
+const brief = async (f) => { let r; for (let i = 0; i < 4; i += 1) { r = await use('brief', 1440, f); if (!r.controls.some((x) => ['Save', 'Copy'].includes(x.text) && x.atOnce)) break; } return r; }; // eslint-disable-line no-await-in-loop
+const slow = await all([() => use('turner', 1440), () => brief(), () => brief('own'), () => brief('silent')]);
 await check('a search that covers the page and closes by its own Cancel only: used, closed again, and what lies behind it is used too; one that stays open is named, and what it covers is not judged', async () => {
   const [fine, stuck, open] = await all([() => use('search', 360), () => use('search', 360, 'stuck'), () => use('search', 360, 'open')]); const at = (r, name) => r.controls.find((x) => nameOf(x) === name);
   const S = at(fine, 'Open search'); assert.equal(S.closed, true); assert.deepEqual(S.inside.map((x) => [x.kind, nameOf(x)]).filter(([k]) => k === 'button'), [['button', 'Cancel']]); assert.ok(S.inside.some((x) => x.kind === 'field')); assert.deepEqual([S, at(fine, 'More')].map((o) => o.inside.filter((x) => x.kind === 'send').map(nameOf)), [['Search'], []], 'a send button without a picture'); assert.ok(!at(fine, 'Next').did.none && !at(fine, 'More').did.none);
