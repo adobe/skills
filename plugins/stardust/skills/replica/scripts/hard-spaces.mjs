@@ -7,6 +7,9 @@
  *
  * Between two words it is always said. One at the end of a text usually changes nothing: that is said only where the picture differs at that text, or its box has
  * another height here. A box that holds a hard space and no word is spacing, which our styles do: it is left out.
+ *
+ * A text that ends with a line break and a hard space, or with two breaks, is one line taller than its words. Neither comes through the platform (encode-contract.md of the
+ * deploy skill), so ours is short by that line: named where the picture differs there, and always where no picture shows the text, as in a closed answer.
  */
 const HARD = /[\u00a0\u202f]/; const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu; const NAMED = 4; // so many are written out per page, all of them stand in its record
 const INLINE = /^(a|abbr|b|bdi|cite|code|em|font|i|label|mark|q|s|small|span|strong|sub|sup|time|u)$/; const SILENT = /^(head|script|style|noscript|template|svg|title|textarea)$/;
@@ -18,6 +21,14 @@ export function textOf(tree) {
     if (typeof n === 'string') out.push(n.replace(/[\t\n\r ]+/g, ' ')); if (!Array.isArray(n) || SILENT.test(n[0])) return;
     const box = !INLINE.test(n[0]); if (box) out.push('\n'); if (n[0] !== 'br') { n.slice(3).forEach(walk); if (box) out.push('\n'); }
   }; walk(tree); return out.join('');
+}
+/** The texts of a live snapshot's tree that end with empty lines: [{ says, blank: how many }]. A box without a word is spacing, and is left out. Pure. */
+export function blankEnds(tree) {
+  const out = []; const walk = (n) => { // → what stands in it, in its order: text, '\n' for a line break, null for a box
+    if (typeof n === 'string') return [n.replace(/[\t\n\r ]+/g, ' ')]; if (!Array.isArray(n) || SILENT.test(n[0])) return []; if (n[0] === 'br') return ['\n']; const parts = n.slice(3).flatMap(walk); if (INLINE.test(n[0])) return parts;
+    const own = parts.slice(parts.lastIndexOf(null) + 1).join(''); const m = /^([^]*[^\s\u00a0\u202f])((?:[ \u00a0\u202f]*\n)+)([ \u00a0\u202f]*)$/.exec(own); const blank = m && m[1].search(/[\p{L}\p{N}]/u) >= 0 ? m[2].split('\n').length - 2 + (HARD.test(m[3]) ? 1 : 0) : 0;
+    if (blank) out.push({ says: m[1].split('\n').pop().trim().slice(-70), blank }); return [null];
+  }; walk(tree); return out;
 }
 /** What stands after each word: Map "three words | the next one, '' at the end of a text" → [{ hard, says }]. Pure. */
 export function spacesIn(text) {
@@ -44,18 +55,21 @@ export function spacesApart(live, ours) {
  */
 export function hardSpaces(live, read, spots) {
   try {
-    const list = spacesApart(textOf(live.tree()), read.text); if (!list.length) return [];
+    const tree = live.tree(); const list = spacesApart(textOf(tree), read.text); const ends = blankEnds(tree); if (!list.length && !ends.length) return [];
     const boxes = live.exact(); const mine = new Map(); for (const i of read.exact || []) mine.set(i.key, [...(mine.get(i.key) || []), i.box]); const words = (t) => low(String(t).replace(/&nbsp;/g, ' '));
-    return list.flatMap(({ says, end, here }) => {
-      const own = boxes.filter((i) => i.box[1] > 0 && low(i.text).includes(words(says))); const near = own.flatMap((i) => (spots || []).filter((s) => s.y < i.box[0] + i.box[1] + 4 && s.y + s.h > i.box[0] - 4))[0];
-      const taller = own.some((i) => (mine.get(i.key) || []).length === 1 && Math.abs(mine.get(i.key)[0][1] - i.box[1]) > 6);
-      return end && !near && !taller ? [] : [{ says, ...(here ? { here } : {}), ...(near ? { at: [near.x, near.y] } : {}) }];
-    });
+    const look = (says, below = 4) => {
+      const own = boxes.filter((i) => i.box[1] > 0 && low(i.text).includes(words(says))); const near = own.flatMap((i) => (spots || []).filter((s) => s.y < i.box[0] + i.box[1] + below && s.y + s.h > i.box[0] - 4))[0];
+      return { own, near, taller: own.some((i) => (mine.get(i.key) || []).length === 1 && Math.abs(mine.get(i.key)[0][1] - i.box[1]) > 6) };
+    };
+    return [...list.flatMap(({ says, end, here }) => { const { near, taller } = look(says); return end && !near && !taller ? [] : [{ says, ...(here ? { here } : {}), ...(near ? { at: [near.x, near.y] } : {}) }]; }),
+      ...ends.flatMap(({ says, blank }) => { const { own, near, taller } = look(says, 60); return own.length && !near && !taller ? [] : [{ says, blank, ...(own.length ? {} : { closed: true }), ...(near ? { at: [near.x, near.y] } : {}) }]; })];
   } catch { return []; }
 }
 /** One line for a page, however many there are, or null. widths = its record's. Pure. */
 export function spacesLine(slug, widths) {
-  const by = new Map(); for (const [w, r] of Object.entries(widths || {})) for (const s of r.spaces || []) { const k = `${s.here ? 'here' : 'live'} ${s.says}`; const x = by.get(k) || { ...s, at: null }; if (!x.at && s.at) x.at = `the picture differs there at ${w} px: x ${s.at[0]}, y ${s.at[1]}`; by.set(k, x); }
+  const by = new Map(); for (const [w, r] of Object.entries(widths || {})) for (const s of (r.spaces || []).filter((x) => !x.blank)) { const k = `${s.here ? 'here' : 'live'} ${s.says}`; const x = by.get(k) || { ...s, at: null }; if (!x.at && s.at) x.at = `the picture differs there at ${w} px: x ${s.at[0]}, y ${s.at[1]}`; by.set(k, x); }
   const say = (here) => { const l = [...by.values()].filter((x) => !!x.here === here).sort((p, q) => !!q.at - !!p.at); return l.length ? `${l.length} ${here ? 'only here' : 'only on the live page'}: ${l.slice(0, NAMED).map((x) => `"${x.says}"${x.at ? ` (${x.at})` : ''}`).join(', ')}${l.length > NAMED ? `, … (all: check/pages/${slug}.json, "spaces")` : ''}` : ''; };
-  const parts = [say(false), say(true)].filter(Boolean); return parts.length ? `${slug}: hard spaces (&nbsp;) differ, a line can break elsewhere: ${parts.join('; ')}` : null;
+  const parts = [say(false), say(true)].filter(Boolean); const ends = new Map(); for (const [w, r] of Object.entries(widths || {})) for (const s of (r.spaces || []).filter((x) => x.blank)) { const x = ends.get(s.says); if (!x || (!x.at && s.at)) ends.set(s.says, { ...s, w }); }
+  const l = [...ends.values()].sort((p, q) => !!q.at - !!p.at); const blank = l.length ? `${l.length} text(s) end with an empty line on the live page, which does not come through the platform: ${l.slice(0, NAMED).map((x) => `"${x.says}"${x.blank > 1 ? `, ${x.blank} lines` : ''}${x.at ? ` (the picture differs there at ${x.w} px, y ${x.at[1]})` : x.closed ? ' (in a part that no picture shows)' : ' (ours is not as tall)'}`).join(', ')}${l.length > NAMED ? ', …' : ''}: give them that room by style, unless they have it` : '';
+  return parts.length || blank ? `${slug}: ${[parts.length ? `hard spaces (&nbsp;) differ, a line can break elsewhere: ${parts.join('; ')}` : '', blank].filter(Boolean).join('. ')}` : null;
 }

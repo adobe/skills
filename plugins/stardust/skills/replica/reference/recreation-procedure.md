@@ -408,7 +408,9 @@ mirror these classes rather than fighting per-page false-reds:
   collapsible space); headings lead with `<br>` (`<h1><br>\r\nTitle`); a
   trailing `&nbsp;` after an inline close is a REAL extra line. Approximating
   these as clean `<p><br></p>` measures 20–36px short per instance. Mirror
-  the byte patterns as captured; when a wrap-count mismatch survives width
+  the byte patterns as captured in a page that is served as written; the AEM
+  platform drops most of them (`deploy/reference/encode-contract.md`, #112):
+  there the room is style. When a wrap-count mismatch survives width
   parity, diff `innerHTML` — the byte-level difference is usually the cause.
 - Alternatively, where mirroring would be genuinely absurd, treat the
   specific JOIN/SPLIT reds as **confirmed-justified** per diff SKILL.md's

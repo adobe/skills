@@ -5,7 +5,7 @@
  *   node test/hard-spaces.test.mjs
  */
 import assert from 'node:assert/strict';
-import { hardSpaces, spacesApart, spacesLine, textOf } from '../hard-spaces.mjs';
+import { blankEnds, hardSpaces, spacesApart, spacesLine, textOf } from '../hard-spaces.mjs';
 import { formatSummary, widthResult } from '../check-once.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message}`); } };
@@ -25,6 +25,16 @@ check('at the end of a text only where the picture differs there, or its box has
   const tree = page(p(`It rains today.${H}`)); const at = (y, h) => live(tree, [box('It rains today.', y, h)]); const ours = (h) => ({ text: 'It rains today.', exact: [box('It rains today.', 100, h)] });
   assert.deepEqual(hardSpaces(at(100, 24), ours(24), [{ x: 5, y: 400, w: 8, h: 8 }]), []); assert.deepEqual(hardSpaces(at(100, 24), ours(24), [{ x: 5, y: 110, w: 8, h: 8 }]), [{ says: 'It rains today.&nbsp;', at: [5, 110] }]);
   assert.deepEqual(hardSpaces(at(100, 48), ours(24), []), [{ says: 'It rains today.&nbsp;' }]);
+});
+check('a text that ends with an empty line: a break and a hard space, or two breaks; not one break alone, not a box without a word, not an empty line before more text', () => {
+  const br = ['br', null, 1]; const li = (...kids) => ['li', null, 1, ...kids]; const of = (...kids) => blankEnds(page(...kids)).map((x) => [x.says, x.blank]);
+  assert.deepEqual(of(['ul', null, 1, li(['span', null, 2, 'First team']), li(['span', null, 2, 'Last team (4)'], br, H)]), [['Last team (4)', 1]]); assert.deepEqual(of(p('Two', br, br), p('Three', br, H, br, `\n${H}`)), [['Two', 1], ['Three', 2]]);
+  assert.deepEqual(of(p('One', br), p(br, H), p(H), p('A', br, H, br, 'B'), p('C', H), p('D', br, ' \n '), p('- ', br, 'E', br)), []); assert.deepEqual(of(['div', null, 1, p('In it'), br, H]), [], 'after a box: no text of its own'); assert.deepEqual(of(['div', null, 1, p('In it'), 'Last', br, H]), [['Last', 1]]);
+});
+check('an empty line at the end: told where the picture differs there or none shows it, quiet where ours has the room', () => {
+  const tree = page(p('Last team', ['br', null, 1], H)); const ours = (h) => ({ text: 'Last team', exact: [box('Last team', 100, h)] }); const at = live(tree, [box('Last team', 100, 48)]);
+  assert.deepEqual(hardSpaces(at, ours(48), []), []); assert.deepEqual(hardSpaces(at, ours(24), []), [{ says: 'Last team', blank: 1 }]); assert.deepEqual(hardSpaces(at, ours(48), [{ x: 0, y: 170, w: 90, h: 8 }]), [{ says: 'Last team', blank: 1, at: [0, 170] }]); assert.deepEqual(hardSpaces(live(tree), ours(24), []), [{ says: 'Last team', blank: 1, closed: true }]);
+  assert.equal(spacesLine('a', { 360: { spaces: [{ says: 'x', blank: 2, closed: true }] }, 768: { spaces: [{ says: 'b&nbsp;c' }] } }), 'a: hard spaces (&nbsp;) differ, a line can break elsewhere: 1 only on the live page: "b&nbsp;c". 1 text(s) end with an empty line on the live page, which does not come through the platform: "x", 2 lines (in a part that no picture shows): give them that room by style, unless they have it');
 });
 check('a record that cannot be read says nothing', () => { assert.deepEqual(hardSpaces({ tree: () => { throw new Error('x'); } }, {}, null), []); assert.deepEqual(hardSpaces(live(undefined), { text: 'a b' }, undefined), []); });
 check('one line for a page, however many: those where the picture differs first, four written out', () => {
