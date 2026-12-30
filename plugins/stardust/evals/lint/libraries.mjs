@@ -38,6 +38,7 @@ export const LIBRARIES = {
   'replica/scripts/opened-words.mjs': 'library: words of an opened panel that are drawn differently from the live page, imported by actions-compare and actions-use; no CLI',
   'replica/scripts/open-work.mjs': 'library: which page type can be built now and is not published, imported by run-bg; no CLI',
   'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
+  'replica/scripts/reader-heads.mjs': 'library: headings for screen readers only that the live page has and ours lacks, imported by check-once; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
