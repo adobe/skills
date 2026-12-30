@@ -5,9 +5,10 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 import { wouldChange } from './actions-in-page.mjs';
+import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 16; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 17; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -225,7 +226,8 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
     if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
     if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close'); }
-    if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
+    const right = pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from; const other = right && eyes && d.appeared.length && !isFeed(d) ? wordsApart(l, b, eyes) : [];
+    if (other.length) note(DRAWN, sayApart(other, [l, b].map((c) => `${c.dir || ''}/${c.did.picture.f}`))); else if (right && pct > LOOKS_MAX) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
   // what our header opens, on this page or on the one it was used on: the controls in it, and what else it showed. An opening that changed as much as it
@@ -289,7 +291,7 @@ export function bothSay(first, second, secondLive) {
 export const ONCE_MORE = 'has to be used on the live page once more'; const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
-const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
+const DRAWN = 'drawn differently'; const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
 export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
@@ -297,7 +299,7 @@ export function tellNotes(notes) {
   const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
   const c = notes.filter((n) => n.what === 'not compared' && [UNUSED.changes, UNUSED.stopped, ' was stopped, '].some((t) => n.detail.includes(t)));
   return [...(c.length ? [`${c.length} action(s) NOT TRIED, neither right nor wrong: a press would change something for the site, or what it asked for was stopped. Don't press them on the live page either, read in its code what they do: ${names(c)}`] : []), ...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
-    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
+    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === DRAWN).map((n) => `DRAWN DIFFERENTLY in what "${n.control.join(' › ')}" opens, fails nothing: ${n.detail}`), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {

@@ -308,7 +308,8 @@ await check('goes elsewhere; 8 px is no other place, 9 px is', () => {
 });
 await check('a picture that differs is a note; a link the live page shows as a button is no fault', () => {
   const one = (x) => c('Go', { did: did({ appeared: [row('hello')], box: { x: 100, y: 140, r: 190, b: 160 }, picture: { f: 'a.png', y: 0 } }), x }); const img = { width: 400, height: 300, data: Buffer.alloc(400 * 300 * 4) };
-  const r = compareActions(rec([one(100)]), rec([one(100)]), { place, eyes: { read: () => img, match: (a, b, d, w, h) => w * h } }); assert.deepEqual(r.problems, []); assert.equal(r.notes[0].what, 'looks different');
+  const r = compareActions(rec([one(100)]), rec([one(100)]), { place, eyes: { read: () => img, match: (a, b, d, w, h) => w * h } }); assert.deepEqual(r.problems, []); assert.equal(r.notes[0].what, 'drawn differently');
+  const twice = () => c('Go', { did: did({ appeared: [row('hello'), row('hello')], box: { x: 100, y: 140, r: 190, b: 160 }, picture: { f: 'a.png', y: 0 } }), x: 100 }); assert.equal(compareActions(rec([twice()]), rec([twice()]), { place, eyes: { read: () => img, match: (a, b, d, w, h) => w * h } }).notes[0].what, 'looks different'); // no word stands there once
   assert.deepEqual(compareActions(rec([c('Book', { did: did({ goes: 'http://a/book' }) })]), rec([], { links: [{ t: 'Book', href: 'http://b/book' }] }), { place }).problems, []);
 });
 await check('a second look at the live page: what both looks say stands; what it could not use excuses nothing', () => {

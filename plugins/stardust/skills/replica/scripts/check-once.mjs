@@ -487,7 +487,7 @@ export function pageRow(page) {
     ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}), ...(bad.length && bad.every((r) => r.lost || r.owed) && !owed ? { lost: true } : {}),
     unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at, ...(page.final ? { final: true } : {}) };
 }
-const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/];
+const OPEN = [/NOT CHECKED/, /NOT TRIED/, /BY NAME ONLY/, /^DRAWN DIFFERENTLY/];
 /** What a person has to look at, for the output, which shows the first ones only: what can hide a dead button comes first. → lines */
 export function openNotes(pages) {
   const all = pages.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => tellNotes((x.actions || {}).notes || []).map((n) => ({ rank: OPEN.findIndex((k) => k.test(n)), line: `${r.slug} — ${w}: ${n}` })))); return all.filter((x) => x.rank >= 0).sort((a, b) => a.rank - b.rank).map((x) => x.line);

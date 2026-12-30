@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
+import { noteUnder } from './opened-words.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
@@ -76,6 +77,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const point = async (...a) => { if (!quit) await page.mouse.move(...a); }; const click = async (at, who) => { if (quit) return; clicks.push(who); touched = [who.way, 'pressed']; await page.mouse.click(...at); };
   // every change of the address, also one that is taken back: { ms, to, after: the control before it, how: pressed, pointed at or closing }. A fact, no verdict
   const addresses = []; let touched = [null, null]; let last = from; page.on('framenavigated', (f) => { if (f !== page.mainFrame() || f.url() === last) return; last = f.url(); const u = new URL(last); if (addresses.length < 60) addresses.push({ ms: Date.now() - start, to: (u.pathname + u.search + u.hash).slice(0, 200), after: touched[0], how: touched[1] }); });
+  const picture = async (c, name) => { c.did.picture = await shot(name); await noteUnder(page, c.did); };
   const act = (name, ...args) => (quit && name === 'point' ? Promise.resolve(null) : page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]));
   const lock = await lockForms(page, ours); const requestOf = (r) => `${r.method} ${r.to}`; let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
@@ -241,7 +243,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; return; }
       used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) return;
-      c.n = out.indexOf(c) + 1; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
+      c.n = out.indexOf(c) + 1; await picture(c, `${path.map((p) => p.n).join('-')}-${c.n}`);
       if (depth < 3 && !closes.has(c) && r.d.appeared.length > 1) c.inside = await explore([...path, { ...c, d: r.d }], r.d.appeared.map((x) => x.id), depth + 1);
     };
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
@@ -260,7 +262,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
-    const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) c.did.picture = await shot(String(c.n));
+    const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const opens = d.appeared.length > 0 && (!swaps || asks) && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
@@ -298,7 +300,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const rows = []; for (const c of tried.filter((x) => isDot(x) && x.did && x.kind !== 'page')) { const r = rows.find((x) => Math.abs(x[0].y - c.y) < 60 && x[0].at === c.at); if (r) r.push(c); else rows.push([c]); }
   for (const r of rows) for (const c of new Set([r[0], r.at(-1)])) {
     const other = c.did.none && r.find((x) => !x.did.none); if (!other || left() < 4000) continue; const again = await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) continue;
-    const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; c.did.picture = await shot(String(c.n)); } rest = await still(900);
+    const did = result(again); if (did.none) c.did.sure = true; else { c.did = did; await picture(c, String(c.n)); } rest = await still(900);
   }
   // the same for a group of buttons that take each other's place (stories behind logos, tabs): the one that did nothing may be the one that stood there. `second` = it was
   // pressed after another one of its group. Two of a group at most
@@ -308,7 +310,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const group = tried.filter((c) => c.among === among && !isDot(c) && !isArrow(c) && c.kind !== 'page' && !c.href && !c.to); const other = group.find(swapsIt); if (!other) continue;
     for (const c of group.filter((x) => x.did?.none).slice(0, 2)) {
       const again = left() < 4000 ? null : await press(other).catch(() => null) && await press(c).catch(() => null); if (!again) { c.did.untold = true; continue; } // whether it does nothing, or stood there already, nobody saw
-      const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; c.did.picture = await shot(String(c.n)); } rest = await still(900);
+      const did = result(again); if (did.none) c.did.sure = true; else { c.did = { ...did, second: true }; await picture(c, String(c.n)); } rest = await still(900);
     }
   }
   // what was put aside, panel by panel: the way there once, then one after the other. Only what still stands in the record: a control that was used once more has a new list

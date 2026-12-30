@@ -230,6 +230,8 @@ script can break without a pixel changing. When only `styles/` changed since the
 passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
 itself, but not while a page that was set aside still has its `--again` (the home page's it uses all the same). So end
 with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+`DRAWN DIFFERENTLY` is one of them: in an opened panel a word is right, but its button, colour or place is not. Look at the two pictures it names and
+repair what a visitor would see, with the next change of that code.
 What the time did not suffice for is used once more, alone. If that is not enough either, the page stays open: `no fault of the page`
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.
