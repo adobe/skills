@@ -419,8 +419,8 @@ const onePage = (delivery = { status: 'deployed' }) => {
   };
   const verify = async () => {
     const site = join(proj, 'site'); mkdirSync(site, { recursive: true }); writeFileSync(join(site, 'a.html'), '<h1>A</h1>');
-    await runScript(VERIFY, ['--root', site, '--all'], proj);
-    return read();
+    const r = await runScript(VERIFY, ['--root', site, '--all'], proj);
+    return { ...read(), code: r.code, out: r.out };
   };
   return { proj, read, gate, verify };
 };
@@ -434,7 +434,9 @@ await check('--gate, issue #967: a 360 pass after a 1440 failure leaves the page
   }
   assert.equal(read().status, 'failed'); assert.equal(read().gate.pass, false); assert.equal(read().error, 'gate: 1440: pixel 20%');
   assert.equal(read().gate.widths[360].pass, true); assert.equal(read().gate.widths[1440].pct, 20);
-  assert.equal((await verify()).status, 'failed');
+  const v = await verify();
+  assert.equal(v.code, 1); assert.match(v.out, /Checked 1 · 0 verified · 1 failed/); assert.match(v.out, /✗ a \(page\): gate: 1440: pixel 20%/);
+  assert.equal(v.status, 'failed');
 });
 
 await check('--gate: a page that failed at one width recovers when that width passes', async () => {
