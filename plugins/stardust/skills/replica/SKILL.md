@@ -95,9 +95,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   address on a line of its own that a block turns into something else (a film, a frame, a map).
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
-  documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait.
-  One exception: `close-run` leaves nothing open but a feature that the old copy breaks there. Finish everything else, read when
-  that file's copy runs out (`max-age` less `age` in its answer's headers) and wait once until then (`run-bg.mjs start --name copy -- sleep <s>`).
+  documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait, not at the end
+  either. Where a feature fails there for it only, `close-run` names the file and the time, and your report says both.
 - The delivery hosts answer 429 above 200 requests a second. It passes; never republish because of it.
 
 ## Tools

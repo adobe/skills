@@ -110,6 +110,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, playersOf, refusedPlayer } from './refusal.mjs';
 import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
+import { oldCopies, sayOld } from './old-copy.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { clearWay, coverOf, fieldOf, inForm, wasAnswered, whenReady } from './press.mjs';
@@ -638,11 +639,11 @@ const inTime = (run) => { let timer; const end = new Promise((_, no) => { timer 
  * replay every check of every feature; returns results with per-check third-party statuses. `enough()` is asked before every feature but the first: true =
  * the others are left for another call, in `session.left`, whose first browser session gets the cookies of this one (`session.state`), as if it went on. One asked for clean stays clean.
  */
-export async function replay({ enough = () => false, session = {}, origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
+export async function replay({ enough = () => false, session = {}, origin, parity, contract = null, authHeader = null, headed = false, watch = null, instead = [], browser: shared = null, films = filmsOf(), said = saidBySource('stardust/current/pages') }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
   const used = { hosts: [] }; const open = []; session.left = [];
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); open.push(c); services.set(c, used); await attachOriginAuth(c, origin, authHeader); await uncounted(c, origin); for (const f of instead) await c.route((u) => u.href.split('?')[0] === `${origin}/${f.file}`, (r) => r.fulfill({ body: f.body, contentType: f.type })); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   let ctx = await context(session.state && { storageState: session.state }); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const [i, f] of features.entries()) {
@@ -678,7 +679,8 @@ export function roundOf(f, seenOn = null) {
 const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1'); } catch { return null; } };
 
 /**
- * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
+ * --require-operated: the other hosts. What fails on the published host only is used there once more with the code files of now in place of the old copies its cache still
+ * gives (old-copy.mjs): works then = the row names file and time and fails nothing, the pages are judged on the preview. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
  * side. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
  */
 async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, parity, contract, results, authHeader, headed, films }) {
@@ -701,14 +703,23 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
   const only = (f) => (results.some((r) => r.id === f.id && (r.owner || r.robot)) ? { ...f, checks: (f.checks || []).map(({ path }) => ({ type: 'load', path })) } : f); // refused already: its checks would only wait
   const again = outside.map((f) => roundOf(only(f), seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
   const rounds = outside.length ? [on(origin, 2), ...(live && live !== origin ? [on(live, 1), on(live, 2)] : [])] : [];
-  if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
-    console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`);
-    const made = await turn(async () => { const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); return Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films }))).finally(() => browser.close().catch(() => {})); });
-    await prove(made.flat().flatMap((r) => r.asked)); rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
-  }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   const measuring = []; for (const h of new Set(features.flatMap((f) => (f.outside || []).map((x) => x.host)))) if (h && await measures(h)) measuring.push(h);
-  results.push(...judgeOutside({ seen, features, known, measuring, inCode: measuring.length ? measuringInCode(deliveredCode(), known) : undefined, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  const judge = (asked) => judgeOutside({ seen: asked, features, known, measuring, inCode: measuring.length ? measuringInCode(deliveredCode(), known) : undefined, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r }));
+  if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
+    console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`);
+    const play = (list, instead = []) => turn(async () => { const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); return Promise.all(list.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films, instead }))).finally(() => browser.close().catch(() => {})); });
+    const made = await play(rounds); await prove(made.flat().flatMap((r) => r.asked)); tried.push(...rounds.map((at) => `${at.where} ${at.round}`));
+    const asked = (l, where) => rounds.flatMap((at, i) => (where && at.where !== where ? [] : l[i].flatMap((r) => r.asked.map((x) => ({ ...x, ...at })))));
+    const wrong = (l, where) => [...rounds.flatMap((at, i) => ((where && at.where !== where) || at.where !== 'live' ? [] : l[i].filter((r) => !r.pass && !r.robot && !owners(r)).map((r) => `${r.feature} (${r.type})`))), ...judge([...seen, ...asked(l, where)]).filter((r) => !r.pass && !r.owner).map((r) => `${r.feature} (${r.host || r.type})`)];
+    const before = new Set(wrong(made, 'preview')); const there = [...new Set(wrong(made))].filter((x) => !before.has(x)); const old = there.length && live && live !== origin ? await oldCopies({ live, origin, headers: authHeader ? { authorization: authHeader } : {} }) : [];
+    if (old.length) {
+      console.error(`[dynamics-check] ${sayOld(old)}: the features once more there, with the files of now`); const now = await play(rounds.filter((at) => at.where === 'live'), old); await prove(now.flat().flatMap((r) => r.asked)); const next = rounds.map((at, i) => (at.where === 'live' ? now.shift() : made[i]));
+      if (!wrong(next).some((x) => !before.has(x))) { made.splice(0, made.length, ...next); results.push({ feature: 'published host', type: 'old-copy', pass: true, thirdParty: '', ms: 0, old: old.map(({ file, until }) => ({ file, until })), detail: `${sayOld(old)}. With the files of now this works there as on the preview: ${there.slice(0, 5).join(', ')}` }); }
+    }
+    rounds.forEach((at, i) => { for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
+  }
+  results.push(...judge(seen));
   const refused = outside.flatMap((f) => f.outside.flatMap((o) => seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id) && byOwner(x, o.kind, { source: from, uses })).map((x) => ({ f, o, page: x.page, url: x.url, own: x.feature === f.id, base: x.where === 'live' ? live : origin }))));
   const repair = await turn(() => withoutData({ origin, features: outside.filter((f) => !refused.some((x) => x.f === f)), seen, authHeader, headed })); const links = refused.length ? await turn(() => linkInstead({ due: contentsOf(refused), authHeader, headed })) : [];
   results.push(...[...repair, ...links].map((r) => ({ thirdParty: '', ms: 0, ...r })));

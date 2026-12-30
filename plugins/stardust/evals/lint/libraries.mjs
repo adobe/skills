@@ -19,6 +19,7 @@ export const LIBRARIES = {
   'diff/scripts/measure-live.mjs': 'library: settle + rect/type measurement shared by clip-probe, content-presence, unit-geometry; no CLI',
   'dynamics/scripts/changing.mjs': 'library: numbers that differ between the frozen looks of a page, imported by dynamics-check; no CLI',
   'dynamics/scripts/lib.mjs': 'library: shared arg/io/playwright helpers for the dynamics instruments; no CLI',
+  'dynamics/scripts/old-copy.mjs': 'library: code files of which the published host still gives an old copy, imported by dynamics-check; no CLI',
   'dynamics/scripts/outside.mjs': 'library: requests of our pages to other hosts and whose fault a failed one is, imported by dynamics-check; no CLI',
   'dynamics/scripts/used.mjs': 'library: which features of the list were used and worked, written by dynamics-check and read by check-once; no CLI',
   'dynamics/scripts/service-link.mjs': 'library: the link that has to stand where a service refuses our address, imported by dynamics-check and outside; no CLI',
