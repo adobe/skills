@@ -81,6 +81,7 @@
  *     --ledger <path>      ledger file   (default stardust/deploy/media-ledger.json)
  *     --retries <n>        attempts after the first for 401/429/5xx (default 4)
  *     --backoff-ms <n>     base delay of the capped backoff        (default 500)
+ *     --list               print the line of every file, not only those that need a reader
  *     --dry-run            list what would be uploaded; no network, no ledger write
  *     --admin-url <base>   override https://admin.da.live   (local test double)
  *     --content-url <base> override https://content.da.live (local test double)
@@ -95,7 +96,10 @@
  *   { "<file>": "<source>" } or { "<file>": { "source": …, "name": … } }
  *   { "images": [ { "localPath": …, "src": … } ] }            the extract current-state § Media list
  *
- * Output, one line per file, then a summary:
+ * Output, one line per file, then a summary. Every line goes to stardust/.work/deploy/media-upload.txt
+ * (written anew by each call, named in the summary). Printed are only the FAIL, HALT and DRY lines, a SKIP that is not
+ * "already uploaded", and the OK of a video, whose path is not the one a reader would guess; --list prints all.
+ * An image's URL to author is always the pattern below. A call with nothing new to upload prints one line:
  *   OK <file> -> https://content.da.live/{org}/{repo}/media/<scope>/<name>
  *   OK <file> -> /media/<scope>/<name> (video: previewed[ + published] …)
  *   SKIP <file> already uploaded (ledger) | not-an-image | video-too-large
@@ -111,7 +115,7 @@
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len, no-await-in-loop */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { mergeLedger } from './file-lock.mjs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,6 +142,7 @@ Usage: DA_TOKEN=… node da-media-upload.mjs --org <org> --repo <repo> --scope <
   --ledger <path>       ledger file (default stardust/deploy/media-ledger.json)
   --retries <n>         attempts after the first for 401/429/5xx/network (default 4)
   --backoff-ms <n>      base delay of the capped backoff (default 500)
+  --list                print the line of every file (default: only what needs a reader)
   --dry-run             list what would be uploaded; no network, no ledger write
   --admin-url <base>    override https://admin.da.live (local test double)
   --content-url <base>  override https://content.da.live (local test double)
@@ -155,7 +160,7 @@ Video (#161): an mp4 up to 36 MB is uploaded, then previewed and published itsel
 root-relative /media/<scope>/<file>, never its content.da.live URL. Two files with one stored name: the
 later one FAILs name-collision, nothing sent for it. Bigger mp4s and other video/audio/PDF are
 skipped and stay on the code origin or an external host.
-Writes: the ledger at --ledger (not with --dry-run) and, for a manifest entry whose local
+Writes: stardust/.work/deploy/media-upload.txt, one line per file; the ledger at --ledger (not with --dry-run) and, for a manifest entry whose local
 file is absent but names a source, the fetched image bytes saved to that entry's file path.
 Prints one line per file (OK / SKIP / FAIL / HALT / DRY) and a summary. Exit 0 = no failures, 1 = any FAIL,
 2 = usage (a value flag followed by nothing or another --flag included), 3 = token halt.
@@ -164,6 +169,7 @@ retries like a 429, and a 401 that still persists through its retries on any fil
 saved, in-flight uploads finish, the rest not attempted, never marked failed) — refresh the token in the
 variable or file the halt line names and re-run the same command; the ledger skips what already landed.`;
 
+const LIST = join('stardust', '.work', 'deploy', 'media-upload.txt'); // the line of every file of the last call
 const USAGE_EXIT = 2;
 const TOKEN_EXIT = 3;
 const IMAGE_TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml' };
@@ -186,7 +192,7 @@ function usage(msg) { console.error(`da-media-upload error: ${msg}\n\n${HELP}`);
 export function parseArgs(argv, env = process.env) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
-  const o = { concurrency: 4, ledger: join('stardust', 'deploy', 'media-ledger.json'), retries: 4, backoffMs: 500, dryRun: false, adminUrl: 'https://admin.da.live', contentUrl: 'https://content.da.live', hlxUrl: 'https://admin.hlx.page', branch: 'main', publish: true };
+  const o = { concurrency: 4, ledger: join('stardust', 'deploy', 'media-ledger.json'), retries: 4, backoffMs: 500, dryRun: false, list: false, adminUrl: 'https://admin.da.live', contentUrl: 'https://content.da.live', hlxUrl: 'https://admin.hlx.page', branch: 'main', publish: true };
   const num = (flag, v, min) => { const n = Number(v); if (!Number.isFinite(n) || n < min) usage(`${flag} needs a number ≥ ${min}`); return n; };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
@@ -203,6 +209,7 @@ export function parseArgs(argv, env = process.env) {
     else if (a === '--retries') o.retries = num(a, next(), 0);
     else if (a === '--backoff-ms') o.backoffMs = num(a, next(), 0);
     else if (a === '--dry-run') o.dryRun = true;
+    else if (a === '--list') o.list = true;
     else if (a === '--admin-url') o.adminUrl = next().replace(/\/+$/, '');
     else if (a === '--content-url') o.contentUrl = next().replace(/\/+$/, '');
     else if (a === '--hlx-url') o.hlxUrl = next().replace(/\/+$/, '');
@@ -418,7 +425,12 @@ async function main() {
   // below), so nothing else is in flight while the token is being proved.
   let tokenAccepted = false;
   const lines = [];
-  const say = (s) => { lines.push(s); console.log(s); };
+  // A batch of hundreds of images is run again and again, and each time its reader has every line to read: all of them go to a file, and only what needs a reader is printed.
+  let listed = LIST; try { mkdirSync(dirname(LIST), { recursive: true }); writeFileSync(LIST, ''); } catch { listed = null; }
+  const say = (s, quiet = false) => {
+    lines.push(s); if (listed) try { appendFileSync(listed, `${s}\n`); } catch { listed = null; }
+    if (!quiet || opts.list || !listed) console.log(s);
+  };
   const daPathOf = (e) => `media/${opts.scope}/${classify(e.name, null).video ? webPath(e.name) : e.name}`;
   const contentUrlOf = (daPath) => `${opts.contentUrl}/${encodeURIComponent(opts.org)}/${encodeURIComponent(opts.repo)}/${encodePath(daPath)}`;
   // What the author writes: the content.da.live URL for an image (the page preview rehosts it), the
@@ -474,7 +486,7 @@ async function main() {
     if (local && local.fail === 'not-a-picture') { recordFailure(e, local.fail, `${local.why}${e.source ? `: ${e.source}` : ''}`); return; } // before the ledger: an earlier run may have uploaded it
     // A video counts as done only once delivered (previewed, and published unless --no-publish).
     const delivered = !pre.video || (rec.delivered || []).includes(opts.publish ? 'live' : 'preview');
-    if (bytes && rec.status === 'uploaded' && rec.file === e.file && rec.size === bytes.length && delivered) { counts.skipped += 1; say(`SKIP ${e.file} already uploaded (ledger) -> ${rec.authorUrl || rec.contentUrl || authorUrl}`); return; }
+    if (bytes && rec.status === 'uploaded' && rec.file === e.file && rec.size === bytes.length && delivered) { counts.skipped += 1; say(`SKIP ${e.file} already uploaded (ledger) -> ${rec.authorUrl || rec.contentUrl || authorUrl}`, true); return; }
 
     if (opts.dryRun) {
       counts.dry += 1;
@@ -516,7 +528,7 @@ async function main() {
       counts.uploaded += 1;
       setRow(daPath, record);
       const renamed = c.video && webPath(e.name) !== e.name ? `; stored as ${webPath(e.name)}, the name the preview resolves — update links that use ${e.name}` : '';
-      say(`OK ${e.file} -> ${c.video ? authorUrl : contentUrl}${c.video ? ` (video: ${record.delivered.join(' + ')}; author this root-relative path${renamed})` : ''}${attempts > 1 ? ` (after ${attempts} attempts)` : ''}`);
+      say(`OK ${e.file} -> ${c.video ? authorUrl : contentUrl}${c.video ? ` (video: ${record.delivered.join(' + ')}; author this root-relative path${renamed})` : ''}${attempts > 1 ? ` (after ${attempts} attempts)` : ''}`, !c.video);
       return;
     }
     if (status === 401) { await drain(res); haltOn(e, attempts, '401'); return; }
@@ -542,7 +554,9 @@ async function main() {
   persist();
 
   const notRun = halted ? entries.length - (counts.uploaded + counts.skipped + counts.failed) : 0;
-  console.log(`da-media-upload: ${entries.length} file(s) — ${counts.uploaded} uploaded, ${counts.skipped} skipped (${counts.notImage} not an image${counts.tooLarge ? `, ${counts.tooLarge} over the video limit` : ''}), ${counts.failed} failed${counts.dry ? `, ${counts.dry} dry-run` : ''}${notRun ? `, ${notRun} not attempted` : ''}${opts.dryRun ? '' : ` · ledger ${opts.ledger}`}`);
+  const every = listed && !opts.list ? ` · every file: ${listed}` : '';
+  if (counts.skipped === entries.length && !counts.notImage && !counts.tooLarge && entries.length && !opts.dryRun) console.log(`da-media-upload: nothing new, all ${entries.length} file(s) are uploaded already · ledger ${opts.ledger}${every}`);
+  else console.log(`da-media-upload: ${entries.length} file(s) — ${counts.uploaded} uploaded, ${counts.skipped} skipped (${counts.notImage} not an image${counts.tooLarge ? `, ${counts.tooLarge} over the video limit` : ''}), ${counts.failed} failed${counts.dry ? `, ${counts.dry} dry-run` : ''}${notRun ? `, ${notRun} not attempted` : ''}${opts.dryRun ? '' : ` · ledger ${opts.ledger}`}${every}${counts.uploaded && every ? ` · an image is authored as ${contentUrlOf(`media/${opts.scope}/`)}<file>` : ''}`);
   if (halted) console.error(`da-media-upload: ${halted}`);
   process.exitCode = halted ? TOKEN_EXIT : counts.failed ? 1 : 0;
 }
