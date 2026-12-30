@@ -735,7 +735,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, drawn = liveSession.DRAWN, clock = null, servedFrom = null, follow = null, broken = null, overlays = null, waits = null, moves = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, drawn = liveSession.DRAWN, shaders = null, clock = null, servedFrom = null, follow = null, broken = null, overlays = null, waits = null, moves = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -754,6 +754,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     films, // always: a picture without this list was taken before films were covered
     entrances, // always, 0 too: without it, before entrances were shown at their end (endEntrances)
     drawn, // by the chip's work in software, the same on every machine (live-session.mjs DRAW_ARGS): a picture without it is not compared with one that has it
+    ...(shaders ? { shaders } : {}), // the page's shaders whose limits were put in order: { changed, refused, left } (shader-limits.mjs)
     ...(clock ? { clock } : {}), // when and where the page was opened (capture-clock.mjs)
     ...(servedFrom ? { servedFrom } : {}), // the delivery point nearest to us, or 'not known' (served-from.mjs)
     ...(follow ? { follows: follow.follows } : {}), // what keeps its place in the window (capture-follow.mjs)
@@ -795,6 +796,7 @@ export function baselineStatus(dir, { url = null, width = null } = {}) {
   // once, it would be compared with a build captured the new way
   if (!provenance.fixedLayers) return { ok: false, why: `stale: ${json} was frozen before fixed/sticky layers were captured once (no fixedLayers) — re-freeze with --force` };
   if (provenance.drawn !== liveSession.DRAWN) return { ok: false, why: `stale: ${json} was drawn as this machine's own Chrome draws, photos look otherwise there than to a visitor (no "drawn": "${liveSession.DRAWN}") — re-freeze with --force` };
+  if (liveSession.drawingUnsure(dir, provenance)) return { ok: false, why: `stale: ${json} was frozen when a drawing of the page could come out empty here though a visitor sees it (no "shaders") — re-freeze with --force` };
   return { ok: true, provenance };
 }
 
@@ -1662,9 +1664,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // torn PNG a gate round would read as the origin. A normal capture keeps the plain write.
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
-    const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom);
+    const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom); const shaders = await liveSession.shadersOf(page);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
@@ -1684,7 +1686,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

@@ -581,7 +581,7 @@ const browseLive = (o, what, fn, over = null) => { // over() = it needs no place
 };
 
 const { contentCandidates, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
-const { DRAWN } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
   const diff = siblingPath('diff', 'measure-live.mjs');
@@ -611,9 +611,9 @@ const unrecorded = (o, slug) => (o.stage === 'prototype' ? [] : o.widths.filter(
 const languageOf = (o, slug, w) => { const i = o.pass.indexOf('--locale'); return ((referenceOf(o, slug, w)?.base || {}).flags || {}).locale || (i < 0 ? 'en-US' : o.pass[i + 1]); };
 /** What turns by itself on the live page, held from its first turn on (stitch-shot.mjs timers.turns). */
 const turnsAt = (o, slug, w) => ((referenceOf(o, slug, w)?.base || {}).timers || {}).turns || [];
-/** Was the live record made by another version of these scripts? What it calls visible is something else then, or its photos are drawn in another way (`drawn`). Its version stands in its first bytes; the whole file is large. */
+/** Was the live record made by another version of these scripts? What it calls visible is something else then, or its photos (`drawn`) or its drawings (`shaders`) are drawn in another way. Its version stands in its first bytes; the whole file is large. */
 function olderRecord(dir) {
-  const base = readJson(join(dir, 'baseline.json')) || {}; if (untried(base.timers) || base.drawn !== DRAWN) return true;
+  const base = readJson(join(dir, 'baseline.json')) || {}; if (untried(base.timers) || base.drawn !== DRAWN || drawingUnsure(dir, base)) return true;
   const f = join(dir, 'live-snapshot.json'); if (SNAPSHOT_SCHEMA === null || !existsSync(f)) return false; const b = Buffer.alloc(300); const d = openSync(f, 'r'); try { readSync(d, b, 0, 300, 0); } finally { closeSync(d); }
   const v = /"schema": ?(\d+)/.exec(b.toString('utf8')); return !!v && Number(v[1]) !== SNAPSHOT_SCHEMA;
 }

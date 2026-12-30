@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser as launchChrome, launchStealthHeaded as launchHeaded, withInstalledChromeFlags } from './live-session.mjs';
 import { handOver, realEntry } from './own-playwright.mjs';
+import { limitsInOrder } from './lib/shader-limits.mjs';
 import { guardPlaywright, isOwnScript, projectOf } from './own-script.mjs';
 
 export * from './live-session.mjs';
@@ -144,7 +145,7 @@ async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright 
   const options = launchOptions ?? {};
   const browser = await chromium.launch(isInstalledChrome(options) ? withInstalledChromeFlags(options, pwDisabled) : options);
   browser.stardustTier = tier || 'chromium';
-  return installFastClose(browser);
+  return installFastClose(isInstalledChrome(options) ? limitsInOrder(browser) : browser);
 }
 
 /** The launches of live-session.mjs, also with a `chromium` the script imported itself: guarded for a script of the run. */

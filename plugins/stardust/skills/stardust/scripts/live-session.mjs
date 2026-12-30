@@ -79,8 +79,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { landedOn } from './lib/same-page.mjs';
 import { liveStopped, refuseStopped, stopLive, stoppedError } from './lib/live-stop.mjs';
+import { limitsInOrder } from './lib/shader-limits.mjs';
 
 export { liveStopped, stoppedLine } from './lib/live-stop.mjs';
+export { drawingUnsure, shadersOf } from './lib/shader-limits.mjs';
 
 // ---- shared throttle and browser state -----------------------------------------------------------------------------
 export const LIVE_PACE_MS_DEFAULT = 1000;
@@ -1755,6 +1757,7 @@ const DISABLE_FEATURES = '--disable-features=';
 // A visitor's Chrome draws with a graphics chip, the machine of a run mostly has none, and without one Chrome shrinks photos in another, softer way: a photo from a file much
 // wider than its place looked right there and was wrong for every visitor. With these two Chrome does the chip's work in software, the same on every machine. Every picture,
 // of the live page and of ours, is taken so; `drawn` in baseline.json says it, and a picture without it is not compared with one that has it.
+// What such a chip makes of a shader's unordered limits: lib/shader-limits.mjs.
 export const DRAW_ARGS = Object.freeze(['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
 export const DRAWN = 'swiftshader';
 
@@ -1882,14 +1885,14 @@ async function launchChromeFirst(chromium, { visible = false, stealth = false, p
   try {
     const b = await chromium.launch(opts);
     b.stardustTier = visible ? 'chrome-window' : 'chrome';
-    await installFastClose(b);
+    await installFastClose(limitsInOrder(b));
     return b;
   } catch (e) {
     console.error(`[live-session] WARNING: real Chrome (channel: chrome) failed to launch (${String(e.message).split('\n')[0]}) — falling back to bundled Chromium (tier chromium-fallback); bot-managed origins may block this tier`);
     const { channel, ...rest } = opts;
     const b = await chromium.launch(rest);
     b.stardustTier = 'chromium-fallback';
-    return installFastClose(b);
+    return installFastClose(limitsInOrder(b));
   }
 }
 
