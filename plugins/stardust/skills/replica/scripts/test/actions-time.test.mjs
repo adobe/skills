@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import * as front from '../../../stardust/scripts/browser.mjs';
 import { UNUSED, compareActions, sayAction, tellNotes } from '../actions-compare.mjs';
-import { lateOf, unusedOf, useActions } from '../actions-use.mjs';
+import { actionsText, joinMissing, lateOf, missingOf, unusedOf, useActions, waysTo } from '../actions-use.mjs';
 import { TIME_UP, lostAgain, lostUse, nothingLeft, readInTime, roundsUsed, timesUp, widthResult, withActions } from '../check-once.mjs';
 
 const { newContext, openBrowser } = front;
@@ -55,6 +55,12 @@ const [lists, none, forever] = await Promise.all([use(wants(['US', 3000, true], 
 const shows = (r) => r.controls.map((c) => c.did?.appeared.map((x) => x.t.split(' ')[0]).join() || c.unused || 'nothing'); const COUNTRIES = 'Belgium,Denmark,Norway';
 await check('what a press loads only then is waited for, a script too, and takes no time from the other actions', () => { assert.deepEqual(shows(lists), Array(4).fill(COUNTRIES), JSON.stringify(shows(lists))); assert.equal(lists.late, 0); assert.equal(lists.controls[0].did.by, 'press, late'); assert.equal(lists.controls[0].closed, true); });
 await check('one that does nothing is still said to do nothing, also where it asks for something; what never comes is waited for no longer than five seconds', () => { assert.ok(none.controls.every((c) => c.did.none), JSON.stringify(shows(none))); assert.deepEqual(shows(forever), ['nothing', COUNTRIES]); assert.ok(forever.ms < 25000, String(forever.ms)); });
+
+const card = html('<button class="arrow">Harbour</button><button class="arrow">Island</button><p id="c"></p>', "const [h,i]=document.querySelectorAll('button');h.onclick=()=>{document.querySelector('#c').textContent='Boats leave at noon'};i.onclick=()=>{document.querySelector('#c').textContent='Goats';if(!window.x){window.x=1;setTimeout(()=>{const b=document.createElement('button');b.textContent='×';b.onclick=()=>{document.querySelector('#c').textContent=''};document.querySelector('main').append(b)},100)}}");
+await check('a control that comes only after a press says which one, and another load presses that one first to reach it', async () => {
+  const r = await use(card); const x = r.controls.find((c) => c.text === '×'); assert.equal(x?.late, true, JSON.stringify(r.controls.map((c) => c.text))); assert.equal(x.came, 'Island'); assert.ok(x.did); assert.match(actionsText(r), /\*\*×\*\* .*not there at first: it came after "Island" was pressed/);
+  delete x.did; x.unused = UNUSED.time; const next = await use(card, { missing: waysTo(r.controls) }); assert.deepEqual(joinMissing(r, next), { joined: 1, why: null }); assert.deepEqual(missingOf(r.controls), []); assert.ok(x.did.gone.length > 0); assert.equal(x.came, 'Island');
+});
 
 /** Two logos: a panel slides in behind each, by a script, for so many ms; until then its box is out of its frame. */
 const slides = (ms) => html(`<p>${['Harbour', 'Island'].map((t) => `<button class="arrow">${t}</button>`).join('')}</p><div style="position:relative;overflow:hidden;width:300px;height:120px">${[1, 2].map((n) => `<div class="card" style="position:absolute;inset:0;transform:translateX(${(n - 1) * 100}%)"><p>Story of card ${n}</p></div>`).join('')}</div>`,

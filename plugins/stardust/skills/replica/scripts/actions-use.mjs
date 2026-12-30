@@ -128,8 +128,8 @@ const nthOf = (c, list, path = []) => list.filter((x) => wayOf(path, x) === wayO
 const stepOf = (c, list) => { const like = (x) => x.kind === c.kind && nameOf(x) === nameOf(c); return `${c.kind} ${nameOf(c)} ${list.filter(like).indexOf(c)}`; };
 /** The controls of a record that were not used, for the time was up or the page had been left: the way to each, step by step (`missing` for useActions). Pure. */
 export const missingOf = (list, path = []) => list.flatMap((c) => { const way = [...path, stepOf(c, list)]; return [UNUSED.time, UNUSED.left].includes(c.unused) ? [way.join('\n')] : missingOf(c.inside || [], way); });
-/** What another load has to use for them: these, and where one of them came only after something had been used (`late`, the cross of a map's card), what stayed open then, pressed for that alone. Pure. */
-export const waysTo = (list) => [...missingOf(list), ...(list.some((c) => c.late && missingOf([c]).length) ? list.filter((c) => c.did && c.closed === false && !c.late).map((c) => `${stepOf(c, list)}\n`) : [])];
+/** What another load has to use for them: these, and for one that came only after something had been used (`late`, the cross of a map's card) what had been pressed before it (`came`), for that alone. Pure. */
+export const waysTo = (list) => [...missingOf(list), ...[...new Set(list.filter((c) => c.late && c.came && missingOf([c]).length).map((c) => c.came))].flatMap((name) => { const c = list.find((x) => x.did && !x.late && nameOf(x) === name); return c ? [`${stepOf(c, list)}\n`] : []; })];
 const NO_ANSWER = [UNUSED.time, UNUSED.left, UNUSED.header, UNUSED.reach, UNUSED.gone, UNUSED.under]; // of another load: these stay open
 export const MORE_LOADS = 2; // of the live page, for what the first one did not reach
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, live = [], alive = () => {} }) {
@@ -381,7 +381,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // each use, with what it showed and how many parts were known to play by then: one that was credited with what such a part did is used once more (parted)
   const uses = []; const note = (c, path, r, use) => { uses.push({ c, path, use, known: parts.length, ids: [...r.d.appeared, ...r.d.gone].map((x) => x.id) }); };
-  const unsure = []; const tried = []; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
+  const unsure = []; const tried = []; let lastUse = null; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
   const useOne = async (c, atEnd = false) => {
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return;
     if (!atEnd && (isTongue(c) || leaver(c))) { c.unused = LATER; leaves.push({ c, path: [], known: leaver(c), use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c, true); } }); return; } delete c.unused; attempts += 1; alive(); let r = null;
@@ -390,7 +390,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
-    const { d } = r; used += 1; c.did = result(r); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
+    const { d } = r; used += 1; lastUse = c; c.did = result(r); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const opens = d.appeared.length > 0 && (!swaps || asks) && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
@@ -423,8 +423,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (passes(c, all)) { tried.push(c); c.unused = UNUSED.left; continue; } if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; continue; } if (aside3(c)) continue; await useOne(c); if (c.did && !c.did.none && !c.closed && !(c.did.goes && !c.did.appeared.length)) clean = false; idle = c.did && clean && !quit ? rest : null; }
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
-    const found = await list(); const newDays = daysOf(found); const more = [];
-    for (const c of found) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; more.push(c); } sortOut(more); if (live.length) leave3 = theirs();
+    const brought = lastUse && !lastUse.did?.none && lastUse.did?.appeared.length && lastUse.closed !== true ? lastUse : null; const found = await list(); const newDays = daysOf(found); const more = [];
+    for (const c of found) if (!known.has(c.id) && !all.some((o) => o.kind === c.kind && nameOf(o) === nameOf(c) && Math.abs(o.x - c.x) < 30)) { all.push(c); c.n = all.length; c.late = true; if (brought) c.came = nameOf(brought); more.push(c); } sortOut(more); if (live.length) leave3 = theirs();
     for (const c of more) { if (passes(c, all)) { tried.push(c); c.unused = UNUSED.left; } else if (dayOver(c, newDays, taken)) { tried.push(c); c.unused = UNUSED.like; } else if (!aside3(c)) await useOne(c); }
   }
   // one of the three could not be reached: the next of its kind instead of it. Then the others, as long as there is time
@@ -515,7 +515,7 @@ export function actionsText(r, { header = false } = {}) {
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '', d.stopped ? `stopped: ${d.stopped.join(', ')}, what shows then may be its failure` : '',
     ].filter(Boolean).join('; ');
-    const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
+    const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.late ? `; not there at first: it came ${c.came ? `after "${c.came}" was pressed` : 'later'}` : ''}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
     const all = d ? say(d.appeared) : []; const words = [...all.slice(0, 80), ...(all.length > 80 ? [`… and ${all.length - 80} more, in record.json`] : [])].map((t) => `${pad}  - ${t}`); const inside = (c.inside || []).map((x) => read(x, `${pad}    `));
     return { c, pad, line, words, inside, below: [...words, ...inside.flatMap((x) => [x.line, ...x.below])] };
   };
@@ -567,7 +567,7 @@ export function joinMissing(r, next, rename = (f) => f) {
   let joined = 0; const pictures = (c) => { if (c.did?.picture) c.did.picture.f = rename(c.did.picture.f); (c.inside || []).forEach(pictures); };
   const walk = (had, got) => { for (const c of had) {
     const m = got.find((x) => stepOf(x, got) === stepOf(c, had)); if (!m) continue; // eslint-disable-line no-continue
-    if (![UNUSED.time, UNUSED.left].includes(c.unused)) { if (c.inside && m.inside && names(c.inside) === names(m.inside)) walk(c.inside, m.inside); } else if (m.did || !NO_ANSWER.includes(m.unused)) { pictures(m); delete c.unused; for (const k of ['unused', 'did', 'after', 'closed', 'shut', 'atOnce', 'went', 'inside', 'unsure', 'under', 'stopped']) if (m[k] !== undefined) c[k] = m[k]; joined += 1; }
+    if (![UNUSED.time, UNUSED.left].includes(c.unused)) { if (c.inside && m.inside && names(c.inside) === names(m.inside)) walk(c.inside, m.inside); } else if (m.did || !NO_ANSWER.includes(m.unused)) { pictures(m); delete c.unused; for (const k of ['unused', 'did', 'after', 'closed', 'shut', 'atOnce', 'went', 'inside', 'unsure', 'under', 'stopped', 'came']) if (m[k] !== undefined) c[k] = m[k]; joined += 1; }
   } }; if (!why) walk(r.controls, next.controls);
   if (next) { r.forms.push(...next.forms); r.requests.push(...next.requests); r.ms += next.ms; r.at = next.at; if (joined) { r.used += next.used; r.tries += next.tries; } for (const m of (joined && next.restless) || []) if (!r.restless.some((x) => x.k === m.k && x.t === m.t)) r.restless.push(m); }
   r.late = lateOf(r.controls); if (r.left) { r.left.lost = unusedOf(r.controls, UNUSED.left); if (!r.left.lost && !r.left.open) delete r.left; }
