@@ -5,7 +5,8 @@
  * machine of four processors that was no faster than three in all, and a run that exhausts the machine is lost. Every
  * browser job of check-once.mjs now takes a place here first: `slots` places (STARDUST_MAX_BROWSERS, default 3) for all
  * processes that work in the same project, first come first served; the feature check (dynamics-check.mjs) holds one while it runs, `page-file.mjs off` too, one of them at a time. A place is a file with its holder's number; one left
- * by a stopped process is taken over.
+ * by a stopped process is taken over. openBrowser (stardust/scripts/browser.mjs) takes one for every other process, a script of the run too, while it has a browser open:
+ * holdPlace(). Who works inside a place asks for no second one: isPlaced().
  *
  * Also the machine's own numbers, for whoever asks later what a run was waiting for: machineLog().
  */
@@ -33,8 +34,11 @@ function gone(f, pid) {
     const p = pid || Number(readFileSync(f, 'utf8')); return p > 0 && !alive(p); // written a moment ago and still empty: held
   } catch { return false; }
 }
+/** The processes above this one that have held a place, by number: a process that takes one adds its own, and what it starts inherits it. */
+const HOLDERS = 'STARDUST_BROWSER_HOLDERS';
+const holders = () => (process.env[HOLDERS] || '').split(' ').filter(Boolean);
 function take(f) {
-  try { writeFileSync(f, String(process.pid), { flag: 'wx' }); hold(f); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  try { writeFileSync(f, String(process.pid), { flag: 'wx' }); hold(f); const me = String(process.pid); if (!holders().includes(me)) process.env[HOLDERS] = [...holders(), me].join(' '); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   if (!gone(f)) return false;
   const old = `${f}.${process.pid}.old`; // moved first: of two that see the same dead holder one gets it
   try { renameSync(f, old); } catch { return false; }
@@ -66,6 +70,16 @@ export async function withBrowser(fn, { slots = 3, dir = QUEUE, pollMs = 200, to
   const start = Date.now(); const s = (a, b) => Math.round((b - a) / 100) / 10;
   try { return await fn(); } finally { for (const f of places) drop(f); told({ waited: s(came, start), took: s(start, Date.now()) }); }
 }
+/**
+ * Does this process hold a place now, or one that started it? The number alone says nothing: the place has to be there still, in its name, and its holder alive.
+ * What a holder has started so works in its place, and asks for its own as soon as the holder has given it back or was stopped.
+ */
+export function isPlaced(dir = QUEUE) {
+  const who = new Set([String(process.pid), ...holders()]);
+  try { return readdirSync(dir).some((f) => { if (!/^place-\d+$/.test(f)) return false; let pid = ''; try { pid = readFileSync(join(dir, f), 'utf8').trim(); } catch { return false; } return who.has(pid) && !gone(join(dir, f)); }); } catch { return false; }
+}
+/** A place until `free()` is called or the process ends, for a job that is no function. → free */
+export const holdPlace = (o = {}) => new Promise((ok, no) => { let free; const until = new Promise((r) => { free = r; }); withBrowser(() => { ok(free); return until; }, o).catch(no); });
 /** How many wait for a place now. */
 export const waiting = (dir = QUEUE) => { try { return readdirSync(dir).filter((f) => /^wait-\d+-\d+-\d+$/.test(f) && !gone(join(dir, f), Number(f.split('-')[2]))).length; } catch { return 0; } };
 /** At most `n` at once in this process, in order; `urgent` ones go before those that wait. */

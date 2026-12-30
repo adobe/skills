@@ -94,14 +94,16 @@ async function guardBrowser(browser) {
 }
 /**
  * The one place where a script of the run gets its browser: every start and every connection of this Playwright, whoever calls it (openBrowser, launchLiveBrowser, the script
- * itself), gives a guarded one. In a tool of the plugin nothing changes. → the module
+ * itself), gives a guarded one. `take` = asks for the browser's place in the project's queue → what gives it back. In a tool of the plugin nothing changes. → the module
  */
-export function guardPlaywright(mod, own = isOwnScript()) {
+export function guardPlaywright(mod, take = async () => () => {}, own = isOwnScript()) {
   if (!own) return mod;
   for (const type of [mod.chromium, mod.firefox, mod.webkit]) {
     if (!type || guarded.has(type)) continue; guarded.add(type); // eslint-disable-line no-continue
-    for (const k of ['launch', 'connect', 'connectOverCDP']) { const start = type[k]?.bind(type); if (start) type[k] = async (...a) => guardBrowser(await start(...a)); }
-    const keep = type.launchPersistentContext?.bind(type); if (keep) type.launchPersistentContext = async (dir, o = {}) => guardContext(await keep(dir, { ...o, serviceWorkers: 'block' }));
+    const inPlace = async (start, end) => { const left = await take(); try { const x = await start(); x.on?.(end, left); return x; } catch (error) { left(); throw error; } };
+    for (const k of ['connect', 'connectOverCDP']) { const start = type[k]?.bind(type); if (start) type[k] = async (...a) => guardBrowser(await start(...a)); } // that browser is there already
+    const launch = type.launch?.bind(type); if (launch) type.launch = async (...a) => guardBrowser(await inPlace(() => launch(...a), 'disconnected'));
+    const keep = type.launchPersistentContext?.bind(type); if (keep) type.launchPersistentContext = async (dir, o = {}) => guardContext(await inPlace(() => keep(dir, { ...o, serviceWorkers: 'block' }), 'close'));
   }
   const { request } = mod; if (request && !guarded.has(request) && request.newContext) { guarded.add(request); const open = request.newContext.bind(request); request.newContext = async (...a) => guardRequest(await open(...a)); }
   return mod;

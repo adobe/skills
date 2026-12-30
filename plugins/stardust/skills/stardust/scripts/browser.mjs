@@ -5,13 +5,13 @@
  * make contexts and pages, navigate. The live-site rules (identity, pacing, overlays) stay in live-session.mjs,
  * re-exported here, so a script needs only this file. A library: no CLI.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser as launchChrome, launchStealthHeaded as launchHeaded, withInstalledChromeFlags } from './live-session.mjs';
-import { guardPlaywright } from './own-script.mjs';
+import { guardPlaywright, isOwnScript, projectOf } from './own-script.mjs';
 
 export * from './live-session.mjs';
 
@@ -46,7 +46,7 @@ async function importPlaywright() {
   }
   let mod;
   try { mod = await import(entry.url); } catch (error) { throw broken(entry.where, error); }
-  return guardPlaywright(mod.chromium ? mod : mod.default); // a script of the run gets every browser with the rules for the live site
+  return guardPlaywright(mod.chromium ? mod : mod.default, placeOfProcess); // a script of the run gets every browser with the rules for the live site
 }
 
 /** The playwright module ({ chromium, … }), loaded once. Tries the working directory's project, then the script's own location. */
@@ -104,9 +104,30 @@ export function releaseOnExit(handles = process._getActiveHandles?.() ?? [], gra
  * with a chrome channel included, carries withInstalledChromeFlags (live-session.mjs) with this Playwright's own list.
  */
 export async function openBrowser(options = {}) {
-  const browser = await launchBrowser(options);
-  releaseOnExit();
-  return browser;
+  if (options.playwright) { const stub = await launchBrowser(options); releaseOnExit(); return stub; }
+  const left = await placeOfProcess();
+  try {
+    const browser = await launchBrowser(options); releaseOnExit(); browser.on?.('disconnected', left); return browser;
+  } catch (error) { left(); throw error; }
+}
+
+const QUEUES = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs']; const OWN_LIMIT_MS = 15 * 60000;
+let place = null; let users = 0; // one place for all browsers of this process, from the first it opens to the last it closes
+/**
+ * In a project every process with a browser has one of its places (replica/scripts/run-queue.mjs, STARDUST_MAX_BROWSERS, default 3), unless it works inside one already: it took one
+ * itself, or was started by a process that holds one. A script of the run gives it back after 15 minutes: one that was forgotten must not stop the checks. → what to call when a browser is closed
+ */
+async function placeOfProcess() {
+  users += 1; let done = false; const left = () => { if (done) return; done = true; users -= 1; if (!users && place) { const was = place; place = null; was.then((free) => free(), () => {}); } };
+  place ??= (async () => {
+    const queue = QUEUES.map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const root = queue && projectOf(); if (!root) return () => {};
+    const { QUEUE, holdPlace, isPlaced } = await import(queue.href); const dir = join(root, QUEUE); if (isPlaced(dir)) return () => {};
+    const slots = Number(process.env.STARDUST_MAX_BROWSERS) || 3; const say = setTimeout(() => console.error(`[browser] all ${slots} browsers of this project are in use: this one opens when a place is free`), 5000);
+    let free; try { free = await holdPlace({ dir, slots }); } finally { clearTimeout(say); }
+    if (isOwnScript()) setTimeout(() => { console.error('[browser] this script has had a browser for 15 minutes: its place goes to the next one. Close the browser as soon as the script has what it needs'); free(); }, Number(process.env.STARDUST_OWN_BROWSER_MS) || OWN_LIMIT_MS).unref();
+    return free;
+  })();
+  try { await place; } catch (error) { left(); throw error; } return left;
 }
 async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
   if (!['chrome', 'headed', 'plain'].includes(mode)) throw new Error(`openBrowser: unknown mode '${mode}' (chrome, headed or plain)`);
@@ -122,8 +143,8 @@ async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright 
 }
 
 /** The launches of live-session.mjs, also with a `chromium` the script imported itself: guarded for a script of the run. */
-export const launchLiveBrowser = (chromium, options) => launchChrome(guardPlaywright({ chromium }).chromium, options);
-export const launchStealthHeaded = (chromium, options) => launchHeaded(guardPlaywright({ chromium }).chromium, options);
+export const launchLiveBrowser = (chromium, options) => launchChrome(guardPlaywright({ chromium }, placeOfProcess).chromium, options);
+export const launchStealthHeaded = (chromium, options) => launchHeaded(guardPlaywright({ chromium }, placeOfProcess).chromium, options);
 
 export const newContext = (browser, options = {}) => browser.newContext(options);
 export const newPage = (browser, options = {}) => browser.newPage(options);
