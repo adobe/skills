@@ -91,7 +91,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   never a fact the page does not show. What is the same on every page stands in one file; addresses are the new site's.
 - Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages. An index of all pages
   leaves out `/library/**`, the documents for authors. A field with a page's text, for a search, takes what a visitor reads: not the
-  heading, which has its own field, and no block that holds settings or links for the code.
+  heading, which has its own field, and no block that holds settings or links for the code, nor an
+  address on a line of its own that a block turns into something else (a film, a frame, a map).
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait.
@@ -112,7 +113,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
 | Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
-| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360. What starts once a share of its box is in view has to reach that share at every width, also where the box is taller than the window or runs out of it: take a small share, or a line inside the box. What lies over a link that is stretched over its card, or comes to lie over it only on hover (`transform`, `opacity` and `filter` lift it), takes `pointer-events: none`: else it takes the press |
+| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360. What starts once a share of its box is in view has to reach that share at every width, also where the box is taller than the window or runs out of it: take a small share, or a line inside the box. What lies over a link that is stretched over its card, or comes to lie over it only on hover (`transform`, `opacity` and `filter` lift it), takes `pointer-events: none`: else it takes the press. Nothing between such a link and its card is positioned, else the link covers only that box |
 | Lint and publish documents | `deploy/davids-model-lint.mjs content/`; `rollout/delivery-lint.mjs content/` (each once for all pages, a repeated fault is one line); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan, find markup copied from the source | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
