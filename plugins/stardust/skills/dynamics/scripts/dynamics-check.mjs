@@ -569,7 +569,7 @@ const RUNNERS = {
     if (s.words) return { ...first, pass: false, robot: true, person: true, detail: `${says}, on the source's page too, asked in the same session ("${s.words}"). Open ${c.path} in an ordinary browser and press play once` };
     if (!s.plays) return { ...first, pass: false, detail: `${says}. Nobody knows yet whether the source is refused too: ${s.why}` };
     const again = await filmLook(c, ctx, origin, feature); if (again.pass) { films.played.set(key, new Date().toISOString()); return again; }
-    return { ...again, pass: false, detail: `${says}, twice, and plays on the source's page: ${again.detail}` };
+    return { ...again, pass: false, ...(again.refused && { onlyHere: c.path }), detail: `${says}, twice, and plays on the source's page: ${again.detail}` };
   },
   async 'consent-gate'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
@@ -649,7 +649,7 @@ export async function replay({ enough = () => false, session = {}, origin, parit
       } }
       if (wasAnswered(c)) r.detail = `${r.detail} · cookie question answered first`;
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.onlyHere && { onlyHere: r.onlyHere }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }

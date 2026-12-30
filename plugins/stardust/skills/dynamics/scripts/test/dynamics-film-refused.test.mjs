@@ -49,7 +49,7 @@ const command = () => new Promise((ok) => { const p = spawn(process.execPath, [f
 try {
   const a = await command();
   check('refused here and on the source: a person looks once, and nothing tries again', () => { assert.ok(a.rows.both, a.out); assert.equal(a.rows.both.pass, false); assert.equal(a.rows.both.person, true, a.rows.both.detail); assert.match(a.rows.both.detail, /on the source's page too.*Open \/both .*press play once/); assert.equal(loads['both here 1'], 1); assert.match(a.out, /LOOK ONCE both/); });
-  check('refused here only: tried once more, then failed', () => { assert.ok(!a.rows.onlyhere.person); assert.equal(a.rows.onlyhere.pass, false); assert.match(a.rows.onlyhere.detail, /twice, and plays on the source's page/); assert.equal(loads['onlyhere here 1'], 2); });
+  check('refused here only: tried once more, then failed', () => { assert.ok(!a.rows.onlyhere.person); assert.ok(a.rows.onlyhere.onlyHere); assert.equal(a.rows.onlyhere.pass, false); assert.match(a.rows.onlyhere.detail, /twice, and plays on the source's page/); assert.equal(loads['onlyhere here 1'], 2); });
   check('the player is not on the source\'s page as it loads: failed, until sourceTrigger says how to get there', () => { assert.ok(!a.rows.hidden.person); assert.match(a.rows.hidden.detail, /name what opens it there in sourceTrigger/); assert.equal(a.rows.opened.person, true, a.rows.opened.detail); });
   check('a film that plays passes, and the failed ones fail the command', () => { assert.equal(a.rows.before.pass, true, a.rows.before.detail); assert.equal(a.code, 1); });
   const parity = join(cwd, 'stardust/dynamics/parity.json'); writeFileSync(parity, JSON.stringify({ features: JSON.parse(readFileSync(parity, 'utf8')).features.filter((f) => f.id === 'before') }));

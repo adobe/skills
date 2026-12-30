@@ -22,7 +22,8 @@
  *                       session (dynamics-check's LOOK ONCE): nobody's fault, a person presses play once. Beside the two answers above it is only counted
  *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
  *                       left and no feature is open. The site is not ready: another session cannot change it either
- *   open              exit 2   something else is left: go on working
+ *   open              exit 2   something else is left: go on working. Only films that a player refuses to this machine on our page and plays on the source's:
+ *                       a fault of ours is not ruled out, so it stays open, but one fixed `blocked` line is printed and ends the run
  * REPAIR lines come before it: what is still ours to repair and fails nothing (a photo that came too small, a widget without a link, data for search engines that only the live page has, a menu that does not say where the visitor is). They change no answer.
  * A line `by hand` says what was compared by hand, what changed since and what nobody has compared (by-hand.mjs). It changes no answer.
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
@@ -170,6 +171,15 @@ export async function pagesLeft({ rows, services, threshold, proved }) {
 }
 function readTextOf(f) { try { return readFileSync(f, 'utf8'); } catch { return ''; } }
 
+/**
+ * Nothing is left but films whose player takes this machine for a robot on our page, twice, and plays on the source's page: another try of ours says nothing more, and a
+ * fault of ours is not ruled out. The run stays `open`; → the line that ends it, the same words each time, or null. `open` = all that is open. Pure.
+ */
+export function onlyFilms(results, open, live) {
+  const films = results.filter((r) => !r.pass && r.onlyHere); if (!films.length || films.length !== open.length) return null; const paths = [...new Set(films.map((r) => r.onlyHere))].sort();
+  return `open: a person has to press play once, in an ordinary browser, on ${paths.map((p) => live + p).join(' and ')}. The player takes this machine for a robot there, on the source's page it plays: a fault of ours is not ruled out. If it does not play for the person either, it is to be repaired`;
+}
+
 /** The features that failed. `works(test)` runs the run's own test. Pure but for it. */
 export function featuresLeft(results, features, works) {
   const open = []; const owner = []; const blind = []; const person = []; const tested = new Map();
@@ -220,6 +230,7 @@ export async function closeRun(argv, tools = TOOLS) {
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
   const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
   if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
+  const film = word === 'open' ? onlyFilms(report.results, open, live) : null; if (film) console.log(`nothing more to try; write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(film)}`);
   writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), cannotSee: blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
