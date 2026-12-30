@@ -9,8 +9,7 @@
  *   widths: 1440 and 360
  *   --only  names from "look again" (blocks/header, styles/styles.css): only these were looked at again, the rest stands as it was compared
  *
- * At 1440 the freeze has read what the pointer, the focus and target do on the live page (page-file.mjs, "Pointer and keyboard focus"); page-file.mjs off names
- * what is different on ours. Left for you: 360, and what a script does. No load of the live page for the rest.
+ * What is read already, so that you need not look for it: reference/check-once.md, "What you compare by hand".
  *
  * Enter only what you have really compared. An entry counts for the code of the last check that was started (check-once.mjs keeps it): that is what is on the
  * host. What a repair changes after that is named, to be looked at again: a block by its name, a sheet by the rules that differ. It fails nothing.
