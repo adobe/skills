@@ -50,7 +50,7 @@ try {
   });
   await check('recheck looks once at the failed pages only; a third capture where the two disagree', async () => {
     const r = await run('recheck', '--widths', '360'); assert.equal(r.code, 0, r.out);
-    assert.deepEqual([looks('good'), looks('wrong'), looks('changed'), looks('varies')], [[], ['same'], ['replace'], ['mask']], r.out); assert.deepEqual(visits, { two: 3, short: 5, good: 1, wrong: 2, changed: 3, varies: 2 }, r.out);
+    assert.deepEqual([looks('good'), looks('wrong'), looks('changed'), looks('varies')], [[], ['same'], ['replace'], ['mask']], r.out); assert.deepEqual(visits, { two: 3, short: 5, good: 1, wrong: 2, changed: 3, varies: 2 }, r.out); assert.ok(JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/all-360/changed/baseline.json'), 'utf8')).waits, 'the new reference was taken with the same waits as the first');
     assert.deepEqual([looks('two'), looks('short')], [['state'], ['same']], 'a live page with two layouts: the one the build has counts; without one, the build is wrong');
     assert.deepEqual(readdirSync(join(cwd, 'stardust/replica/gates/all-360/changed')).filter((f) => /^recheck(-3)?$/.test(f)), [], 'nothing temporary stays');
   });

@@ -31,6 +31,9 @@ const pages = {
   // films with a sound track, as an outside player starts them when they come into view: with sound where the browser allows it, else muted. Below the first: one that only a click starts, one with autoplay and sound, which stands still for a visitor
   sound: `${NOTE}${SOUND}`, quiet: SOUND,
   field: '<input style="display:block;height:30px" autofocus><div style="height:27000px"></div>', bare: '<div style="height:27030px"></div>',
+  // a cookie step; the answer lets something in a little later
+  cookies: `<div id="ck" style="position:fixed;bottom:0;left:0;width:300px;height:90px;background:#fff">We use cookies on this site <button id="onetrust-accept-btn-handler">Accept all cookies</button></div><script>document.querySelector('#ck button').onclick=()=>{ck.remove();setTimeout(()=>{${late}},700)}</script>`,
+  answered: `<div id="ck" style="position:fixed;bottom:0;left:0;width:300px;height:90px;background:#fff">We use cookies on this site <button id="onetrust-accept-btn-handler">Accept all cookies</button></div><script>document.querySelector('#ck button').onclick=()=>ck.remove()</script>`,
   never: '<p id="n"></p><script>setInterval(()=>{document.getElementById("n").textContent=Math.random()},100)</script>',
   moves: `<style>@keyframes g{from{height:0}to{height:400px}}#g{background:#c00;height:400px;animation:g 1.5s linear}</style><div id="g"></div>`,
   // inside a shadow root, open and closed: something grows; something is changed at every frame for 2 s, then an element comes
@@ -52,6 +55,7 @@ await Promise.all([
 ]);
 await Promise.all([
   check('a chain of timers that is held is not waited for; the timer beside it is', async () => { const [a] = await same('chain', '--hold-timers'); assert.ok(a.height >= 1900); assert.equal(a.record.still, true); }),
+  check('after the cookie step: what the answer lets in is waited for, and nothing else', async () => { const [a] = await same('cookies'); assert.ok(a.height >= 1900, `${a.height}`); const [b, c] = await same('answered'); assert.ok(b.record.seconds.load < c.record.seconds.load - 3, `${b.record.seconds.load} s, with pauses ${c.record.seconds.load} s`); }),
   check('an entrance that is still moving', async () => { const [a] = await same('moves'); assert.ok(a.height >= 1900); }),
   check('inside a shadow root: what still grows, and what is changed until an element comes, is waited for', async () => { for (const p of ['grows', 'rolls']) { const [a] = await same(p); assert.ok(a.height >= 1900, `${p} ${a.height}`); assert.equal(a.record.still, true, p); } }),
   check('a page that never gets still is captured, no later than with pauses, and the record says why', async () => { const [a, b] = [await shot('never', '--still'), await shot('never')]; assert.equal(a.code, 0, a.err); assert.equal(typeof a.record.still, 'string'); assert.ok(a.s <= b.s + 2.5, `${a.s} s, with pauses ${b.s} s`); }),
