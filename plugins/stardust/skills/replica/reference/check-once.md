@@ -177,7 +177,8 @@ every visitor, as the freeze saw it, with one request; where the service refuses
 **A drawing that moves by itself** (a canvas, WebGL, a CSS animation without an end) is photographed twice, a second apart, on both
 sides at 1440 and 360. Where it moves on the live page and stands still on ours, the page fails and the line names the place.
 So does a canvas that moves through other colours. Rebuild the movement with code of your own and do not copy the site's
-script; a picture in its place fails. Where the live page stands still for a visitor who asks for less motion
+script; a picture in its place fails. A still picture that code moves (on a canvas, with a filter) keeps a margin outside its card:
+without one the picture's own border is pulled in at the edge, and no check sees that. Where the live page stands still for a visitor who asks for less motion
 (`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
