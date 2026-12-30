@@ -227,7 +227,10 @@ hour shows the same all day. It fails nothing. Whether the other designs look li
 
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
-links, goes elsewhere, does not close, opens more than 8 px from its place, or has a text that ends past the screen there and not on the live page. The menus of a header that several pages
+links, goes elsewhere, does not close, opens more than 8 px from its place, has a text that ends past the screen there and
+not on the live page, or when a control in what it opens starts or ends more than 8 px elsewhere and a visitor sees it
+(`shows controls that start or end elsewhere` names one, both edges and how far; how wide the unseen area of a link is
+doesn't count). The menus of a header that several pages
 share are used on the first one, and fail that page. A page's actions are used once its pictures and texts pass at every
 width, or when it fails a second time, the home page's in its first check already, so that you can repair both in one
 round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a

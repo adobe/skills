@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 18; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 19; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -23,6 +23,7 @@ export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
 const LOOKS_MAX = 10; // % of an open area that may differ before it is noted
+const STRIP_MIN = 20; // % of the strip between a control's edge here and on the live page that has to be drawn differently: the area of a link that nobody sees may be as wide as it likes
 const words = (t) => String(t || '').toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** What a visitor would call it: the words on it, or what it says of itself where it bears only a sign. */
 export const nameOf = (c) => (words(c.text).length ? c.text : c.says || c.text || '');
@@ -120,6 +121,27 @@ export function drawnWords(l, b, { read, match }) {
     const one = cut(A, 0, 0); for (const [dx, dy] of BESIDE) { const pct = (100 * match(one, cut(B, dx, shift + dy), null, w, h, { threshold: 0.1 })) / n; if (least === null || pct < least) least = pct; if (least < 0.3) return Number(least.toFixed(2)); }
   }
   return least === null ? null : Number(least.toFixed(2));
+}
+/**
+ * A control in an opened panel whose edge stands elsewhere than on the live page: { off: [{ side, live, ours }], drawn: per cent of the strip between the two edges that differ, ground:
+ * the same for what both sides have in common; null = no picture shows it }. null where its edges stand right. shots = pairs of controls whose pictures show it: the one that opened the
+ * panel, the control itself after its use. A light highlight on white is a real difference, so each pixel's colour is asked, and not pixelmatch. Pure.
+ */
+export function edgesApart(l, b, shots, { read }) {
+  const [p, q] = [l, b].map((c) => ({ left: c.x - c.w / 2, right: c.x + c.w / 2 })); const off = ['left', 'right'].filter((k) => Math.abs(q[k] - p[k]) > PLACE_TOL).map((side) => ({ side, live: Math.round(p[side]), ours: Math.round(q[side]) })); if (!off.length) return null;
+  const h = Math.floor(Math.min(l.h, b.h)) - 2; let best = null;
+  for (const [i, [m, n]] of shots.entries()) {
+    if (!m.did?.picture || !n.did?.picture || h < 4) continue; const A = read('live', m); const B = read('build', n); if (!A || !B) continue; // eslint-disable-line no-continue
+    const [ya, yb] = [[l, m], [b, n]].map(([c, s]) => Math.round((i ? now(c) : c.y) - s.did.picture.y - h / 2)); if (ya < 0 || yb < 0 || ya + h > A.height || yb + h > B.height) continue; // eslint-disable-line no-continue
+    const differ = (from, to) => { // of these columns; null: outside the pictures, or too few to tell
+      const x0 = Math.ceil(from) + 1; const x1 = Math.floor(to) - 1; if (x0 < 0 || x1 > Math.min(A.width, B.width) || x1 - x0 < 2) return null; let all = 0;
+      for (let y = 0; y < h; y += 1) for (let x = x0; x < x1; x += 1) { const u = ((ya + y) * A.width + x) * 4; const v = ((yb + y) * B.width + x) * 4; if (0.299 * Math.abs(A.data[u] - B.data[v]) + 0.587 * Math.abs(A.data[u + 1] - B.data[v + 1]) + 0.114 * Math.abs(A.data[u + 2] - B.data[v + 2]) > 6) all += 1; }
+      return (100 * all) / (h * (x1 - x0));
+    };
+    const strips = off.map((o) => differ(Math.min(p[o.side], q[o.side]), Math.max(p[o.side], q[o.side]))).filter((v) => v !== null); if (!strips.length) continue; // eslint-disable-line no-continue
+    const now1 = { drawn: Math.round(Math.max(...strips)), ground: Math.round(differ(Math.max(p.left, q.left), Math.min(p.right, q.right)) ?? 0) }; const plain = (x) => (x.drawn < STRIP_MIN ? 0 : x.ground < x.drawn * 0.8 ? 2 : 1); if (!best || plain(now1) > plain(best)) best = now1;
+  }
+  return { off, drawn: best && best.drawn, ground: best && best.ground };
 }
 /** All that is inside these controls, however deep. */
 const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
@@ -261,7 +283,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     else if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close', b.did?.by === 'hover' ? `it still stands ${SHUT_MS / 1000} s after the mouse has left it` : ''); }
     const right = pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from; const other = right && eyes && d.appeared.length && !isFeed(d) ? wordsApart(l, b, eyes) : [];
     if (other.length) note(DRAWN, sayApart(other, [l, b].map((c) => `${c.dir || ''}/${c.did.picture.f}`))); else if (right && pct > LOOKS_MAX) note('looks different', `${pct} % of the opened area`);
-    if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
+    if (l.inside?.length) { const pair = level(l.inside, b.inside || [], way, e.appeared, d.appeared); if (b.inside?.length) edges(l, b, way, pair); }
   };
   // what our header opens, on this page or on the one it was used on: the controls in it, and what else it showed. An opening that changed as much as it
   // showed is not looked into (actions-use), its rows are all that is known of it
@@ -271,6 +293,14 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (l.kind === 'send') return rows.some((r) => field(r) && rows.some((q) => q.k === 'img' && Math.abs(q.y + q.h / 2 - r.y - r.h / 2) < 30)); // the picture that sends it
     return !!name && rows.some((r) => words(r.t).join(' ') === name);
   });
+  /** The controls in an opened panel that start or end elsewhere, where a visitor sees it: one line for the panel, however many they are. */
+  const edges = (l, b, way, pair) => {
+    if (!eyes || problems.some((p) => p.control === way && p.what === 'another place')) return; const cache = new Map(); const read = (side, c) => { if (!cache.has(c)) cache.set(c, eyes.read(side, c)); return cache.get(c); }; const same = (c) => words(nameOf(c)).join(' '); const seen = []; const unseen = [];
+    pair.forEach((j, i) => { const m = l.inside[i]; const n = b.inside[j]; if (m.foreign || m.kind !== n.kind || !same(m) || same(m) !== same(n)) return; const e = edgesApart(m, n, [[l, b], [m, n]], { read }); if (e && (e.drawn === null || e.drawn >= STRIP_MIN)) (e.drawn !== null && e.ground < e.drawn * 0.8 ? seen : unseen).push({ name: nameOf(m).slice(0, 40), ...e }); });
+    const by = (o) => o.ours - o.live; const far = (x) => Math.max(...x.off.map((o) => Math.abs(by(o)))); const tell = (list) => { const [x] = [...list].sort((p, q) => far(q) - far(p)); return `"${x.name}" ${x.off.map((o) => `${o.side === 'left' ? 'starts' : 'ends'} at ${o.ours} px, on the live page at ${o.live} (${by(o) > 0 ? '+' : ''}${by(o)} px)`).join(', ')}${list.length > 1 ? `; ${list.length - 1} more in this panel` : ''}`; };
+    if (seen.length) problems.push({ control: way, what: EDGES, detail: tell(seen), by: Object.fromEntries([...seen].sort((p, q) => far(q) - far(p))[0].off.map((o) => [o.side, by(o)])) });
+    for (const [list, why] of [[unseen.filter((x) => x.drawn === null), 'no picture shows it'], [unseen.filter((x) => x.drawn !== null), 'the ground behind it is another one too']]) if (list.length) notes.push({ control: way, what: EDGES, detail: `${tell(list)}. Not judged: ${why}` });
+  };
   const level = (Ls, Bs, way, near, over) => {
     const { got } = pairs(Ls, Bs); const under = way.length ? [] : insides; Ls.forEach((l, i) => {
       // seen on the live page only after another control was used, whichever that was: ours may have been recorded inside the one that opens it
@@ -324,7 +354,7 @@ export function bothSay(first, second, secondLive) {
 export const ONCE_MORE = 'has to be used on the live page once more'; const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const ALONE = 'goes by itself here'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
-const DRAWN = 'drawn differently'; const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
+const DRAWN = 'drawn differently'; const EDGES = 'shows controls that start or end elsewhere'; const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
 export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
@@ -333,7 +363,7 @@ export function tellNotes(notes) {
   const c = notes.filter((n) => n.what === 'not compared' && [UNUSED.changes, UNUSED.stopped, ' was stopped, '].some((t) => n.detail.includes(t)));
   return [...(c.length ? [`${c.length} action(s) NOT TRIED, neither right nor wrong: a press would change something for the site, or what it asked for was stopped. Don't press them on the live page either, read in its code what they do: ${names(c)}`] : []), ...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
     ...(g.length ? [`${g.length} action(s) NOT CHECKED: what they show goes by itself here after some seconds; whether the live page's goes by itself too or is closed by the press was not seen. Use each on both: ${names(g)}`] : []),
-    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === DRAWN).map((n) => `DRAWN DIFFERENTLY in what "${n.control.join(' › ')}" opens, fails nothing: ${n.detail}`), ...notes.filter((n) => n.what === OWN).map(sayAction)];
+    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(e.length ? [`${e.length} arrow(s) take a picture away on the live page and bring none, a fault of its own: ours keeps it. For the report: ${names(e.slice(0, 3))}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === DRAWN).map((n) => `DRAWN DIFFERENTLY in what "${n.control.join(' › ')}" opens, fails nothing: ${n.detail}`), ...(notes.some((n) => n.what === EDGES) ? [`${notes.filter((n) => n.what === EDGES).length} opened panel(s) with controls that start or end elsewhere, NOT JUDGED: look at both: ${some(notes.filter((n) => n.what === EDGES).map((n) => `"${n.control.join(' › ')}": ${n.detail}`), 5, ' | ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {
