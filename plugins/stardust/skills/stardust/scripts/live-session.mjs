@@ -1882,6 +1882,20 @@ const MODAL_CLOSE_CANDIDATES = [
   'button:has-text("No, thanks")',
 ];
 
+/** Runs IN THE PAGE: how many close controls show in what may be a pop-up. Cheap: the full look is worth it only when this number moves. */
+function closersInPage([roots, css, words]) {
+  const shows = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length > 0; const said = new RegExp(words, 'i'); const all = new Set();
+  for (const r of document.querySelectorAll(roots)) for (const e of r.querySelectorAll('*')) if ((e.matches(css) || (e.localName === 'button' && said.test(e.textContent))) && shows(e)) all.add(e);
+  return all.size;
+}
+/** What dismissOverlays would find to do now, as a text that stays the same while nothing comes or goes; '' = nothing. */
+export async function overlaysShowing(page, extra = []) {
+  const [own, consent, closers] = await Promise.all([
+    Promise.all(extra.map((sel) => page.locator(sel).first().isVisible().catch(() => false))), page.locator(CONSENT_CANDIDATES.join(', ')).locator('visible=true').count().catch(() => 0),
+    page.evaluate(closersInPage, [MODAL_ROOTS, MODAL_CLOSE_CANDIDATES.filter((s) => !s.includes(':has-text')).join(', '), '×|✕|close|no,? thanks']).catch(() => 0)]);
+  return own.some(Boolean) || consent || closers ? `${own.map(Number).join('')}/${consent}/${closers}` : '';
+}
+
 /** How long a note that was closed on the live page is waited for on ours: it opens after a moment there too. */
 export const NOTE_MS = 3000;
 /** Runs IN THE PAGE on a close control, before it is used: the boxes around it and what they say. */

@@ -99,6 +99,7 @@ export const HELP = `reference — freeze a page's origin reference after primin
 Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed | --expect-url <url>
                        passed to every stitch-shot capture unchanged (--settle always rides)
+  --when-still         stitch-shot --when-still: its long waits end when the page is still; baseline.json says in waits what ended them
   --hold-first <file>  stitch-shot --hold-first: the turns of an earlier capture (its baseline.json)
   --clock <t>@<zone>   the page opened with the clock of an earlier capture (stitch-shot --clock; baseline.json clock)
   --hold-timers | --hold-min <ms>
@@ -176,7 +177,7 @@ const round2 = (n) => Number(Number(n).toFixed(2));
 export const HOLD_MIN_DEFAULT = 2000; // stitch-shot's
 const NUM = { '--hold-min': 'holdMin', '--width': 'width', '--vh': 'vh', '--captures': 'captures', '--floor-max': 'floorMax', '--height-max': 'heightMax', '--variable-max': 'variableMax', '--band': 'band', '--band-min': 'bandMin', '--pad': 'pad', '--timeout': 'timeout' };
 const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main', '--expect-url': 'expectUrl', '--menus': 'menus', '--page': 'page', '--clock': 'clock', '--hold-first': 'holdFirst' };
-const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot', '--actions': 'actions' };
+const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--when-still': 'whenStill', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot', '--actions': 'actions' };
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, main: null, chromeRegions: [], noSnapshot: false, expectUrl: null, ...DEFAULTS };
@@ -220,7 +221,7 @@ export function parseArgs(argv) {
 
 // The flags every capture of one freeze gets (prime and kept alike).
 export function captureArgs(o) {
-  return ['--width', String(o.width), '--settle', ...(o.stuck ? ['--stuck', String(o.stuck)] : []), ...(o.clock ? ['--clock', o.clock] : []), ...(o.holdFirst ? ['--hold-first', o.holdFirst] : []), ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
+  return ['--width', String(o.width), '--settle', ...(o.whenStill ? ['--when-still'] : []), ...(o.stuck ? ['--stuck', String(o.stuck)] : []), ...(o.clock ? ['--clock', o.clock] : []), ...(o.holdFirst ? ['--hold-first', o.holdFirst] : []), ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
     ...(o.dismiss ? ['--dismiss', o.dismiss] : []), ...(o.noDismiss ? ['--no-dismiss'] : []), ...(o.locale ? ['--locale', o.locale] : []), ...(o.headed ? ['--headed'] : []),
     ...(holdOf(o) ? ['--hold-timers', '--hold-min', String(holdOf(o))] : []), ...(o.expectUrl ? ['--expect-url', o.expectUrl] : [])];
 }
@@ -413,7 +414,7 @@ export function freeze(o, deps) {
   const frozenAt = deps.now();
   const result = {
     writtenBy: WRITER, schema: 1, capturedAt: rec.at ?? frozenAt, url: o.url, width: o.width, vh: rec.vh ?? o.vh ?? null, height: a.height, settle: true,
-    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
+    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.waits ? { waits: rec.waits } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
     primed: !!prime, prime, captures: a.captures, heights: a.heights, noiseFloor: a.noiseFloor, heightSpread: a.heightSpread, outside: a.outside,
     variable: a.variable, variableShare: a.variableShare, maskArg: a.maskArg, stable: a.stable, reason: a.reason, frozenAt,
     flags: { consent: o.consent, dismiss: o.dismiss, noDismiss: o.noDismiss, locale: o.locale, vh: o.vh, headed: o.headed, ...(holdOf(o) ? { holdTimers: holdOf(o) } : {}) }, thresholds: a.thresholds,
