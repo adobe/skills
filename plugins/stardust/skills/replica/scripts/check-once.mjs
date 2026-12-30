@@ -932,7 +932,10 @@ export function lookInPage(refused = []) {
   };
   walk(document.documentElement);
   const family = (t) => t.replace(/["']/g, '').trim().toLowerCase(); const faces = new Map(); // family → its rules, in order
-  const rules = (list) => { for (const r of list) { if (r.constructor.name === 'CSSFontFaceRule') { const f = family(r.style.getPropertyValue('font-family')); faces.set(f, [...(faces.get(f) || []), r.cssText]); } else if (/::?(?!before|after)(first-l|marker|placeholder|selection|backdrop|-webkit-|file-)/.test(r.selectorText || '')) add(r.cssText); if (r.cssRules) rules(r.cssRules); } };
+  const PART = /::?(?!before|after)(first-l|marker|placeholder|selection|backdrop|-webkit-|file-)/; const none = (t) => { try { return !document.querySelector(t); } catch { return false; } }; // cannot be asked: it counts
+  // a rule for one page in the sheet of all: the others have nothing it is for, and draw as before. Such a name inside brackets, `:not(:placeholder-shown)`, cannot be left out: the rule counts
+  const meets = (t) => { let inside = false; const bare = t.replace(/::?(?!before|after)(?:first-l|marker|placeholder|selection|backdrop|-webkit-|file-)[\w-]*/g, (m, at) => { const to = t.slice(0, at); if (to.split('(').length > to.split(')').length) inside = true; return at && /[^\s>+~,(]/.test(t[at - 1]) ? '' : '*'; }); return inside || !none(bare); };
+  const rules = (list) => { for (const r of list) { if (r.constructor.name === 'CSSFontFaceRule') { const f = family(r.style.getPropertyValue('font-family')); faces.set(f, [...(faces.get(f) || []), r.cssText]); } else if (PART.test(r.selectorText || '') && meets(r.selectorText)) add(r.cssText); if (r.cssRules) rules(r.cssRules); } };
   for (const sheet of document.styleSheets) { try { rules(sheet.cssRules); } catch { add(sheet.href || ''); } }
   for (const f of [...faces.keys()].sort()) faces.get(f).forEach(add);
   const fonts = [...document.fonts]; const lists = [...texts].map((t) => t.split(',').map(family)); const noFile = (f) => (faces.get(f) || ['url(']).every((t) => !t.includes('url('));
