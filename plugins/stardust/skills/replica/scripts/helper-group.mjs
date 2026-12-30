@@ -50,7 +50,7 @@ export function taskText(g, rows, { dir, host }) {
 
 You build these pages of a site that moves to AEM Edge Delivery and keeps its design. The main agent works beside you in this same folder: stay in it, no copy, no worktree.
 
-1. Before you read anything else, run this. Until that file is there you count as not begun:
+1. Before you read anything else, run this. Until that file is there you count as not begun, and 40 minutes after its time too, while one of your page types has no page:
 
        printf 'helper: %s\\nbegun: %s\\npages: %s\\n' '${g[0]}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '${slugs.join(', ')}' > ${log}
 
@@ -58,14 +58,14 @@ You build these pages of a site that moves to AEM Edge Delivery and keeps its de
 ${slugs.map((x) => `   - ${x} ${url.get(x)}`).join('\n')}
 3. Read \`stardust/blocks.md\` and the page file of the first page of each type, \`stardust/replica/page-files/<slug>.md\`, a long one part by part. One that is missing: \`node ${dir}/page-file.mjs ${list}\`. Not the captured pages.
 4. Write your own blocks and documents, one importer for all pages of a type. Shared styles, shared blocks, header and footer belong to the main agent: write into ${log} what you need changed there, and go on.
-5. Commit your own files only, push, publish your documents${host ? ` (\`${host}\`)` : ''}. Then compare once, all pages in one call, repair and publish again: \`node ${dir}/page-file.mjs off ${list} ${host || '<our host>'}\`. You start no check: the main agent runs them.
+5. Commit your own files only, push, publish your documents${host ? ` (\`${host}\`)` : ''}. Then compare once, all pages in one call, repair and publish again: \`node ${dir}/page-file.mjs off ${list} ${host || '<our host>'}\`. It waits its turn when others compare: give the command 10 minutes. Open no other browser and start no check: the main agent runs them.
 6. Add one line for each page to ${log}: what you left open, and why. Then you are done.
 `;
 }
 /** Said when the home page was judged, and at every check while a group has nobody: run-bg.mjs ends its wait at such a line. beside = this check judges the home page again: the main agent's own type is built meanwhile. Pure. */
 export function helperLine({ mine, ask, later }, rows, beside = false) {
   const many = ask.length > 1;
-  return `NOW: the designs still to build have little in common. Start ${many ? `${ask.length} helpers` : 'a helper'} in your next step, beside the repairs of the home page. ${many ? 'The task of each' : 'Its task'} is written, give it as it is ("Do what <file> says"): ${ask.map((g) => `${logOf(g, 'task.md')} for ${named(g, rows)}`).join('; ')}. A helper counts from the file it writes first${later.length ? `. As soon as one has ended, the next: ${later.map((g) => named(g, rows)).join('; ')}` : ''}. You build ${named(mine, rows)}, after what the home page needs${beside ? `. While this check runs begin with ${mine[0]}: its own blocks and documents only` : ''}`;
+  return `NOW: the designs still to build have little in common. Start ${many ? `${ask.length} helpers` : 'a helper'} in your next step, beside the repairs of the home page. ${many ? 'The task of each' : 'Its task'} is written, give it as it is ("Do what <file> says"): ${ask.map((g) => `${logOf(g, 'task.md')} for ${named(g, rows)}`).join('; ')}. A helper counts from the file it writes first, for 40 minutes${later.length ? `. As soon as one has ended, the next: ${later.map((g) => named(g, rows)).join('; ')}` : ''}. You build ${named(mine, rows)}, after what the home page needs${beside ? `. While this check runs begin with ${mine[0]}: its own blocks and documents only` : ''}`;
 }
 /** In the last line of a check, the one a run reads in any case, while a group still has nobody. → a sentence, or ''. Pure. */
 export const helperMissing = ({ ask }) => (ask.length ? `In the same step start ${ask.length > 1 ? `${ask.length} helpers, one each` : 'a helper'} with "Do what <file> says": ${ask.map((g) => logOf(g, 'task.md')).join(', ')}. None has begun` : '');

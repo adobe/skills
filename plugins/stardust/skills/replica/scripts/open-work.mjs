@@ -12,10 +12,11 @@ const GATES = 'stardust/replica/gates'; const TOLD = 'open.told';
 const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '').replace(/\.(html?|php|aspx?)$/i, '') || '/'; } catch { return null; } };
 
-/** What a helper writes first, in this folder: its name, its pages, the time. From then on its page types have somebody, whatever a line says (helper-group.mjs). types = one group of `helpers.json`. */
+/** What a helper writes first, in this folder: its name, its pages, the time. From then on its page types have somebody, whatever a line says (helper-group.mjs), for BROKEN_OFF_MS: a type without a page by then is nobody's again. types = one group of `helpers.json`. */
 export const logOf = (types, end = 'md') => join('stardust/replica/helpers', `${types[0].replace(/[^\w-]+/g, '-')}.${end}`);
-export const hasLog = (cwd = '.') => (types) => { try { const t = readFileSync(join(cwd, logOf(types)), 'utf8'); return [/^helper: *\S/m, /^begun: *\d{4}-\d\d-\d\d/m, /^pages: *\S/m].every((r) => r.test(t)); } catch { return false; } };
-/** The page types a helper is on, or was. */
+const BROKEN_OFF_MS = 40 * 60000;
+export const hasLog = (cwd = '.', now = Date.now()) => (types) => { try { const t = readFileSync(join(cwd, logOf(types)), 'utf8'); const begun = Date.parse((/^begun: *(\S+)/m.exec(t) || [])[1]); return /^helper: *\S/m.test(t) && /^pages: *\S/m.test(t) && now - begun < BROKEN_OFF_MS; } catch { return false; } };
+/** The page types a helper is on. */
 export const helpedTypes = (cwd = '.') => ((read(join(cwd, GATES, 'check/helpers.json')) || {}).groups || []).filter(hasLog(cwd)).flat();
 
 /** rows = state.json's pages; captured, published = (row) => bool; seen = (row) => a check has judged it; home = its path. → [{ type, pages, first }], the home page alone while it is open or was never judged. Pure. */
