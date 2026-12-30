@@ -12,9 +12,9 @@ const GATES = 'stardust/replica/gates'; const TOLD = 'open.told';
 const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '').replace(/\.(html?|php|aspx?)$/i, '') || '/'; } catch { return null; } };
 
-/** What a helper writes first, in this folder: from then on its page types have somebody (helper-group.mjs). types = one group of `helpers.json`. */
-export const logOf = (types) => join('stardust/replica/helpers', `${types[0].replace(/[^\w-]+/g, '-')}.md`);
-export const hasLog = (cwd = '.') => (types) => existsSync(join(cwd, logOf(types)));
+/** What a helper writes first, in this folder: its name, its pages, the time. From then on its page types have somebody, whatever a line says (helper-group.mjs). types = one group of `helpers.json`. */
+export const logOf = (types, end = 'md') => join('stardust/replica/helpers', `${types[0].replace(/[^\w-]+/g, '-')}.${end}`);
+export const hasLog = (cwd = '.') => (types) => { try { const t = readFileSync(join(cwd, logOf(types)), 'utf8'); return [/^helper: *\S/m, /^begun: *\d{4}-\d\d-\d\d/m, /^pages: *\S/m].every((r) => r.test(t)); } catch { return false; } };
 /** The page types a helper is on, or was. */
 export const helpedTypes = (cwd = '.') => ((read(join(cwd, GATES, 'check/helpers.json')) || {}).groups || []).filter(hasLog(cwd)).flat();
 

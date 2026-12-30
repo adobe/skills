@@ -138,14 +138,12 @@ On a site with several designs build the home page's first and nothing of the ot
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
-Helpers (agents that build beside you): start them when a check says so (`NOW: … Start 3 helpers`), all in one step, each with the page types
-the line gives it. It says it once the home page was judged, only where large designs that have little in common are still to build, and again until each has
-begun; elsewhere build alone, a helper only costs its start there. They work in this folder, not in a copy. The home page is yours: build it,
+Helpers (agents that build beside you): start them when a check says so (`NOW: … Start 3 helpers`), all in the next step, while you repair the home
+page. The check has written the task of each: give it as it is, with what it must know of this site besides. It says so only where large designs that have
+little in common are still to build, and again until each helper has written its file; elsewhere build alone, a helper only costs its start there. The home page is yours: build it,
 check it, repair it and check it alone again until it passes, each time as soon as its repairs are published, before you go on with another type. From its second check on, build the page type its first line names while it
-runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Make the page file of the first page of each type you give away
-(`page-file.mjs`, all in one call) and give the helper these files, a long one to be read part by part, the block list (`stardust/blocks.md`)
-and the name of the file the line gives it, not the captured pages. It writes that file first, builds and publishes its
-pages, commits, adds one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
+runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Each builds and publishes its pages, commits, writes one line per page
+on what it left open and why into its file (`stardust/replica/helpers/<type>.md`), and ends there. You run the checks, one at a time, for all
 that is published by then, and commit their records. While nothing runs but helpers, wait with
 `run-bg.mjs wait --commit`, one per step: it returns when one of them has committed. Pages that fail go to a new helper, with the check's lines, each
 `failing.jpg`, the page files and the first helper's lines; it asks `page-file.mjs off` for the cause before it changes code, with all its pages in one call.

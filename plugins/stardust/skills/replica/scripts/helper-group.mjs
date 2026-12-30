@@ -41,10 +41,31 @@ export function whoBuilds(told, rows, built, hasLog) {
   const [mine = [], ...rest] = groups.filter((g) => !hasLog(g) && g.some((t) => by.has(t) && !by.get(t).some((s) => built.includes(s))));
   const busy = groups.filter((g) => hasLog(g) && !pages(g).every((s) => built.includes(s))).length; const free = Math.max(0, HELPERS - busy); return { mine, ask: rest.slice(0, free), later: rest.slice(free) };
 }
+const pagesOf = (g, rows) => { const by = slugsByType(rows); return g.flatMap((t) => by.get(t) || []); };
+const named = (g, rows) => { const n = pagesOf(g, rows).length; return `${g.join(', ')} (${n} page${n > 1 ? 's' : ''}${g.length > 1 ? ', built from the same blocks' : ''})`; };
+/** What a helper is given, whole: written to `<type>.task.md` before the line names it. dir = the scripts of the run, host = where ours is served. Pure. */
+export function taskText(g, rows, { dir, host }) {
+  const slugs = pagesOf(g, rows); const url = new Map((rows || []).map((p) => [p.slug, p.url])); const log = logOf(g); const list = slugs.join(' ');
+  return `# Your task: the page type${g.length > 1 ? 's' : ''} ${g.join(', ')}
+
+You build these pages of a site that moves to AEM Edge Delivery and keeps its design. The main agent works beside you in this same folder: stay in it, no copy, no worktree.
+
+1. Before you read anything else, run this. Until that file is there you count as not begun:
+
+       printf 'helper: %s\\nbegun: %s\\npages: %s\\n' '${g[0]}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '${slugs.join(', ')}' > ${log}
+
+2. Your pages:
+${slugs.map((x) => `   - ${x} ${url.get(x)}`).join('\n')}
+3. Read \`stardust/blocks.md\` and the page file of the first page of each type, \`stardust/replica/page-files/<slug>.md\`, a long one part by part. One that is missing: \`node ${dir}/page-file.mjs ${list}\`. Not the captured pages.
+4. Write your own blocks and documents, one importer for all pages of a type. Shared styles, shared blocks, header and footer belong to the main agent: write into ${log} what you need changed there, and go on.
+5. Commit your own files only, push, publish your documents${host ? ` (\`${host}\`)` : ''}. Then compare once, all pages in one call, repair and publish again: \`node ${dir}/page-file.mjs off ${list} ${host || '<our host>'}\`. You start no check: the main agent runs them.
+6. Add one line for each page to ${log}: what you left open, and why. Then you are done.
+`;
+}
 /** Said when the home page was judged, and at every check while a group has nobody: run-bg.mjs ends its wait at such a line. beside = this check judges the home page again: the main agent's own type is built meanwhile. Pure. */
 export function helperLine({ mine, ask, later }, rows, beside = false) {
-  const by = slugsByType(rows); const name = (g) => { const l = g.flatMap((t) => by.get(t) || []); return `${g.join(', ')} (${l.length} page${l.length > 1 ? 's' : ''}, the first is ${l[0]})`; }; const many = ask.length > 1;
-  return `NOW: the designs still to build have little in common. Start ${many ? `${ask.length} helpers, one each for` : 'a helper for'} ${ask.map((g) => `${name(g)} → ${logOf(g)}`).join('; ')}. The first thing a helper does is write that file, in this folder: what it builds, later what it left open. Until it is there these types are named again at every check${later.length ? `. As soon as one has ended, the next: ${later.map((g) => g.join(', ')).join('; ')}` : ''}. You build ${name(mine)}, after what the home page needs. A helper writes its own blocks and documents; what it needs changed in shared styles, shared blocks, header or footer it asks you for${beside ? `. While this check runs begin with ${mine[0]}: its own blocks and documents only` : ''}`;
+  const many = ask.length > 1;
+  return `NOW: the designs still to build have little in common. Start ${many ? `${ask.length} helpers` : 'a helper'} in your next step, beside the repairs of the home page. ${many ? 'The task of each' : 'Its task'} is written, give it as it is ("Do what <file> says"): ${ask.map((g) => `${logOf(g, 'task.md')} for ${named(g, rows)}`).join('; ')}. A helper counts from the file it writes first${later.length ? `. As soon as one has ended, the next: ${later.map((g) => named(g, rows)).join('; ')}` : ''}. You build ${named(mine, rows)}, after what the home page needs${beside ? `. While this check runs begin with ${mine[0]}: its own blocks and documents only` : ''}`;
 }
-/** With the home page's NEXT line, while a group still has nobody at the end of the check. → a sentence, or ''. Pure. */
-export const helperMissing = ({ ask }) => (ask.length ? `. No helper has begun with ${ask.map((g) => g.join(', ')).join('; ')}: start ${ask.length > 1 ? 'them' : 'it'} first` : '');
+/** In the last line of a check, the one a run reads in any case, while a group still has nobody. → a sentence, or ''. Pure. */
+export const helperMissing = ({ ask }) => (ask.length ? `In the same step start ${ask.length > 1 ? `${ask.length} helpers, one each` : 'a helper'} with "Do what <file> says": ${ask.map((g) => logOf(g, 'task.md')).join(', ')}. None has begun` : '');

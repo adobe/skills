@@ -47,7 +47,7 @@ import { frameLine, readSide, STOOD_STILL } from './page-file.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
-import { hasLog, helpedTypes } from './open-work.mjs';
+import { hasLog, helpedTypes, logOf } from './open-work.mjs';
 import { asWhole, changingText, forget, keep as keepState, poorer, stateText, statesOf, swap } from './other-state.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -1551,7 +1551,7 @@ async function checkNow(o) {
   const whoBuilds = () => (helperTools && existsSync(helperFile) ? helperTools.whoBuilds(readJson(helperFile), typeRows(), documents(), hasLog('.')) : { ask: [] });
   const askHelpers = (beside) => {
     if (helperTools && !existsSync(helperFile)) { const groups = helperTools.helperGroups(typeRows(), documents(), helperTools.readPage); if (groups) { writeJson(helperFile, { groups }); log(o, 'helpers', { groups }); } }
-    const who = whoBuilds(); if (who.ask.length) { console.log(helperTools.helperLine(who, typeRows(), beside)); log(o, 'helpers asked', { mine: who.mine, ask: who.ask }); } return who.ask.length > 0;
+    const who = whoBuilds(); if (who.ask.length) { for (const g of who.ask) { const f = logOf(g, 'task.md'); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, helperTools.taskText(g, typeRows(), { dir: relative(process.cwd(), HERE), host: o.edsHost })); } console.log(helperTools.helperLine(who, typeRows(), beside)); log(o, 'helpers asked', { mine: who.mine, ask: who.ask }); } return who.ask.length > 0;
   };
   const home = o.stage === 'prototype' ? null : pagesOf({ ...o, only: null }, gateAll).pages.find(isHome); const helpersTold = Boolean(home && judged(home.slug)) && askHelpers(again);
   // the home page is judged once more: nobody has to wait for that while a page type has no page yet. Not at its first check, until then nothing else is built. One line, not two
@@ -1863,7 +1863,7 @@ async function checkNow(o) {
   }
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: passing, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
-  const last = next && `${next}${helpersTold ? helperTools.helperMissing(whoBuilds()) : ''}`; if (last && failures.length) console.log(last);
+  const start = helperTools && home && judged(home.slug) ? helperTools.helperMissing(whoBuilds()) : ''; const last = [next, start && `${next ? '' : 'NEXT: '}${start}`].filter(Boolean).join('. '); if (last && failures.length) console.log(last);
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
   if (last) console.log(last);
   return flagged.length || atEnd.length || owing.length || lostOnes.length || aside.length || left.length ? 2 : 0;
