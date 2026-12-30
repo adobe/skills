@@ -9,7 +9,9 @@
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
  *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, one line for all widths, the first
- *          LINES of them (--all: every one). Opens our page once per width. It helps to find a cause; the judge is check-once.mjs
+ *          LINES of them (--all: every one). Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
+ *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
+ *          → the same of several pages in one browser: what is off alike on two or more of them comes first, once, with its pages
  *        node page-file.mjs styles <slug> <part> [--up <n>] [--nth <n>] [--widths …]
  *          → what is set on the elements of one part, and at which width it switches: layout, padding, gaps, borders, shadows, gradients,
  *          transitions, hover, ::before and ::after. <part> = a number, "## n" of the page file, or an element as that file prints it
@@ -267,15 +269,29 @@ export function offAt(live, ours) {
   });
   return { facts, extra, split, pairs: pairs.length };
 }
+const offLine = ({ name, sel, facts }) => (sel ? `${name} (${sel}): ${facts.join('; ')}` : `${facts.join('; ')}: ${name}`);
 /** All widths → { lines, compared }: one line per element, in the order of the page. live, ours = [{ side, textBoxes }] in the same order of widths. Pure. */
 export function offList(live, ours) {
   const units = unite(live.map((x) => x.side)); const unitOf = live.map(() => new Map()); units.forEach((u, n) => { u.n = n; u.at.forEach((e, k) => { if (e) unitOf[k].set(e, u); }); });
   const found = new Map(); const extra = new Map(); const split = new Set(); const compared = []; const at = (m, k, w) => m.set(k, [...(m.get(k) || []), w]);
   live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map() }); const { kinds } = found.get(u); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); } for (const n of r.extra) at(extra, n, w); });
   const every = (ws) => (ws.length === live.length ? '' : ` at ${ws.join(' ')}`);
-  const lines = [...found].sort(([a], [b]) => a.n - b.n).map(([, { e, name, kinds }]) => `${name} (${e.sel}): ${[...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`).join('; ')}`);
-  for (const [n, ws] of extra) lines.push(`only in ours${every(ws)}: ${n}`);
-  return { lines, compared, split: [...split] };
+  const rows = [...found].sort(([a], [b]) => a.n - b.n).map(([, { e, name, kinds }]) => ({ name, sel: e.sel, facts: [...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`) }));
+  for (const [n, ws] of extra) rows.push({ name: n, facts: [`only in ours${every(ws)}`] });
+  return { lines: rows.map(offLine), rows, compared, split: [...split] };
+}
+/**
+ * Several pages, [{ slug, rows }] → { alike: what is off in the same way on two or more of them, one line per finding, the most pages first, pages: [{ slug, rows }] with the rest }.
+ * Counted by the element's name in the source; a missing or additional text is alike only where it is the same text. Pure.
+ */
+export function offAlike(pages) {
+  const by = new Map(); const keyIn = (x, fact) => (x.sel && !/^missing/.test(fact) ? `${x.sel}: ${fact}` : offLine({ ...x, facts: [fact] }));
+  for (const { slug, rows } of pages) for (const x of rows) for (const fact of x.facts) { const k = keyIn(x, fact); if (!by.has(k)) by.set(k, { x, fact, on: new Map() }); const { on } = by.get(k); on.set(slug, [...(on.get(slug) || []), x.name]); }
+  const shared = new Map([...by].filter(([, { on }]) => on.size > 1)); const count = ({ on }) => [...on.values()].flat().length;
+  return {
+    alike: [...shared].sort(([, a], [, b]) => b.on.size - a.on.size || count(b) - count(a)).map(([k, { x, fact, on }]) => `${new Set([...on.values()].flat()).size === 1 ? offLine({ ...x, facts: [fact] }) : `${k}, first at ${x.name}`} · on ${on.size} pages: ${[...on].map(([slug, l]) => `${slug}${l.length > 1 ? ` (${l.length})` : ''}`).join(', ')}`),
+    pages: pages.map(({ slug, rows }) => ({ slug, rows: rows.map((x) => ({ ...x, facts: x.facts.filter((fact) => !shared.has(keyIn(x, fact))) })).filter((x) => x.facts.length) })),
+  };
 }
 
 // ---- files, the browser, the command -----------------------------------------------------------------------------------------
@@ -287,21 +303,29 @@ const load = (slug, widths) => widths.filter((w) => existsSync(captureFile(slug,
 const lineKey = (e) => `${keyOf(e)}|${e.attrs.href || ''}|${file(sourceOf(e))}`;
 const OTHERS = 3; // pages whose header and footer are read to know what is shared
 
-async function ourSides(url, widths) {
+const TABS = 5; // pages open at once in the one browser: the widths of a page
+/** Our pages as the source was read: asks = [{ url, widths }]; as soon as all widths of one are there, got(its number, sides or an Error) is called, so that no page is kept longer. */
+async function ourSides(asks, got) {
   const tool = (f) => import([`../../diff/scripts/${f}`, `../diff/${f}`].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
   const [{ openBrowser, openPage, visit }, { clipInventoryInPage, inPage, morePrelude }, { snapshotTableInPage }] = [await tool('measure-live.mjs'), await tool('clip-probe.mjs'), await tool('live-snapshot-capture.mjs')];
-  const browser = await openBrowser(); const out = [];
+  const browser = await openBrowser();
+  const read = async (url, width) => {
+    const { ctx, page } = await openPage(browser, { width, stateUrl: url });
+    try {
+      const v = await visit(page, url, { httpError: 'measure', dismiss: false, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
+      const t = await page.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
+      return { side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes };
+    } finally { await ctx.close(); }
+  };
+  const jobs = asks.flatMap(({ widths }, n) => widths.map((w, k) => ({ n, k, w }))); const sides = asks.map(({ widths }) => ({ left: widths.length, at: [] }));
   try {
-    for (const width of widths) {
-      const { ctx, page } = await openPage(browser, { width, stateUrl: url });
-      try {
-        const v = await visit(page, url, { httpError: 'measure', dismiss: false, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
-        const t = await page.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
-        out.push({ side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes });
-      } finally { await ctx.close(); }
-    }
+    await Promise.all(Array.from({ length: TABS }, async () => {
+      while (jobs.length) {
+        const { n, k, w } = jobs.shift(); const s = sides[n]; try { if (!s.error) s.at[k] = await read(asks[n].url, w); } catch (e) { s.error = e; }
+        s.left -= 1; if (!s.left) { got(n, s.error || s.at); s.at = null; }
+      }
+    }));
   } finally { await browser.close(); }
-  return out;
 }
 
 /** The CSS of a saved page in its order: its <style> tags and the linked sheets that are saved → { sheets, missing: [address], scripted }. */
@@ -373,11 +397,19 @@ async function main(argv) {
   for (let i = 0; i < argv.length; i += 1) { const a = argv[i]; if (a === '--all') continue; if (a === '--widths') { i += 1; widths = String(argv[i] || '').split(',').map(Number); if (!widths.every((w) => w > 0)) return usage('--widths needs px values, 360,1440'); } else if (a === '--up' || a === '--nth') { i += 1; const n = Number(argv[i]); if (!Number.isInteger(n) || n < 1) return usage(`${a} needs a whole number`); way[a.slice(2)] = n; } else if (a.startsWith('--')) return usage(`unknown flag ${a}`); else names.push(a); }
   const have = frozen(widths);
   if (names[0] === 'off') {
-    const [, slug, url] = names; if (!slug || !/^https?:/.test(url || '') || names.length > 3) return usage('off needs <slug> <url of our page>'); const snaps = load(slug, widths); if (!snaps.length) { console.error(`page-file: ${slug} is not frozen (${GATES}/all-<width>/${slug})`); return 2; }
-    const live = snaps.map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes })); const { lines, compared, split } = offList(live, await ourSides(url, snaps.map((s) => s.width)));
-    console.log(`${slug}: ${lines.length ? `${lines.length} texts and pictures are off` : 'nothing is off'}; compared ${snaps.map((s, k) => `${compared[k]} at ${s.width}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''} Not compared: colours of boxes, borders, background pictures.`);
-    if (lines.length) console.log(`"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.\n${(all ? lines : lines.slice(0, LINES)).map((l) => `- ${l}`).join('\n')}`);
-    if (!all && lines.length > LINES) console.log(`… and ${lines.length - LINES} more: --all`); return lines.length ? 2 : 0;
+    const slugs = names.slice(1, -1); const to = names.length > 2 ? names.at(-1) : ''; if (!slugs.length || !/^https?:/.test(to)) return usage('off needs <slug> <url of our page>, or several slugs and our host'); const several = slugs.length > 1; if (several && new URL(to).pathname !== '/') return usage(`off of several pages needs our host alone, not ${to}: each page's path is the source's`);
+    const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
+    const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); const results = [];
+    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const live = load(slugs[n], asks[n].widths).map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
+    const { alike, pages } = several ? offAlike(results) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} more: --all`); }; const off = results.some((x) => x.rows.length);
+    if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
+    if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
+    for (const [n, x] of results.entries()) {
+      if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const own = pages[n].rows.map(offLine); const { lines, compared, split } = x;
+      console.log(`${x.slug}: ${lines.length ? `${lines.length} texts and pictures are off${own.length < lines.length ? `, ${lines.length - own.length} of them only as said above` : ''}` : 'nothing is off'}; compared ${asks[n].widths.map((w, k) => `${compared[k]} at ${w}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''}${several ? '' : ' Not compared: colours of boxes, borders, background pictures.'}`);
+      if (own.length) console.log(`${several ? '' : `${legend}\n`}${cutAt(own).map((l) => `- ${l}`).join('\n')}`); more(own);
+    }
+    return results.some((x) => x.error) ? 1 : off ? 2 : 0;
   }
   if (names[0] === 'styles' && names.length !== 3) return usage('styles needs <slug> <part>'); const part = names[0] === 'styles' ? names.pop() : null; if (part !== null) names.shift(); else if (way.up || way.nth > 1) return usage('--up and --nth go with styles');
   const missing = names.filter((n) => !have.includes(n)); if (missing.length || !have.length) { console.error(`page-file: not frozen: ${missing.join(', ') || 'no page at all'} (${GATES}/all-<width>/<slug>, made by check-once.mjs freeze)`); return 2; }

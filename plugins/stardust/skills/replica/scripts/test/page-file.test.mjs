@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { clipInventoryInPage, inPage, morePrelude } from '../../../diff/scripts/clip-probe.mjs';
 import { snapshotTableInPage } from '../../../diff/scripts/live-snapshot-capture.mjs';
 import { newContext, newPage, openBrowser } from '../../../stardust/scripts/browser.mjs';
-import { align, split } from '../page-file.mjs';
+import { align, offAlike, split } from '../page-file.mjs';
 
 try { await import('playwright'); } catch { console.log('skip  page-file (playwright not importable from the scripts dir)'); process.exit(0); }
 const SCRIPT = fileURLToPath(new URL('../page-file.mjs', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'page-file-'));
@@ -68,6 +68,18 @@ await check('a page built otherwise that looks the same is not off', async () =>
 await check('a move is said once, where it starts; another colour, a missing and an extra text are named, one line for all widths', async () => {
   const r = await run('off', 'bread', `${host}/ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- '));
   assert.equal(l.filter((x) => /\+12 px/.test(x)).length, 1, r.out); assert.match(l[0], /"Bread is baked daily in our oven, by hand\." \(p#text\): down from here on \+12 px; colour of "baked daily" #0000aa, source #aa0000$/); assert.ok(l.some((x) => /last words.*: missing$/.test(x)), r.out); assert.ok(l.some((x) => x === '- only in ours: "Words nobody wrote"'), r.out);
+});
+await check('several pages in one call: what is off alike comes once with its pages, the rest under its page; a page that answers no is said, the others are compared', async () => {
+  PAGES['/cake'] = page({ more: '#card strong{color:#00a}h1{letter-spacing:2px;font-weight:400}', own: 'Cake week' }); const was = PAGES['/bread']; PAGES['/bread'] = page({ more: '#card strong{color:#00a}#card{margin-top:42px}' });
+  try {
+    const r = await run('off', 'bread', 'cake', host); assert.equal(r.code, 2, r.out); const [head, ...pages] = r.out.split(/\n(?=bread: |cake: )/); assert.equal(pages.length, 2, r.out);
+    assert.match(head, /Off alike on several pages: 1\..*\n- "Bread is baked daily in our oven, by hand\." \(p#text\): colour of "baked daily" #0000aa, source #aa0000 · on 2 pages: bread, cake$/m); assert.match(r.out, /^- .*\(p#text\): down from here on \+12 px$/m); assert.match(r.out, /^- "A page about bread" \(h1\): .*weight 400, source 700/m); assert.equal(r.out.split('#0000aa').length, 2, r.out);
+    delete PAGES['/cake']; const no = await run('off', 'bread', 'cake', host); assert.equal(no.code, 1, no.out); assert.match(no.out, /cake: NOT compared: .* answered 404/); assert.match(no.out, /bread: \d+ texts/);
+  } finally { PAGES['/bread'] = was; PAGES['/cake'] = page({ own: 'Cake week' }); }
+});
+await check('alike: the same finding on elements of one name counts on every page, a missing text only where it is the same one', () => {
+  const x = (name, sel, ...facts) => ({ name, sel, facts }); const size = 'size 17/27, source 18/28'; const a = { slug: 'a', rows: [x('"One"', 'p.intro', size, 'down +5 px'), x('"Two"', 'p.intro', size), x('"Gone"', 'p', 'missing'), x('"Logo"', 'a', 'down +2 px'), x('"New"', undefined, 'only in ours')] }; const b = { slug: 'b', rows: [x('"Three"', 'p.intro', size), x('"Lost"', 'p', 'missing'), x('"Logo"', 'a', 'down +2 px'), x('"New"', undefined, 'only in ours')] };
+  const r = offAlike([a, b]); assert.deepEqual(r.alike, [`p.intro: ${size}, first at "One" · on 2 pages: a (2), b`, '"Logo" (a): down +2 px · on 2 pages: a, b', 'only in ours: "New" · on 2 pages: a, b']); assert.deepEqual(r.pages, [{ slug: 'a', rows: [x('"One"', 'p.intro', 'down +5 px'), x('"Gone"', 'p', 'missing')] }, { slug: 'b', rows: [x('"Lost"', 'p', 'missing')] }]); assert.deepEqual(offAlike([a]).alike, []);
 });
 await check('a long page comes in parts, named with their lines at the head; a record from before slides without a box were known says the same', async () => {
   /* eslint-disable no-bitwise */ const from = join(dir, 'stardust/replica/gates/all-1440/bread/live-snapshot.json'); const s = JSON.parse(readFileSync(from, 'utf8')); const n = s.elements.rows.findIndex((r) => r[4] === 0 && r[6] === 0 && r[8] & 1); assert.ok(n > 0); s.elements.rows[n][8] |= 2; s.elements.rows[n + 1][8] |= 4; writeFileSync(from, JSON.stringify(s)); await run('bread'); assert.match(line(file('bread'), 'without a box'), /\| 0,[\d.]+,1440,24$/);
