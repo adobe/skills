@@ -527,6 +527,19 @@ export function verdict(prev, page) {
   const changed = !(prev && prev.inputs && prev.inputs === page.inputs); if (was && !changed && was.is === now.is && String(was.reasons) === String(now.reasons)) return null; const l = now.reasons;
   return { slug: page.slug, is: now.is, was: was && was.is, changed, round: roundsOf(page), pct: Object.fromEntries(Object.entries(page.widths).map(([w, r]) => [w, r.pct ?? null])), ...(l.length ? { why: l.slice(0, 12).map((x) => x.slice(0, 200)), ...(l.length > 12 ? { more: l.length - 12 } : {}) } : {}) };
 }
+/**
+ * Which reasons of a page two repairs have not moved: the same words in its last three verdicts, each of its numbers within a tenth, and the page changed before the second and before the third.
+ * verdicts = those of one page in their order (verdict, from log.jsonl). → [reason of now]. Pure.
+ */
+export function unmoved(verdicts) {
+  const [a, b, c] = verdicts.slice(-3); if (!c || !b.changed || !c.changed) return []; const NUMBER = /\d+(?:\.\d+)?/g; const plain = (t) => t.replace(NUMBER, '#'); const near = (x, y) => Math.abs(x - y) <= Math.max(0.05, Math.abs(y) * 0.1);
+  const has = (v, t) => (v.why || []).some((x) => plain(x) === plain(t) && [...x.matchAll(NUMBER)].every((n, i) => near(Number(n[0]), Number(t.match(NUMBER)[i])))); return (c.why || []).filter((t) => has(a, t) && has(b, t));
+}
+/** For the failed pages, one line each: whose fault it is comes first, then the next repair. It ends nothing and passes nothing. rows = [{ slug }], lines = log.jsonl. Pure. */
+export function unmovedLines(rows, lines) {
+  const by = new Map(); for (const t of lines) if (t.includes('"step":"verdict"')) { try { const v = JSON.parse(t); by.set(v.slug, [...(by.get(v.slug) || []), v]); } catch { /* a torn line */ } }
+  return rows.flatMap(({ slug }) => { const l = unmoved(by.get(slug) || []); return l.length ? [`${slug}: two repairs have not moved ${l.length > 1 ? `these ${l.length}` : 'this'}: ${l.slice(0, 3).map((t) => `"${t.slice(0, 140)}"`).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}. Before the next repair find out whose fault it is: look at the place on the live page and on ours by hand, once. The page stays failed`] : []; });
+}
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -1887,6 +1900,7 @@ async function checkNow(o) {
   if (o.stage !== 'prototype') for (const l of finalLines(pages.map((r) => ({ slug: r.slug, pass: r.pass, now: fresh.has(r.slug), page: readJson(pageFile(r.slug)) })))) console.log(l);
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
+  if (flagged.length && existsSync(join(out, 'log.jsonl'))) unmovedLines(flagged, readFileSync(join(out, 'log.jsonl'), 'utf8').split('\n')).slice(0, 10).forEach((l) => console.log(l));
   const told = o.detail ? pickDetails(flagged, o.detailMax) : []; for (const d of told) console.log(sayPlaces(o, places.find((v) => v.slug === d.slug && v.width === d.width)));
   if (told.length) console.log(`  where that and the reasons above do not explain a page: check-once.mjs detail ${told[0].slug} --width ${told[0].width} (this one; about a minute each) lists what is missing, too much or elsewhere, part by part`);
   for (const r of lostOnes) console.log(`${r.slug} — ${r.reasons.join('; ')}. The same command again takes it once more`);
