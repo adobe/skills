@@ -311,6 +311,31 @@ export const gateFailureIsCaptureErrorOnly = (error) => {
   return parts.length > 0 && parts.every((p) => /pixel error|missing capture|reference-unstable/i.test(p));
 };
 
+/** The gate width of a table: its `_provenance.breakpoint`, else the `all-<w>` in its path; null when neither names one. */
+export const gateWidth = (file, breakpoint = null) => String(breakpoint || (/(?:^|\/)all-(\d+)/.exec(file || '') || [])[1] || '') || null;
+
+/**
+ * The records of a page's `delivery.gate`, by width. A record from before `widths` held the last table only: it counts
+ * for the width in its `table` path, and a failure that names only capture errors was no verdict.
+ */
+export function gateWidthsOf(gate) {
+  if (!gate || gate.widths) return { ...(gate && gate.widths) };
+  const width = gateWidth(gate.table);
+  const noVerdict = gate.pass === false && gateFailureIsCaptureErrorOnly(`gate: ${(gate.reasons || []).join('; ')}`);
+  return width ? { [width]: { ...gate, pass: noVerdict ? null : gate.pass } } : {};
+}
+
+/** One answer over the recorded widths: false when one fails, null when one has no verdict, else true. */
+export function gateOverWidths(widths) {
+  const all = Object.entries(widths);
+  const failing = all.filter(([, g]) => g.pass === false);
+  return {
+    pass: failing.length ? false : all.every(([, g]) => g.pass) || null,
+    reasons: failing.map(([w, g]) => `${w}: ${(g.reasons || []).join('; ') || 'FAIL'}`),
+    widths,
+  };
+}
+
 /** Tag a detected finding as mirroring the source (`why` names the shared condition). */
 export function markSourceParity(finding, why) {
   return {

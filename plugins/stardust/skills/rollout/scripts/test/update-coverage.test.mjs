@@ -248,7 +248,7 @@ await check('a gate uses the exact slug when old paths differ only by case', asy
     { slug: 'page-1', path: '/news', pass: false, reasons: ['clipped'] },
     { slug: 'unknown', path: '/News', pass: true },
   ];
-  writeFileSync(table, JSON.stringify({ rows }));
+  writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows }));
   const r = await run(['--gate', table], proj);
   assert.equal(r.code, 0, r.err);
   const [first, second] = readPages(out);
@@ -283,7 +283,7 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   const { proj, out } = fixture();
   for (const r of await Promise.all([run(['page-0', '--status', 'verified'], proj), run(['page-1', '--status', 'deployed'], proj), run(['page-2', '--status', 'failed', '--error', 'gate: clipped 3'], proj), run(['page-3', '--status', 'verified'], proj), run(['page-4', '--status', 'verified'], proj)])) assert.equal(r.code, 0, r.err);
   const table = join(proj, 'summary.json');
-  writeFileSync(table, JSON.stringify({ rows: [
+  writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows: [
     { slug: 'page-0', pct: 6.7, heightDelta: 69, clipped: 379, content: { missing: 0, hidden: 284 }, pass: false, reasons: ['clipped 379', 'content MISSING 0 / HIDDEN 284'] },
     { slug: 'page-1', pct: 1.2, heightDelta: 0, clipped: 0, content: { missing: 0, hidden: 0 }, pass: true, reasons: [] },
     { slug: 'page-2', pct: 2.0, heightDelta: 1, clipped: 0, content: null, pass: true, reasons: [] },
@@ -294,10 +294,10 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   const r = await run(['--gate', table], proj);
   assert.equal(r.code, 0, r.err); assert.match(r.out, /5 of 6 rows matched, 3 status flip\(s\)/);
   const by = Object.fromEntries(JSON.parse(readFileSync(join(out, 'coverage', 'pages.json'), 'utf8')).pages.map((p) => [p.slug, p.delivery]));
-  assert.equal(by['page-0'].status, 'failed'); assert.equal(by['page-0'].error, 'gate: clipped 379; content MISSING 0 / HIDDEN 284'); assert.equal(by['page-0'].gate.pass, false); assert.equal(by['page-0'].gate.clipped, 379);
+  assert.equal(by['page-0'].status, 'failed'); assert.equal(by['page-0'].error, 'gate: 1440: clipped 379; content MISSING 0 / HIDDEN 284'); assert.equal(by['page-0'].gate.pass, false); assert.equal(by['page-0'].gate.widths[1440].clipped, 379);
   assert.equal(by['page-1'].status, 'deployed'); assert.equal(by['page-1'].gate.pass, true);
   assert.equal(by['page-2'].status, 'deployed', 'a gate failure that now passes goes back to deployed'); assert.equal(by['page-2'].error, null);
-  assert.equal(by['page-3'].status, 'verified', 'a documented override keeps the page'); assert.equal(by['page-3'].gate.override, 'PASS (source capture)');
+  assert.equal(by['page-3'].status, 'verified', 'a documented override keeps the page'); assert.equal(by['page-3'].gate.widths[1440].override, 'PASS (source capture)');
   assert.equal(by['page-4'].status, 'failed', 'an override gate-all did not accept (passWithOverride false) does not deliver the page'); assert.equal(by['page-4'].gate.pass, false);
   const bad = await run(['--gate', join(out, 'rollout.json')], proj);
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
@@ -314,14 +314,14 @@ await check('--gate: a row whose pixel step errored (error, no percentage) is no
   ])) assert.equal(r.code, 0, r.err);
   const table = join(proj, 'summary.json');
   const errored = (slug, error = 'missing capture') => ({ slug, pct: null, heightDelta: null, pass: false, error, reasons: [`pixel error: ${error}`] });
-  writeFileSync(table, JSON.stringify({ rows: [
+  writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows: [
     errored('page-0'), errored('page-1'), errored('page-2'), errored('page-3'),
     { ...errored('page-4'), override: { verdict: 'PASS (source capture)', reason: 'origin unreachable' }, passWithOverride: true },
   ] }));
   const r = await run(['--gate', table], proj);
   assert.equal(r.code, 0, r.err); assert.match(r.out, /5 of 5 rows matched, 1 status flip\(s\)/);
   const by = Object.fromEntries(JSON.parse(readFileSync(join(out, 'coverage', 'pages.json'), 'utf8')).pages.map((p) => [p.slug, p.delivery]));
-  assert.equal(by['page-0'].status, 'deployed', 'an errored capture never fails a deployed page'); assert.equal(by['page-0'].gate.pass, null); assert.equal(by['page-0'].gate.error, 'missing capture');
+  assert.equal(by['page-0'].status, 'deployed', 'an errored capture never fails a deployed page'); assert.equal(by['page-0'].gate.pass, null); assert.equal(by['page-0'].gate.widths[1440].error, 'missing capture');
   assert.equal(by['page-1'].status, 'verified', 'nor a verified one');
   assert.equal(by['page-2'].status, 'deployed', 'a failure only capture errors recorded is lifted'); assert.equal(by['page-2'].error, null);
   assert.equal(by['page-3'].status, 'failed', 'a measured failure stays until a passing row'); assert.equal(by['page-3'].error, 'gate: clipped 3');
@@ -332,39 +332,39 @@ await check('--gate: a capture error beside a measured failure (clip / content /
   const { proj, out } = fixture();
   for (const r of await Promise.all([run(['page-0', '--status', 'verified'], proj), run(['page-1', '--status', 'verified'], proj), run(['page-2', '--status', 'verified'], proj)])) assert.equal(r.code, 0, r.err);
   const first = join(proj, 'first.json'); const later = join(proj, 'later.json');
-  writeFileSync(first, JSON.stringify({ rows: [
+  writeFileSync(first, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows: [
     { slug: 'page-0', pct: null, pass: false, error: 'missing capture', failing: ['capture', 'clip'], clipPass: false, clipped: 3, reasons: ['pixel error: missing capture', 'clipped 3'] },
     { slug: 'page-1', pct: null, pass: false, error: 'missing capture', clipPass: true, contentPass: false, reasons: ['pixel error: missing capture', 'content MISSING 1 / HIDDEN 0'] },
     { slug: 'page-2', pct: 4.2, heightDelta: 0, clipped: 2, pass: false, failing: ['clip'], clipPass: false, reasons: ['clipped 2'] },
   ] }));
   const r1 = await run(['--gate', first], proj); assert.equal(r1.code, 0, r1.err);
-  writeFileSync(later, JSON.stringify({ rows: [{ slug: 'page-2', pct: null, pass: false, error: 'missing capture', failing: ['capture'], reasons: ['pixel error: missing capture'] }] }));
+  writeFileSync(later, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows: [{ slug: 'page-2', pct: null, pass: false, error: 'missing capture', failing: ['capture'], reasons: ['pixel error: missing capture'] }] }));
   const r2 = await run(['--gate', later], proj); assert.equal(r2.code, 0, r2.err);
   const by = Object.fromEntries(JSON.parse(readFileSync(join(out, 'coverage', 'pages.json'), 'utf8')).pages.map((p) => [p.slug, p.delivery]));
   assert.equal(by['page-0'].status, 'failed', 'failing lists clip beside the capture error'); assert.equal(by['page-0'].gate.pass, false);
   assert.equal(by['page-1'].status, 'failed', 'no failing list: contentPass false still counts'); assert.equal(by['page-1'].gate.pass, false);
-  assert.equal(by['page-2'].status, 'failed'); assert.equal(by['page-2'].error, 'gate: clipped 2');
-  assert.equal(by['page-2'].gate.pass, false, 'the measured verdict survives a later errored row'); assert.equal(by['page-2'].gate.pct, 4.2);
-  assert.deepEqual(by['page-2'].gate.reasons, ['clipped 2']); assert.equal(by['page-2'].gate.error, 'missing capture'); assert.equal(by['page-2'].gate.table, later);
+  assert.equal(by['page-2'].status, 'failed'); assert.equal(by['page-2'].error, 'gate: 1440: clipped 2');
+  assert.equal(by['page-2'].gate.pass, false, 'the measured verdict survives a later errored row'); assert.equal(by['page-2'].gate.widths[1440].pct, 4.2);
+  assert.deepEqual(by['page-2'].gate.reasons, ['1440: clipped 2']); assert.equal(by['page-2'].gate.widths[1440].error, 'missing capture'); assert.equal(by['page-2'].gate.widths[1440].table, later);
 });
 
 await check('--gate: a gate record an errored row left before this rule (pass false, capture-only reasons) is replaced, not kept — the page recovers to deployed with gate.pass null', async () => {
   const { proj, out } = fixture();
   const pagesFile = join(out, 'coverage', 'pages.json');
   const doc = JSON.parse(readFileSync(pagesFile, 'utf8'));
-  const stale = { pass: false, pct: null, heightDelta: null, clipped: null, content: null, reasons: ['pixel error: missing capture'], override: null, table: 'old.json', at: '2026-01-01T00:00:00Z' };
+  const stale = { pass: false, pct: null, heightDelta: null, clipped: null, content: null, reasons: ['pixel error: missing capture'], override: null, table: 'stardust/replica/gates/all-1440/summary.json', at: '2026-01-01T00:00:00Z' };
   doc.pages[0].delivery = { status: 'failed', deployedUrl: 'https://eds.example/page-0', error: 'gate: pixel error: missing capture', gate: stale };
   doc.pages[1].delivery = { status: 'failed', deployedUrl: 'https://eds.example/page-1', error: 'gate: clipped 3', gate: { ...stale, reasons: ['clipped 3'], pct: 2 } };
   writeFileSync(pagesFile, JSON.stringify(doc, null, 2));
   const table = join(proj, 'summary.json');
   const errored = (slug) => ({ slug, pct: null, pass: false, error: 'missing capture', failing: ['capture'], reasons: ['pixel error: missing capture'] });
-  writeFileSync(table, JSON.stringify({ rows: [errored('page-0'), errored('page-1')] }));
+  writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: 1440 }, rows: [errored('page-0'), errored('page-1')] }));
   const r = await run(['--gate', table], proj);
   assert.equal(r.code, 0, r.err);
   const by = Object.fromEntries(JSON.parse(readFileSync(pagesFile, 'utf8')).pages.map((p) => [p.slug, p.delivery]));
   assert.equal(by['page-0'].status, 'deployed'); assert.equal(by['page-0'].error, null);
-  assert.equal(by['page-0'].gate.pass, null, 'the stale capture-only false is not a measured verdict'); assert.equal(by['page-0'].gate.error, 'missing capture');
-  assert.equal(by['page-1'].status, 'failed', 'a measured failure recorded earlier stays'); assert.equal(by['page-1'].gate.pass, false); assert.deepEqual(by['page-1'].gate.reasons, ['clipped 3']);
+  assert.equal(by['page-0'].gate.pass, null, 'the stale capture-only false is not a measured verdict'); assert.equal(by['page-0'].gate.widths[1440].error, 'missing capture');
+  assert.equal(by['page-1'].status, 'failed', 'a measured failure recorded earlier stays'); assert.equal(by['page-1'].gate.pass, false); assert.deepEqual(by['page-1'].gate.reasons, ['1440: clipped 3']);
 });
 
 await check('--gate --pin (first page first): a passing row matched by PATH (the inventory slug differs) is pinned and moved to deployed with the table\'s eds URL; a failing one is not pinned; --status stale unpins', async () => {
@@ -378,7 +378,7 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   doc.pages[3].path = '/news/story';
   writeFileSync(pj, JSON.stringify(doc));
   const table = join(proj, 'summary.json');
-  writeFileSync(table, JSON.stringify({ _provenance: { eds: 'https://main--site--org.aem.live' }, rows: [
+  writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: 1440, eds: 'https://main--site--org.aem.live' }, rows: [
     { slug: 'index', path: '/', pct: 2.1, heightDelta: 4, clipped: 0, pass: true, reasons: [] },
     { slug: 'about-us', path: '/About', pct: 22, heightDelta: 0, clipped: 0,
       pass: false, reasons: ['pixel 22% > 10%'] },
@@ -397,6 +397,114 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   const u = await run(['page-2', '--status', 'stale'], proj); assert.equal(u.code, 0, u.err);
   assert.equal(by()['page-2'].pinned, undefined, 'asking for re-delivery unpins');
   const plain = await run(['--gate', table], proj); assert.equal(plain.code, 0); assert.doesNotMatch(plain.out, /pinned/, 'without --pin nothing is pinned');
+});
+
+// One page and its gate tables, one per width: `gate(w, row)` writes <proj>/gates/all-<w>/summary.json and records it.
+const VERIFY = join(HERE, '..', 'verify.mjs');
+const FAIL = { pass: false, pct: 20, reasons: ['pixel 20%'] };
+const PASS = { pass: true, pct: 3, reasons: [] };
+const NO_CAPTURE = { pass: false, pct: null, error: 'missing capture', failing: ['capture'], reasons: ['pixel error: missing capture'] };
+const onePage = (delivery = { status: 'deployed' }) => {
+  const { proj, out } = fixture();
+  const pagesFile = join(out, 'coverage', 'pages.json');
+  writeFileSync(pagesFile, JSON.stringify({ pages: [{ slug: 'a', path: '/a', delivery }] }));
+  const read = () => JSON.parse(readFileSync(pagesFile, 'utf8')).pages[0].delivery;
+  const gate = async (w, row, args = []) => {
+    const table = join(proj, 'gates', `all-${w}`, 'summary.json');
+    mkdirSync(dirname(table), { recursive: true });
+    writeFileSync(table, JSON.stringify({ _provenance: { breakpoint: w }, rows: [{ slug: 'a', path: '/a', ...row }] }));
+    const r = await run(['--gate', table, ...args], proj);
+    assert.equal(r.code, 0, r.err);
+    return read();
+  };
+  const verify = async () => {
+    const site = join(proj, 'site'); mkdirSync(site, { recursive: true }); writeFileSync(join(site, 'a.html'), '<h1>A</h1>');
+    await runScript(VERIFY, ['--root', site, '--all'], proj);
+    return read();
+  };
+  return { proj, read, gate, verify };
+};
+
+await check('--gate, issue #967: a 360 pass after a 1440 failure leaves the page failed, and verify does not verify it', async () => {
+  const { proj, read, verify } = onePage();
+  for (const [w, row] of [[1440, FAIL], [360, PASS]]) {
+    const table = join(proj, `all-${w}.json`); // the issue's own tables: no _provenance, the width in the name
+    writeFileSync(table, JSON.stringify({ rows: [{ slug: 'a', path: '/a', ...row }] }));
+    const r = await run(['--gate', table], proj); assert.equal(r.code, 0, r.err);
+  }
+  assert.equal(read().status, 'failed'); assert.equal(read().gate.pass, false); assert.equal(read().error, 'gate: 1440: pixel 20%');
+  assert.equal(read().gate.widths[360].pass, true); assert.equal(read().gate.widths[1440].pct, 20);
+  assert.equal((await verify()).status, 'failed');
+});
+
+await check('--gate: a page that failed at one width recovers when that width passes', async () => {
+  const { gate, verify } = onePage();
+  await gate(1440, FAIL); await gate(360, PASS);
+  const d = await gate(1440, PASS);
+  assert.equal(d.status, 'deployed'); assert.equal(d.error, null); assert.equal(d.gate.pass, true); assert.deepEqual(d.gate.reasons, []);
+  assert.equal((await verify()).status, 'verified');
+});
+
+await check('--gate: with two failing widths the error names both, and one fix leaves the other', async () => {
+  const { gate } = onePage({ status: 'verified' });
+  await gate(1440, FAIL);
+  assert.equal((await gate(360, { ...FAIL, reasons: ['clipped 2'] })).error, 'gate: 360: clipped 2; 1440: pixel 20%');
+  const d = await gate(1440, PASS);
+  assert.equal(d.status, 'failed'); assert.equal(d.error, 'gate: 360: clipped 2');
+  assert.equal((await gate(360, PASS)).status, 'deployed');
+});
+
+await check('--gate: a page measured at one width only is judged by that width', async () => {
+  const { gate, verify } = onePage();
+  assert.equal((await gate(1440, PASS)).gate.pass, true);
+  assert.equal((await verify()).status, 'verified');
+});
+
+await check('--gate: a capture error at one width neither passes nor fails the page, and never hides a failure at another', async () => {
+  const passed = onePage();
+  await passed.gate(1440, PASS);
+  const d = await passed.gate(360, NO_CAPTURE);
+  assert.equal(d.status, 'deployed'); assert.equal(d.gate.pass, null); assert.equal(d.gate.widths[1440].pass, true);
+  assert.equal((await passed.verify()).status, 'verified', 'no verdict is no failure, as before');
+  const failing = onePage();
+  await failing.gate(1440, FAIL);
+  assert.equal((await failing.gate(360, NO_CAPTURE)).status, 'failed');
+});
+
+await check('--gate: a record from before `widths` counts for the width in its table path', async () => {
+  const old = { pass: false, pct: 20, heightDelta: 0, clipped: 0, content: null, reasons: ['pixel 20%'], override: null, table: 'stardust/replica/gates/all-1440/summary.json', at: '2026-01-01T00:00:00Z' };
+  const { gate } = onePage({ status: 'failed', error: 'gate: pixel 20%', gate: old });
+  const d = await gate(360, PASS);
+  assert.equal(d.status, 'failed'); assert.equal(d.error, 'gate: 1440: pixel 20%'); assert.deepEqual(d.gate.widths[1440], old);
+  assert.equal((await gate(1440, PASS)).status, 'deployed');
+  const passed = onePage({ status: 'verified', gate: { ...old, pass: true, reasons: [] } });
+  assert.equal((await passed.verify()).status, 'verified', 'an old pass still verifies');
+  assert.equal((await passed.gate(360, FAIL)).status, 'failed');
+});
+
+await check('--gate --pin: a width that passes does not pin a page that fails at another; a capture error there does not hold it', async () => {
+  const { gate } = onePage({ status: 'pending' });
+  await gate(360, FAIL, ['--pin']);
+  const held = await gate(1440, PASS, ['--pin']);
+  assert.equal(held.status, 'pending'); assert.equal(held.pinned, undefined);
+  const d = await gate(360, PASS, ['--pin']);
+  assert.equal(d.status, 'deployed'); assert.equal(d.pinned.by, 'first-page');
+  const errored = onePage({ status: 'pending' });
+  await errored.gate(360, NO_CAPTURE, ['--pin']);
+  assert.equal((await errored.gate(1440, PASS, ['--pin'])).pinned.by, 'first-page');
+});
+
+await check('--gate refuses a --wide report and a table that names no width, says how to fix the second, and writes nothing', async () => {
+  const { proj, read } = onePage();
+  const table = join(proj, 'summary.json');
+  const write = (_provenance) => writeFileSync(table, JSON.stringify({ _provenance, rows: [{ slug: 'a', ...FAIL }] }));
+  write({ breakpoint: 2560, wide: true });
+  const wide = await run(['--gate', table], proj);
+  assert.equal(wide.code, 1); assert.match(wide.err, /--wide report/);
+  write(undefined);
+  const bare = await run(['--gate', table], proj);
+  assert.equal(bare.code, 1); assert.match(bare.err, /names no gate width.*"_provenance": \{ "breakpoint": <px> \}/);
+  assert.deepEqual(read(), { status: 'deployed' });
 });
 
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');
