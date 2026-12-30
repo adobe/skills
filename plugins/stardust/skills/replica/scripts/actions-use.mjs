@@ -72,9 +72,9 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
- * suffice for is used in as much time again, a slider's dots first. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
+ * suffice for is used in as much time again, a slider's dots first. leavers = [{ way, to }], controls that are known to leave the page by a script: they are used last, as a language is. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, leavers = [], alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
@@ -280,7 +280,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     return true;
   };
   // a language is chosen after everything else, and the first one that leaves the page tells for the others. Of a calendar two days are used that can be chosen, and none in what a day has opened: there it is the same calendar
-  const leaves = []; const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
+  const leaves = []; const leaver = (c, path = []) => (c.href || c.off ? null : leavers.find((x) => x.way === wayOf(path, c)) || null); const DAYS_USED = 2; const dayOver = (c, days, taken) => days.has(c) && !c.off && (taken.n += 1) > DAYS_USED;
   /** Is nothing left of what the first control of this path had opened? */
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
@@ -306,7 +306,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
       out.push(c); c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c); if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
-      if (!c.unused && isTongue(c)) { c.unused = LATER; leaves.push({ c, path, use: () => useIn(c) }); continue; }
+      if (!c.unused && (isTongue(c) || leaver(c, path))) { c.unused = LATER; leaves.push({ c, path, known: leaver(c, path), use: () => useIn(c) }); continue; }
       if (!c.unused && mouse && c.kind === 'plain' && leads.has(c.among)) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; }
       if (!c.unused) await useIn(c);
     }
@@ -317,7 +317,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const unsure = []; const tried = []; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
   const useOne = async (c, atEnd = false) => {
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return;
-    if (!atEnd && isTongue(c)) { c.unused = LATER; leaves.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c, true); } }); return; } delete c.unused; attempts += 1; alive(); let r = null;
+    if (!atEnd && (isTongue(c) || leaver(c))) { c.unused = LATER; leaves.push({ c, path: [], known: leaver(c), use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c, true); } }); return; } delete c.unused; attempts += 1; alive(); let r = null;
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && quit) { c.unused = UNUSED.left; return; }
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
@@ -395,15 +395,17 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const unstopped = (v) => page.evaluate((x) => { if (window.__sdActions) window.__sdActions.free = x; }, v); await unstopped(true); delete c.did; await use(); await unstopped(false).catch(() => {});
     if (quit || !c.did) { delete c.unused; Object.assign(c, was); } if (quit) c.unsure = true; // whether it opens something here nobody saw
   }
-  for (const { c, path, use } of leaves) {
-    if (!stands(c)) continue; c.unused = quit ? UNUSED.like : skip(c); if (c.unused) continue; if (path.length) await wayTo(path); await use();
+  for (const { c, path, use, known } of leaves.sort((p, q) => !!p.known - !!q.known)) {
+    if (!stands(c)) continue; if (quit && known) { delete c.unused; c.did = { by: 'press', appeared: [], gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: known.to, none: false, before: true }; continue; } // where it leads was seen in another load
+    c.unused = quit ? UNUSED.like : skip(c); if (c.unused) continue; if (path.length) await wayTo(path); await use();
   }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   const lost = quit ? unusedOf(tried, UNUSED.left) : 0; if (parts.length) (await act('anew').catch(() => []) || []).forEach((x, i) => { if (parts[i] && x.anew) Object.assign(parts[i], x); }); // a part that the page made anew: how often
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
+  const learnt = lost && quit.by.id !== undefined && !quit.by.href && !leavers.some((x) => x.way === quit.by.way) ? [{ way: quit.by.way, to: quit.to }] : []; const goers = [...leavers.filter((x) => leaves.some((l) => l.known === x)), ...learnt];
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
+    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
 const tidy = ({ id, day, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });

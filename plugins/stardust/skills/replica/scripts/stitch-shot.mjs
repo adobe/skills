@@ -1295,7 +1295,9 @@ async function takeActions(page, opts, alive) {
     live(); const { recordActions, startMoved } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page); const start = await startMoved(page).catch(() => []);
     const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
     const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
-    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) }); live();
+    const known = () => { try { return JSON.parse(readFileSync(join(opts.menus, 'leavers.json'), 'utf8')).leavers; } catch { return []; } };
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, alive, leavers: opts.menus ? known() : [], more: () => (start.length ? { start } : {}), ...(opts.menus ? { earlier } : {}) }); live();
+    const learnt = opts.menus ? (r.leavers || []).filter((x) => !known().some((y) => y.way === x.way)) : []; if (learnt.length) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(join(opts.menus, 'leavers.json'), { leavers: [...known(), ...learnt] }); } // for the pages that come after this one
     if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
     console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.left ? `, ${r.left.lost} not used: ${JSON.stringify(r.left.after)} left the page for ${r.left.to}` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
   } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
