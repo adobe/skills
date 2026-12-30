@@ -3,7 +3,7 @@
  * skills/replica/scripts/capture-moves.mjs — a drawing that moves by itself on the live page has to move on ours, and it is compared where it stands still.
  *
  * What counts: a canvas (2D or WebGL, also in a shadow root) and an element with a CSS or script animation without an end. Each is photographed twice, a second
- * apart, before the page is frozen for its picture; one that changes too little gets a second pair, three seconds apart. All of it is judged on the cells in which
+ * apart, before the page is frozen for its picture; one that changes too little gets a second pair, three seconds apart, on ours too. All of it is judged on the cells in which
  * a visitor sees it: those that change when the element is hidden, and over which nothing solid lies. For these pictures only the drawing is shown, with what stands
  * behind it (aloneInPage): a card in front that changes, or a second drawing, is not its movement. The same on both sides.
  *   live record:  moves [{ name, kind: 'canvas' | 'animation', at: [x, y, w, h], cells, gap, share, fields, moves, colours: [[r, g, b] × 16] × moments, own, still? }]
@@ -241,7 +241,10 @@ async function looked(page, live, { shot, vh, alive, every = live }) {
       await stage(page, which.filter((i) => found[i]).map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)];
       if (which.some((i) => live[i].gap === 3)) p.push(await cam.at(LAST, page));
       const look = new Map(which.map((i) => { const b = box.get(i); const a = live[i]; const [w, h] = [a.at[2], a.at[3]]; const [c, r] = size([0, 0, w, h]); const drawn = unpacked(a.cells, c * r); const fits = b[2] === w && b[3] === h; return [i, { a, b, drawn, fits, distance: Infinity }]; }));
-      for (const l of look.values()) l.by = l.fits ? movedBy(l.a.gap === 3 ? changedCells(p[1], p[2], l.b) : changedCells(p[0], p[1], l.b), l.drawn, l.b) : null;
+      const pair = (l, k) => movedBy(changedCells(p[k], p[k + 1], l.b), l.drawn, l.b); for (const l of look.values()) l.by = l.fits ? pair(l, l.a.gap === 3 ? 1 : 0) : null;
+      // a drawing may rest between its movements, after every load at the same moment: ours gets the later pair too, as the live one did
+      const rests = [...look].filter(([i, l]) => l.fits && found[i] && l.a.gap !== 3 && !movesEnough(l.a, l.by)).map(([, l]) => l);
+      if (rests.length) { if (p.length < 3) p.push(await cam.at(LAST, page)); alive(); for (const l of rests) { const later = pair(l, 1); if (movesEnough(l.a, later)) l.by = later; } }
       const near = (x) => { // no moment is looked for of one that does not move: that is its fault already
         let open = false; for (const [i, l] of look) { if (!l.fits || !found[i] || l.a.kind !== 'canvas') continue; const c = coloursOf(x, l.b, l.drawn); l.distance = Math.min(l.distance, ...l.a.colours.map((y) => apart(y, c))); if (l.distance > colourLimit(l.a.own, l.a.gap) && movesEnough(l.a, l.by)) open = true; } return open; };
       let open = false; for (const x of p) open = near(x);
