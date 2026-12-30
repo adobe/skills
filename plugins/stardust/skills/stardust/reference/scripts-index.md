@@ -34,12 +34,12 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `dynamics/snapshot-forms.mjs` — live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
 - `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --dynamics]`; 3 = no page
-- `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
+- `extract/style-census.mjs` — style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height --max-bytes --min-share --offset]`
 - `migrate/migrate.mjs` — render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
-- `qa/from-knowledge.mjs` — knowledge → template map, 404 list: `[--dry-run]`
-- `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
-- `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
+- `qa/from-knowledge.mjs` — knowledge → templates, 404s: `[--dry-run]`
+- `qa/qa.mjs` — live sweep → report.json: `--base <live-url>`
+- `qa/report-html.mjs` — report → HTML: `[--report stardust/qa/report.json]`
 - `replica/by-hand.mjs` — hand comparison: `--did --widths`
 - `replica/blocks-check.mjs` — build vs `stardust/blocks.md`: `[<project>] [--draft|--json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media`: `[--target 600,900 --dirs …]` | `--inventory <path…>`
