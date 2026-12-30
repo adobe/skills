@@ -190,7 +190,7 @@ without one the picture's own border is pulled in at the edge, and no check sees
 (`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
-Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
+Only what the drawing itself paints counts, not a card or text in front of it. Whether these move is not asked at all, compare them by eye: a drawing in SVG or HTML that a script moves, one that SVG's own `<animate>` moves, and an animation inside a picture or mask file.
 Nothing goes into a page only so that its picture compares better: no start further on, no other pace, no delay the source does not have. Both pictures show an
 endless movement at its start, `<animate>` in SVG too: where they still differ, yours begins at another place or has another shape.
 
