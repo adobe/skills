@@ -311,6 +311,11 @@ await check('a panel that several controls open alike is written once: then wher
 });
 const did = (more = {}) => ({ by: 'press', appeared: [], box: null, gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null, none: false, ...more }); const rec = (controls, more = {}) => ({ header: { key: 'k' }, controls, links: [], words: [], ...more });
 const said = (l, b) => { const r = compareActions(rec(l), rec(b), { place }); return [r.problems.map(sayAction), r.notes.map((n) => `${n.what}: ${n.detail}`)]; };
+await check('the same name of the place at the same height is right, also where something else is written before the text there; at another height, or under another name, it is not', () => {
+  const at = (there, toY, to = 'early') => [c('Early years', { to, there, toY, unused: UNUSED.like })]; const live = at('1850s to 90s 1857 slide 1 of 3 The founder is born on a farm in the hills', 799); const words = '1850s to 90s Small beginnings Every story starts with a dream, and this one';
+  const [p, n] = said(live, at(words, 799)); assert.deepEqual(p, []); assert.match(n.join(), /^the place it leads to begins with other words: "1850s to 90s Small/); assert.deepEqual(said(live, at(words, 850))[0], []);
+  assert.match(said(live, at(words, 1400))[0].join(), /leads to another place/); assert.match(said(live, at(words, 799, 'later'))[0].join(), /leads to another place/); assert.match(said(live, at(words))[0].join(), /leads to another place/, 'its height is not known');
+});
 const look = (rows, more = {}) => ({ rows: Object.fromEntries(rows.map((r) => [r.id, r])), state: { scroll: 0, path: '/', media: [], ...more } });
 await check('changes: a card that takes the place of another brings its own link, also where the link says the same at the same spot; an address alone that changes is nothing', () => {
   const card = (n, to, { name = `Shop ${n}`, x = 0, y = 40 } = {}) => look([{ id: n, k: 'text', t: name, x: 0, y: 0, w: 200, h: 100 }, { id: n + 1, k: 'text', t: 'Get directions', x, y, w: 90, h: 16, href: `https://maps.example/${to}` }]);

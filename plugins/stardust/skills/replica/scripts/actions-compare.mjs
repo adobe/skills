@@ -258,7 +258,10 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
     if (toChapter) { // a chapter link: judged by what stands at its place, also where nobody pressed it
       if (b.there === null) { say('leads nowhere', noPlace(l, b)); return; }
-      if (!sameChapter(l.there, b.there)) { say('leads to another place', `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`); return; }
+      if (!sameChapter(l.there, b.there)) { // the same name of the place at the same height is the same place: a slider that is drawn beside the text may stand before it in one of the documents
+        const words = `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`; if (l.to !== b.to || ![l.toY, b.toY].every(Number.isFinite) || Math.abs(l.toY - b.toY) > 60) { say('leads to another place', words); return; }
+        note('the place it leads to begins with other words', words);
+      }
       if (!d || !b.did) { compared += 1; return; }
       const tops = [d.top, b.did.top]; const known = tops.every(Number.isFinite); stands = known && Math.abs(tops[0] - tops[1]) <= far;
       if (known && !stands && Math.abs(d.scroll) > 40 && Math.abs(b.did.scroll) < 3) { compared += 1; say('scrolls nowhere', `on the live page ${d.scroll} px, to "${l.there.slice(0, 40)}"`); return; }
