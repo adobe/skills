@@ -73,9 +73,29 @@ export async function mayPress(target) {
   const why = whyNot(facts); return { ok: !why, why, name: facts.name };
 }
 
+/**
+ * The names once more, inside the page: an init script for a page that somebody else presses (own-script.mjs). Every press that whyNot refuses ends before the page
+ * hears of it, whoever makes it, element.click() too, and no form is sent by an event. `told`: the name of a binding that is given the reason. mute = the source of a function (host, hostname) → is the page ours.
+ */
+export const pressGuard = (told, mute) => `(() => {
+  const top = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[location.ancestorOrigins.length - 1] : location.origin; let at; try { at = new URL(top); } catch { return; } if (!/^https?:$/.test(at.protocol) || (${mute})(at.host, at.hostname)) return;
+  const NAMES = [${NAMES.map(String).join(', ')}]; const NOT = ${NOT}; const MARKS = ${MARKS}; const ASKED = ${ASKED};
+  ${wouldChange}
+  ${whyNot}
+  ${pressFacts}
+  const CONTROL = 'a[href],button,input[type=button],input[type=submit],input[type=image],[role=button],[role=link],[role=menuitem],summary,[onclick],[tabindex]'; const tell = window[${JSON.stringify(told)}]; const said = new Set();
+  const stop = (e, why) => { e.preventDefault(); e.stopImmediatePropagation(); if (!said.has(why) && tell) { said.add(why); tell(why); } };
+  const heard = (e) => {
+    if (/^key/.test(e.type) && !/^(Enter| )$/.test(e.key)) return; const t = e.composedPath().find((n) => n instanceof Element && n.matches(CONTROL)); if (!t || (/^key/.test(e.type) && t !== e.composedPath()[0])) return;
+    const why = whyNot(pressFacts(t)); if (why) stop(e, why);
+  };
+  for (const k of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'click', 'dblclick', 'keydown', 'keyup']) window.addEventListener(k, heard, { capture: true, passive: false });
+  window.addEventListener('submit', (e) => stop(e, 'a form is never sent, not empty either'), true);
+})()`;
+
 // ---- the network
 /** The part of a host that is one owner's: shop.example.co.uk → example.co.uk. */
-const siteOf = (host) => { const p = String(host).split('.'); if (p.length < 3 || /^[\d.]+$/.test(host) || host.includes(':')) return host; return p.slice(/^(co|com|org|net|gov|ac|edu)$/.test(p.at(-2)) && p.at(-1).length === 2 ? -3 : -2).join('.'); };
+export const siteOf = (host) => { const p = String(host).split('.'); if (p.length < 3 || /^[\d.]+$/.test(host) || host.includes(':')) return host; return p.slice(/^(co|com|org|net|gov|ac|edu)$/.test(p.at(-2)) && p.at(-1).length === 2 ? -3 : -2).join('.'); };
 const urlOf = (a) => { try { return new URL(a); } catch { return null; } };
 const FILE = /\.(m?js|css|map|png|jpe?g|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mov|m3u8|mpd|ts|m4s|mp3|vtt|srt|pdf|pbf|wasm|glb|gltf|lottie|riv)$/i; // a file, whatever stands behind the "?"; not .gif and .json: a counter's picture and an answer of a program are named so
 const ACTS = /(^|[/?&=._-])(add|remove|delete|update|clear|empty|change)[/_-]?(item|product|line|all)?s?[/_-]?(to|from|in)?[/_-]?(cart|basket|bag|trolley|wishlist|warenkorb|favou?rites)|[/_-](cart|basket|bag|trolley|wishlist|warenkorb)[/_-](add|remove|delete|update|clear|change|empty)|[?&](add-to-cart|remove_item|add_to_wishlist|action=(add|remove|vote|like|subscribe)[^&]*)|[/?&](submit[a-z-]*|(up|down)?vote|(un)?like|dislike|feedback|rate|(un)?follow|(un)?subscribe|donate|checkout|place-?order)([/?&=.]|$)/i;
@@ -94,10 +114,25 @@ export function isRead({ method = 'GET', url, body = null }) {
   return READS.test(u.pathname) && !ACTS.test(path);
 }
 /** Host and path without the query, numbers and keys as one sign: two requests of a kind. */
-const kindOf = (u) => u.host + u.pathname.split('/').map((s) => (/^\d+$|^[0-9a-f-]{12,}$/i.test(s) || (s.length > 20 && /\d/.test(s)) ? '*' : s)).join('/');
+export const kindOf = (u) => u.host + u.pathname.split('/').map((s) => (/^\d+$|^[0-9a-f-]{12,}$/i.test(s) || (s.length > 20 && /\d/.test(s)) ? '*' : s)).join('/');
 /** Where a picture service keeps its pictures: the kind without its last part; '' at the top of a host, where a counter's picture stands. */
 const placeOf = (u) => { const k = kindOf(u).split('/'); return k.length > 2 ? k.slice(0, -1).join('/') : ''; };
 const locks = new WeakMap(); // context → its lock
+
+/** Why this request of a live page is stopped: 'form', 'acts', 'unknown'; null = let through. own = the sites of the page itself; known, pictures = what it asked for while it loaded; opened = frames a press has opened; loading = it still loads, so another company's GET is the page's own. */
+export function refusal(q, u, { copy = null, own, free = [], known, pictures, opened, loading = false }) {
+  const method = q.method(); const type = q.resourceType(); const third = !own.has(siteOf(u.hostname)); if (u.host === copy || !/^https?:$/.test(u.protocol)) return null;
+  if (q.isNavigationRequest()) return method === 'GET' ? null : 'form';
+  if (free.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) return null; if (FILMS.test(u.hostname) && !/\/(like|rate|subscribe|feedback)/i.test(u.pathname)) return null;
+  if (!isRead({ method, url: u.href, body: method === 'POST' ? q.postData() : null })) return 'acts';
+  if (loading || !third || method !== 'GET' || type === 'preflight' || /^(stylesheet|font|media)$/.test(type) || FILE.test(u.pathname) || known.has(kindOf(u)) || (type === 'image' && pictures.has(placeOf(u))) || READS.test(u.pathname)) return null;
+  let frame = null; try { frame = q.frame(); } catch { /* none */ } return opened.has(frame) ? null : 'unknown'; // a frame that a press has opened loads what it needs
+}
+/** What a frame asked for while it loaded, by kind and by place of its pictures. */
+export async function learnFrame(frame, { known, pictures }) {
+  let t; const l = await Promise.race([frame.evaluate(() => [performance.getEntriesByType('resource').map((r) => r.name), [...document.images].filter((i) => i.naturalWidth > 8).map((i) => i.currentSrc)]).catch(() => [[], []]), new Promise((ok) => { t = setTimeout(ok, 2000, [[], []]); })]); clearTimeout(t);
+  l[0].forEach((a) => { const u = urlOf(a); if (u) known.add(kindOf(u)); }); l[1].forEach((a) => { const u = urlOf(a); if (u && placeOf(u)) pictures.add(placeOf(u)); });
+}
 
 /**
  * From now on nothing of this context reaches anyone that is not shown to be a read. Stopped and listed are: every POST, PUT, PATCH, DELETE and sendBeacon,
@@ -112,22 +147,10 @@ export async function lockChanges(page, { ours = null, free = [] } = {}) {
   const copy = ours ? urlOf(page.url())?.host : null; const own = new Set([siteOf(urlOf(page.url())?.hostname || ''), ...(ours ? [siteOf(urlOf(ours)?.hostname || '')] : [])]);
   const known = new Set(); const pictures = new Set(); const lock = { requests: [], forms: [], begin, end, release }; let way = null; let from = 0; let opened = new Set(); locks.set(context, lock);
   function begin(name = null) { way = name; from = lock.requests.length; opened = new Set(); } function end() { const l = lock.requests.slice(from); way = null; return l; }
-  const learn = async (frame) => { // what it asked for while it loaded
-    let t; const l = await Promise.race([frame.evaluate(() => [performance.getEntriesByType('resource').map((r) => r.name), [...document.images].filter((i) => i.naturalWidth > 8).map((i) => i.currentSrc)]).catch(() => [[], []]), new Promise((ok) => { t = setTimeout(ok, 2000, [[], []]); })]); clearTimeout(t);
-    l[0].forEach((a) => { const u = urlOf(a); if (u) known.add(kindOf(u)); }); l[1].forEach((a) => { const u = urlOf(a); if (u && placeOf(u)) pictures.add(placeOf(u)); });
-  };
+  const learn = (frame) => learnFrame(frame, { known, pictures }); // what it asked for while it loaded
   let ready = null; // the stop stands first; what has to know how the page loaded waits for that
   page.on('framenavigated', (f) => { if (f !== page.mainFrame()) opened.add(f); });
-  const frameOf = (q) => { try { return q.frame(); } catch { return null; } };
-  /** null = let through; else why it is stopped. */
-  const verdict = (q, u) => {
-    const method = q.method(); const type = q.resourceType(); const third = !own.has(siteOf(u.hostname)); if (u.host === copy || !/^https?:$/.test(u.protocol)) return null;
-    if (q.isNavigationRequest()) return method === 'GET' ? null : 'form';
-    if (free.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) return null; if (FILMS.test(u.hostname) && !/\/(like|rate|subscribe|feedback)/i.test(u.pathname)) return null;
-    if (!isRead({ method, url: u.href, body: method === 'POST' ? q.postData() : null })) return 'acts';
-    if (!third || method !== 'GET' || type === 'preflight' || /^(stylesheet|font|media)$/.test(type) || FILE.test(u.pathname) || known.has(kindOf(u)) || (type === 'image' && pictures.has(placeOf(u))) || READS.test(u.pathname)) return null;
-    return opened.has(frameOf(q)) ? null : 'unknown'; // a frame that a press has opened loads what it needs
-  };
+  const verdict = (q, u) => refusal(q, u, { copy, own, free, known, pictures, opened });
   const guard = async (route) => {
     const q = route.request(); const u = urlOf(q.url()); let why = null; const say = () => { try { return u ? verdict(q, u) : null; } catch { return 'unknown'; } }; why = say(); if (why === 'unknown') { await ready; why = say(); }
     const to = u ? `${u.origin}${u.pathname}`.slice(0, 200) : ''; const plain = !u || u.host === copy || !/^https?:$/.test(u.protocol) || /^(GET|HEAD|OPTIONS)$/.test(q.method());

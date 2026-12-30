@@ -69,6 +69,7 @@
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len */
 /* standalone dev-tool library: sequential page ops use awaited loops by design */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
   appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync,
@@ -649,6 +650,9 @@ const recordedLiveResponses = new WeakSet();
 /** Whether this response's transport signal has already been accounted for, including immutable responses. */
 export const liveResponseSignalRecorded = (response) => Boolean(response && (recordedLiveResponses.has(response) || response.liveSignalRecorded));
 
+const navigating = new AsyncLocalStorage();
+/** Does the caller run inside a live navigation already? Then it has its lease. */
+export const isNavigating = () => navigating.getStore() === true;
 /** Run one live navigation under the shared per-host pace and in-flight lease. */
 export async function runLiveNavigation(page, url, navigate, options = {}) {
   if (isLiveHttpUrl(url)) refuseStopped(url, { headed: true }); // a stop that is not final is gotoLive's and the crawler's own: they know their tier
@@ -657,7 +661,7 @@ export async function runLiveNavigation(page, url, navigate, options = {}) {
   try {
     let response;
     try {
-      response = await navigate();
+      response = await navigating.run(true, navigate);
     } catch (error) {
       try {
         if (isTransportError(error)) await recordLiveBotSignal(url, options == null ? options : { ...options, kind: 'transport' });
@@ -990,7 +994,7 @@ export function isLiveHttpUrl(url) {
 // EDS/Helix build + preview origins (…aem.page / …aem.live / …hlx.page /
 // …hlx.live) — they decorate asynchronously after domcontentloaded, so an
 // inventory taken at domcontentloaded measures the undecorated page.
-const EDS_HOST_RE = /(^|\.)(aem|hlx)\.(page|live)$/i;
+export const EDS_HOST_RE = /(^|\.)(aem|hlx)\.(page|live)$/i;
 
 /**
  * The SINGLE default-waitUntil rule for every probe (--wait-until always

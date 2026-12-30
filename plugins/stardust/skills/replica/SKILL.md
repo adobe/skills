@@ -147,6 +147,8 @@ pages, commits, says so, with one line per page on what it left open and why, an
 that is published by then, and commit their records. While nothing runs but helpers, wait with
 `run-bg.mjs wait --commit`, one per step: it returns when one of them has committed. Pages that fail go to a new helper, with the check's lines, each
 `failing.jpg`, the page files and the first helper's lines; it asks `page-file.mjs off` for the cause before it changes code, with all its pages in one call.
+A script of your own opens pages through `openBrowser` of `stardust/scripts/stardust/browser.mjs` only, and reads what the freeze has saved instead of loading the
+live page again.
 What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file and read
 the part you need.
 

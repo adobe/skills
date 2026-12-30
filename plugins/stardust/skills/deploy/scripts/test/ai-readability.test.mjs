@@ -108,7 +108,7 @@ await checkAsync('master scripts present, playwright missing: ai-readability and
   try {
     const dir = join(root, 'deploy'); copyDeploy(dir);
     mkdirSync(join(root, 'stardust'));
-    for (const f of ['browser.mjs', 'live-session.mjs', 'contracts.mjs', 'lib']) cpSync(join(FRONT_DOOR_DIR, f), join(root, 'stardust', f), { recursive: true });
+    for (const f of ['browser.mjs', 'live-session.mjs', 'live-lock.mjs', 'own-script.mjs', 'contracts.mjs', 'lib']) cpSync(join(FRONT_DOOR_DIR, f), join(root, 'stardust', f), { recursive: true });
     for (const gate of GATES.slice(1)) {
       const r = runGate(dir, root, gate);
       assert.equal(r.status, 2, `${gate[0]}: exit ${r.status}\n${r.stderr}`);

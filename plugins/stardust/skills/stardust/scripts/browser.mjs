@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
+import { guardBrowser } from './own-script.mjs';
 
 export * from './live-session.mjs';
 
@@ -105,7 +106,7 @@ export function releaseOnExit(handles = process._getActiveHandles?.() ?? [], gra
 export async function openBrowser(options = {}) {
   const browser = await launchBrowser(options);
   releaseOnExit();
-  return browser;
+  return options.playwright ? browser : guardBrowser(browser);
 }
 async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
   if (!['chrome', 'headed', 'plain'].includes(mode)) throw new Error(`openBrowser: unknown mode '${mode}' (chrome, headed or plain)`);

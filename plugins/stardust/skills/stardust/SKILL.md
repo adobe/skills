@@ -92,6 +92,8 @@ sub-commands that delegate the actual design work to **impeccable**.
    const page = await context.newPage();
    await gotoLive(page, url); // paced on a live site. A bot wall throws.
    ```
+   On the live site such a script reads only: what it presses or sends there is stopped, with a line that says why.
+   What the freeze has saved (page files, pictures, style sheets, actions) is read from there, not loaded again.
 
 ## Routing
 

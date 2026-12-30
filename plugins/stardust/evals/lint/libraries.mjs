@@ -65,5 +65,6 @@ export const LIBRARIES = {
   'stardust/scripts/own-job.mjs': 'library: a long command starts as a run-bg job or not at all, imported by check-once, crawl, dynamics-check and close-run; no CLI',
   'stardust/scripts/own-page.mjs': 'library: did a sister site on the same server answer for this page? Imported by crawl, check-once freeze and close-run; no CLI',
   'stardust/scripts/live-session.mjs': 'library: the live-site rules behind browser.mjs; no CLI',
+  'stardust/scripts/own-script.mjs': 'library: what a script that a run wrote may do to the live site: its loads, requests and presses, imported by browser.mjs and check-once; no CLI',
   'stardust/scripts/live-lock.mjs': 'library: the two locks of every press on a page of the source, imported by the action check and by each script that presses there; no CLI',
 };
