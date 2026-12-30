@@ -125,14 +125,16 @@ export function drawnWords(l, b, { read, match }) {
 const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
 /**
  * What a visitor can use on our page and not on the live one: a control of ours with words on it, which was used, belongs to none of the live page's, and whose words the live page shows
- * nowhere at this width: on a control, inside one, on a link, or as a text. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
+ * nowhere at this width: on a control, inside one, on a link, or as a text, also in several pieces, or in its frozen picture (`seen`, texts): a list that came into the picture may
+ * be missing in the load in which it was used. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
  * Not told either: another company's, one that came only later, the header's (its page has it), arrows, dots and Close; and none of a kind of which the live page has one without
  * a name that was not found here (`lost`): that one is told as missing, and ours may be its copy. Pure.
  */
-export function onlyOurs(live, build, taken, lost = []) {
+export function onlyOurs(live, build, taken, lost = [], seen = []) {
   const mute = new Set(lost.filter((l) => !words(nameOf(l)).length).map((l) => l.kind));
-  const flat = (c) => words(c).join(' '); const shown = new Set([...inner(live.controls), ...live.controls].flatMap((c) => [c.text, c.says, nameOf(c)]).concat((live.links || []).map((x) => x.t), live.words || []).map(flat)); const long = [...shown].join(' | ');
-  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !mute.has(b.kind) && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && long.includes(n)); });
+  const flat = (c) => words(c).join(' '); const shown = new Set([...inner(live.controls), ...live.controls].flatMap((c) => [c.text, c.says, nameOf(c)]).concat((live.links || []).map((x) => x.t), live.words || [], seen).map(flat)); const long = [...shown].join(' | ');
+  const inPieces = (list) => { let i = 0; while (i < list.length) { let j = list.length; while (j > i && !((t) => t.length >= 12 && long.includes(t))(list.slice(i, j).join(' '))) j -= 1; if (j === i && !/^\d+$/.test(list[i])) return false; i = Math.max(j, i + 1); } return true; };
+  return build.controls.filter((b, j) => { const n = flat(b.text); return !taken.has(j) && n && b.did && !b.did.none && !mute.has(b.kind) && !b.foreign && !b.late && b.at !== 'header' && !isArrow(b) && !isDot(b) && !CLOSE.test(nameOf(b)) && !shown.has(n) && !(n.length >= 12 && inPieces(words(b.text))); });
 }
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
@@ -147,9 +149,9 @@ const startAt = (live, y) => (live.start || []).filter((m) => y >= m.y - 120 && 
 export const sayLeft = (r) => `"${r.left.after}" left this page for ${r.left.to}, by a script that no lock stops: nothing was used after it, and ${r.left.lost ? `${r.left.lost} controls are` : 'what it had opened is'} not recorded`;
 /**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
- * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
+ * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. seen = the texts of the live page's frozen picture (onlyOurs). → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
-export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity }) {
+export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity, seen = [] }) {
   const problems = []; const notes = []; let compared = 0;
   for (const [r, side] of [[live, 'live'], [build, 'our']]) if (r.left) { const c = r.controls.find((x) => nameOf(x) === r.left.after.split(' › ')[0]); problems.push({ control: [r.left.after], what: `left the ${side} page`, detail: sayLeft(r), time: true, left: true, ...(c?.at === 'header' ? { header: true } : {}) }); }
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
@@ -251,7 +253,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
-  for (const b of onlyOurs(live, build, new Set(got.values()), live.controls.filter((l, i) => !got.has(i) && l.did && !l.did.none))) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
+  for (const b of onlyOurs(live, build, new Set(got.values()), live.controls.filter((l, i) => !got.has(i) && l.did && !l.did.none), seen)) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
   // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
   const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
   if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));

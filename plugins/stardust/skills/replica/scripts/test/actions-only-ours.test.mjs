@@ -20,6 +20,9 @@ for (const live of [record([next, last]), record([next], ['Last']), record([next
 assert.deepEqual(said(record([next], ['Read the whole story of the village today']), record([next, control('the whole story', 10, 900)])), []);
 // nothing a visitor reads, not used, late, another company's, the header's, Close and the steps of a slider
 for (const more of [{ text: '' }, { did: undefined, unused: 'no time left' }, { late: true }, { foreign: true }, { at: 'header' }, { text: 'Close', says: 'Close' }, { text: 'Slide 3', says: 'Slide 3' }]) assert.deepEqual(said(record([next]), record([next, { ...last, ...more }])), [], JSON.stringify(more));
+// a card used as one, whose number and title are two texts of the live page, the title cut off in the record; and a button that the frozen picture shows
+assert.deepEqual(said(record([next], ['Set foot on the bridge', 'It is open every day']), record([next, control('1 Set foot on the bridge It is open eve', 10, 900)])), []); assert.equal(said(record([next], ['Set foot on the bridge']), record([next, control('1 Set foot on the bridge Buy a map', 10, 900)])).length, 1);
+assert.deepEqual(compareActions(record([next]), record([next, last]), { place, width: 360, seen: ['Last'] }).problems, []);
 // the live page's own has no name and is told as missing: ours may be its copy
 const mute = { ...control('', 40, 7497), href: '/news?page=9' }; const both = compareActions(record([next, mute]), record([next, { ...last, did: { ...last.did, goes: '/shop' } }]), { place, width: 360 }).problems; assert.deepEqual(both.map((p) => p.what), ['missing']);
 // a second look at the live page that has it takes the fault away; one that has it not leaves it
