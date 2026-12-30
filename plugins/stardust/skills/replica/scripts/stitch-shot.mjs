@@ -1408,8 +1408,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const hideStyle = opts.hide.length
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
+    const loaded = Date.now(); opts.loadedAt = loaded;
     await liveSession.beingDrawn(page); // a page notices what is in view with its first frame: what it starts for a reader who stays is a timer only then, and nothing would wait for it below
-    const loaded = Date.now(); opts.loadedAt = loaded; const calm = opts.whenStill ? calmly(page, opts, requests, loaded, url) : null; if (!calm) await pause(opts.wait, { timers: SHORT_TIMER_MS });
+    const calm = opts.whenStill ? calmly(page, opts, requests, loaded, url) : null; if (!calm) await pause(opts.wait, { timers: SHORT_TIMER_MS });
     const noBlock = async () => { if (!opts.build) await liveSession.refuseBlockPage(page, url, { captureStyle: hideStyle }); }; if (!calm) await noBlock(); // before anything is pressed or scrolled; --when-still looks by itself before each press
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
