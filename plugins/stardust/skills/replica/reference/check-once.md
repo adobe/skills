@@ -71,7 +71,9 @@ prefer it when the cause is in the block.
 pointer, what starts by itself, films, forms (their size, their fields, the address they open) and dialogs, open and
 closed: go through all of it on one page of every type, at 1440 and 360, while the check runs that says so in its first lines (`NOW: this
 check judges a page of every type`, once in a run). Enter at once what you compared, before you repair (`by-hand.mjs --did …`): every later
-check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. **On
+check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. What the pointer and the
+keyboard focus change at 1440, and which links open a new tab, is read already: it stands in the page file under "Pointer and keyboard
+focus", and `page-file.mjs off` names what is different on ours. Write no script for it and don't load the live page for it. That check also names what `blocks-check.mjs` finds. **On
 the live page press only what opens, turns, closes or shows something. Never what sends, saves, adds, removes from a list, orders,
 books, votes, rates, signs in or up, also not with empty fields**: it reaches the customer's own systems. If you aren't sure, don't
 press it. Compare such a control by reading its markup and its script, a form's messages too, and name it in the report as `not pressed

@@ -74,7 +74,7 @@
  *                          the same decision over EXISTING captures; writes nothing
  *
  * baseline.json: stitch-shot's fields (writtenBy, schema, capturedAt, url, width, vh, height, settle, chunks,
- * fontsFailed, fixedLayers[, timers — the first kept capture's, only with the hold]) + { primed: true, prime: { height, pct, heightDelta }, captures, heights, noiseFloor,
+ * fontsFailed, fixedLayers[, states — what the pointer and the focus change, pointer-focus.mjs][, timers — the first kept capture's, only with the hold]) + { primed: true, prime: { height, pct, heightDelta }, captures, heights, noiseFloor,
  * heightSpread, outside, variable: [{ y, h, pct }], variableShare, maskArg, stable, reason, frozenAt, flags,
  * thresholds[, hint][, snapshot { file, capturedAt, contentHash }] }.
  * Writes (freeze): <dir>/prime.png (deleted after the compare), ref-1.png … ref-N.png + their capture records and
@@ -414,7 +414,7 @@ export function freeze(o, deps) {
   const frozenAt = deps.now();
   const result = {
     writtenBy: WRITER, schema: 1, capturedAt: rec.at ?? frozenAt, url: o.url, width: o.width, vh: rec.vh ?? o.vh ?? null, height: a.height, settle: true,
-    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.sheets ? { sheets: rec.sheets } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.drawn ? { drawn: rec.drawn } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.servedFrom ? { servedFrom: rec.servedFrom } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.waits ? { waits: rec.waits } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
+    chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.embeds ? { embeds: rec.embeds } : {}), ...(rec.films ? { films: rec.films } : {}), ...(rec.sheets ? { sheets: rec.sheets } : {}), ...(rec.states ? { states: rec.states } : {}), ...(rec.entrances >= 0 ? { entrances: rec.entrances } : {}), ...(rec.timers ? { timers: rec.timers } : {}), ...(rec.drawn ? { drawn: rec.drawn } : {}), ...(rec.clock ? { clock: rec.clock } : {}), ...(rec.servedFrom ? { servedFrom: rec.servedFrom } : {}), ...(rec.closedNotes ? { closedNotes: rec.closedNotes } : {}), ...(rec.overlays ? { overlays: rec.overlays } : {}), ...(rec.waits ? { waits: rec.waits } : {}), ...(rec.follows ? { follows: rec.follows } : {}), ...(rec.broken ? { broken: rec.broken } : {}), ...(rec.moves ? { moves: rec.moves } : {}),
     primed: !!prime, prime, captures: a.captures, heights: a.heights, noiseFloor: a.noiseFloor, heightSpread: a.heightSpread, outside: a.outside,
     variable: a.variable, variableShare: a.variableShare, maskArg: a.maskArg, stable: a.stable, reason: a.reason, frozenAt,
     flags: { consent: o.consent, dismiss: o.dismiss, noDismiss: o.noDismiss, locale: o.locale, vh: o.vh, headed: o.headed, ...(holdOf(o) ? { holdTimers: holdOf(o) } : {}) }, thresholds: a.thresholds,

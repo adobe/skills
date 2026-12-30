@@ -1292,6 +1292,13 @@ async function loopsByHand(page, alive, note, known) {
   const found = await turnsByHand(page, alive, true); for (const t of found) console.log(`it turns by itself, by ${t.by === 'interval' ? 'an interval' : 'a script animation'}: ${t.at} at y ${t.y}, every ${t.every / 1000} s${t.small ? ', a small part' : ''}`);
   note([...known, ...found], await count());
 }
+/** What the pointer and the focus change (pointer-focus.mjs), into the record of the picture, at one width. The page hears nothing of it, the actions come after it. Never throws. */
+async function notePointer(page, opts, record) {
+  try {
+    const { readStates, STATES_WIDTH } = await import(new URL('./pointer-focus.mjs', import.meta.url).href); if (opts.width !== STATES_WIDTH) return;
+    const states = await readStates(page); writeJsonAtomic(record, { ...JSON.parse(readFileSync(record, 'utf8')), states }); console.log(`pointer and focus: ${states.read} of ${states.seen} controls read in ${(states.ms / 1000).toFixed(1)} s`);
+  } catch (e) { console.error(`stitch-shot: pointer and focus not read: ${firstLine(e)}`); }
+}
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
 async function takeActions(page, opts, alive) {
   const live = () => { const stop = !opts.build && isLiveHttpUrl(page.url()) && liveSession.liveStopped(page.url()); if (stop?.final) throw new Error(liveSession.stoppedLine(stop)); };
@@ -1689,6 +1696,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.settle && !opts.lessMotion && (opts.build ? opts.moving : moves && moves.some((x) => x.moves))) still = () => stillDrawings({ url, given, out, record: opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar, opts, PNG });
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
     const byHand = timers && !opts.build && (!opts.turns || turns); const record = opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar; let thawed = false; // a second look at a live page knows its turns
+    if (opts.actions && record && !opts.build) { alive(); await notePointer(page, opts, record); } // while the page still stands
     if (byHand && timers.chains && !opts.turns) { // what turned once before the hold knew it: everything again, on its first slide
       await thaw(page); thawed = true; const found = await turnsByHand(page, alive);
       if (found.length) { console.log(`it turns by itself: ${found.map((t) => `${t.at} at y ${t.y}, every ${t.every / 1000} s`).join('; ')}: loaded once more, with the first turn held`); clearInterval(watch); await browser.close(); await main(found); return; }
