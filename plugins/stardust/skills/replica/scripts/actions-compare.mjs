@@ -146,6 +146,18 @@ export function edgesApart(l, b, shots, { read }) {
 /** All that is inside these controls, however deep. */
 const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
 /**
+ * Links of ours to a place in their own page that is not there: pressed they do nothing, or they were left out beside chapter links that work. The live page is asked only whether its own do the same
+ * (the same place, or the same words), and where its link leads. A link our script answers (a panel, a closing cross) or that is another company's is none. Pure.
+ */
+export function deadPlaces(live, build) {
+  const all = (r) => [...r.controls, ...inner(r.controls)]; const nowhere = all(live).filter((l) => l.to && l.there === null); const told = new Set();
+  const still = (d) => !d.appeared.length && !d.gone.length && !d.media.length && [d.dx, d.dy, d.scroll].every((v) => Math.abs(v || 0) < 3);
+  return all(build).filter((b) => b.to && b.there === null && !b.foreign && (b.did ? still(b.did) && (!b.did.goes || b.did.goes.endsWith(`#${b.to}`)) : b.unused === UNUSED.link) && !nowhere.some((l) => l.to === b.to || (nameOf(l) && nameOf(l) === nameOf(b)))).flatMap((b) => {
+    if (told.has(`${b.to} ${nameOf(b)}`)) return []; told.add(`${b.to} ${nameOf(b)}`); const there = (live.links || []).find((x) => { const [page, to] = (x.href || '').split('#'); return page && to === b.to; });
+    return [{ control: [nameOf(b).slice(0, 40)], what: 'leads nowhere', detail: `there is no #${b.to} on the page${there ? `, on the live page a link leads to ${there.href.slice(0, 200)}` : ''}`, ...(b.at === 'header' ? { header: true } : {}) }];
+  });
+}
+/**
  * What a visitor can use on our page and not on the live one: a control of ours with words on it, which was used, belongs to none of the live page's, and whose words the live page shows
  * nowhere at this width: on a control, inside one, on a link, or as a text, also in several pieces, or in its frozen picture (`seen`, texts): a list that came into the picture may
  * be missing in the load in which it was used. One with a name only (aria-label) says nothing: on the live page the same one often has another name or none.
@@ -314,6 +326,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   };
   const got = level(live.controls, build.controls, [], build.links || []);
   for (const b of onlyOurs(live, build, new Set(got.values()), live.controls.filter((l, i) => !got.has(i) && l.did && !l.did.none), seen)) problems.push({ control: [nameOf(b).slice(0, 40)], what: 'is not on the live page at this width', detail: `it stands at x ${b.x}, y ${b.y}: hidden there, or never there` });
+  for (const p of deadPlaces(live, build)) if (!problems.some((q) => q.what === p.what && q.control.at(-1) === p.control[0])) problems.push(p);
   // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
   const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
   if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));

@@ -216,7 +216,12 @@ chooses the state and not the browser, say so in your report.
 **A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
 is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:
 position the card, and nothing between it and the link. The line says so too when the link covers less than nine tenths of the picture,
-or only its own words. A picture that is lost only under the pointer is not seen: look at it by hand.
+or only its own words. The other way round, **a press on … does nothing**: something in the card lies over the link, mostly an arrow with a
+`mask` or a positioned picture (REPAIR, one line for a kind of card; the cure is in SKILL.md, "What moves and what reacts"). The result says how
+many points were asked; a kind of card that was never asked is named: press it by hand, as what is lost only under the pointer.
+
+**A link to a place in its own page that is not there** (`leads nowhere`) fails, also where the live page's link was not used, unless the
+live page's own does the same. Mostly the address lost its page: the line says where the live link leads.
 
 **What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
 where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the

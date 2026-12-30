@@ -324,6 +324,12 @@ await check('two links whose names differ in capitals only: each with the very s
   assert.deepEqual(got([link('YOUR RIGHTS', 9000, 'part-9', null, used), link('your rights', 400, 'part-9s', 'Part 9. Your rights')]), [[0, 1], [1, 0]], 'no name is the same: by where they lead');
   assert.deepEqual(says([link('Your rights', 400, 'part-9', null), live()[1]]), ['Your rights leads nowhere']);
 });
+await check('a link of ours to a place that is not on its page is a fault, also without one like it on the live page; not where its own does the same, where our script answers it, or where nobody pressed it', () => {
+  const dead = (more = {}) => c('Bed', { to: 'rooms', there: null, did: did({ goes: '/a#rooms' }), ...more }); const says = (L, b, links = []) => compareActions(rec(L, { links }), rec([b]), { place }).problems.filter((p) => p.what === 'leads nowhere').map(sayAction);
+  assert.deepEqual(says([], dead()), ['action "Bed" leads nowhere: there is no #rooms on the page']); assert.deepEqual(says([], dead(), [{ t: '', href: 'https://a.example/hotel#rooms' }]), ['action "Bed" leads nowhere: there is no #rooms on the page, on the live page a link leads to https://a.example/hotel#rooms']);
+  assert.deepEqual(says([], dead({ did: undefined, unused: UNUSED.link })).length, 1); assert.deepEqual(says([dead()], dead()), []); assert.deepEqual(says([dead({ text: 'Other', says: 'Other' })], dead()), []);
+  for (const more of [{ there: 'Rooms' }, { did: did({ goes: '/a#rooms', gone: [row('Bed')] }) }, { did: did({ goes: '/hotel' }) }, { did: undefined, unused: UNUSED.time }, { did: undefined, foreign: true, unused: UNUSED.foreign }]) assert.deepEqual(says([], dead(more)), []);
+});
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {
   assert.deepEqual(said([c('More', { unused: UNUSED.reach })], []), [[], ['not found here: not used on the live page: out of reach']]); assert.deepEqual(said([c('Chat', { foreign: true, unused: UNUSED.foreign })], [])[0], []); assert.deepEqual(said([c('Name', { kind: 'field', unused: UNUSED.form })], [])[0], ['action "Name" missing']);
