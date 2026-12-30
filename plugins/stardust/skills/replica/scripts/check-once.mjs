@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
@@ -922,6 +922,7 @@ export const PICTURES_MS = 5000;
 const READ_WAY = `held-${READ_HOLD_MS}-seen-drawn-answers`; const readOtherwise = (r) => !!r.look && !r.look.endsWith(`-${READ_WAY}`);
 /** How long a block of ours that comes late (another company's widget) is waited for before its texts count as missing: as long as for its picture. */
 const ARRIVE_MS = 12000;
+const REPAIRED_MS = Number(process.env.STARDUST_REPAIRED_MS) || 20000; // so long the files of a repaired home page stay as they are before that is said
 /** In the page: down it once more, no faster than its actions are looked for (actions-use list), and back to the top. A widget that starts when a visitor comes to it had no script yet when the page was scrolled through first. */
 const strollInPage = async (limit) => {
   const end = performance.now() + limit; const to = (y) => window.scrollTo({ top: y, behavior: 'instant' });
@@ -1401,6 +1402,16 @@ async function checkNow(o) {
   const sum = (f) => gateAll.fileDigest(f) || 'not here'; const made = (build, doc, files) => ({ build, doc, files: Object.fromEntries(files.map((f) => [f, sum(f)])), key: gateAll.digest([ACTIONS_VERSION, build, doc, files.map((f) => [f, sum(f)])]) });
   const docOf = (build) => { const f = o.stage === 'prototype' ? null : docFile(build); return f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null; };
   const wants = (w) => o.stage !== 'prototype' && ACTION_WIDTHS.includes(Number(w)); const menus = new Map(); const used = new Map(); let actsKept = 0; // used = what the use of `<slug> <width>` in this check came to: { ok } or { error }
+  /** The home page failed and this check goes on: once its files are others than then, and stay as they are for a while, that is said. A repair waited five minutes for the end of the check that named it. */
+  const onceRepaired = (slug, page) => {
+    const digest = () => { try { const x = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) })(chosen.get(slug)); return x.unresolved.length || !x.content ? null : gateAll.digest(Object.entries(gateAll.inputEntries(x)).sort()); } catch { return null; } };
+    const was = page.inputs || digest(); let last1 = was; let since = Date.now(); if (!was) return;
+    const t = setInterval(() => {
+      const x = readJson(pageFile(slug)) || {}; if (pages.length >= chosen.size || x.at !== page.at || x.pending) { clearInterval(t); return; } // this check has ended with it, or another one has begun
+      const now = digest(); if (now !== last1) { last1 = now; since = Date.now(); } if (!now || now === was || Date.now() - since < REPAIRED_MS) return; clearInterval(t);
+      const fails = Math.max(...Object.values(page.widths).map((r) => r.fails || 0)); log(o, 'home repaired', { slug }); console.log(repairedLine({ slug, fails, again: !!page.again, args: process.argv.slice(2), dir: relative(process.cwd(), HERE) }));
+    }, Math.min(REPAIRED_MS, 5000)); t.unref();
+  };
   /**
    * Must the actions of this page × width be used again? 'still' = no: all they are made of is what it was. 'owed' = only shared styles (styles/)
    * changed since a use without a fault: the last check repeats it. 'now' = all else: its document, a fragment, a script, a block's own style, the
@@ -1667,7 +1678,7 @@ async function checkNow(o) {
     }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? row.reasons.join('; ') : row.final && !row.lost ? `✗ ${FAILED_FINAL}` : `${row.lost ? '' : '✗ '}${row.reasons.join('; ').slice(0, 200)}`}`);
-    const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, early: !!page.early || !!page.late, left: chosen.size - pages.length }); if (back) console.log(back);
+    const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, early: !!page.early || !!page.late, left: chosen.size - pages.length }); if (back) { console.log(back); onceRepaired(slug, page); }
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
@@ -1883,6 +1894,11 @@ export function causesOf(reasons) {
   const own = reasons.filter((r) => !PICTURE.test(r)); const at = []; let places = 0;
   for (const r of reasons) if (PICTURE.test(r)) { const [, w, what] = /^([\d, ]+): (.*)$/s.exec(r); if (what.startsWith('pixel ')) at.push(`${w} (${(/[\d.]+%/.exec(what) || ['too much'])[0]})`); else places += (what.match(/ at x -?\d/g) || []).length + Number((/(\d+) more such spots?/.exec(what) || [0, 0])[1]); }
   const pictures = at.length || places ? `the pictures differ${at.length ? ` at ${at.join(', ')}` : ''}${places ? `, ${places} place(s) named` : ''}` : ''; return [...own, pictures && own.length ? `then ${pictures}` : pictures].filter(Boolean).join('; ');
+}
+/** Its files changed since it failed, nobody checks it, and this check goes on: the whole command, ready to use. args = those of this check. Pure. */
+export function repairedLine({ slug, fails, again, args, dir }) {
+  const rest = args.filter((a, i) => a !== '--again' && a !== '--only' && args[i - 1] !== '--only').map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`));
+  return `NOW: the home page's files changed since it failed. When its repair is published, do not wait for the end of this check: node ${dir}/run-bg.mjs start --name home-after-${fails}${again ? '-again' : ''} --slots 9 -- node ${dir}/check-once.mjs --only ${slug}${fails >= ROUNDS && !again ? ' --again' : ''}${rest.length ? ` ${rest.join(' ')}` : ''}`;
 }
 /**
  * Said as soon as the home page failed while this check still has other pages to judge: it does not wait for them, and run-bg.mjs ends its wait at

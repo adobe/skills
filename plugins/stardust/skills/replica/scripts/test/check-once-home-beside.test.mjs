@@ -6,13 +6,14 @@
  */
 import assert from 'node:assert/strict';
 import { siteFixture } from './lib/check-fixture.mjs';
-import { causesOf, homeAgain, homeNext, ROUNDS } from '../check-once.mjs';
+import { causesOf, homeAgain, homeNext, repairedLine, ROUNDS } from '../check-once.mjs';
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:1200px;padding:20px;box-sizing:border-box;background:#e8eef7}\n'; let more = 60;
 const SLOW = [...'abcdefghij'].map((x) => `slow-${x}`);
 // our copy of these has a timer left for 9 s, so that the check of all pages still works when the home page is back
-const t = await siteFixture('check-once-home-beside', { slugs: ['index', ...SLOW, 'later'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p></section>${side === 'build' && p === 'index' && more ? `<section style="height:${more}px;background:#f7ede8"></section>` : ''}</main>${side === 'build' && p.startsWith('slow') ? '<script>setTimeout(()=>{},9000)</script>' : ''}` });
+const t = await siteFixture('check-once-home-beside', { env: { STARDUST_REPAIRED_MS: '1500' }, slugs: ['index', ...SLOW, 'later'], css: CSS, body: (p, side) => `<main><section><p>The page called ${p}</p></section>${side === 'build' && p === 'index' && more ? `<section style="height:${more}px;background:#f7ede8"></section>` : ''}</main>${side === 'build' && p.startsWith('slow') ? '<script>setTimeout(()=>{},9000)</script>' : ''}` });
 if (!t) process.exit(0);
+t.put('blocks/none/none.css', ''); // a project whose files can be told apart
 let r; const home = (h) => { more = h; t.put('content/index.html', `<main><div>index ${h}</div></main>`); }; const has = (f) => { try { return f(); } catch { return false; } };
 const until = async (f) => { for (let i = 0; i < 2400; i += 1) { if (has(f)) return; await new Promise((ok) => { setTimeout(ok, 100); }); } throw new Error('waited 4 minutes for nothing'); };
 await t.check('the line: only for a home page that failed, has a check left and others behind it', () => {
@@ -30,10 +31,15 @@ await t.check('what to repair: first what is no picture, each in its own words, 
 });
 await t.check('it fails: said before the others are judged; repaired and checked beside them, it passes first and takes nobody along', async () => {
   r = await t.freeze(); assert.equal(r.code, 0, r.out); const all = t.run('--only', ['index', ...SLOW].join(','));
-  await until(() => t.record('index').pass === false && !t.file('index').pending); home(0); const sums = () => t.get('stardust/replica/gates/check/summary.md').split('\n')[0]; assert.match(sums(), /^\*\*NOT FINISHED: this check still runs/); const one = await t.run('--only', 'index'); assert.match(sums(), /^\*\*NOT FINISHED: (another|this) check still runs/, 'the big one writes it anew every 20 s'); const big = await all; assert.match(sums(), /^# Quick check: /);
+  await until(() => t.record('index').pass === false && !t.file('index').pending); home(0); await until(() => t.steps('home repaired').length === 1); const sums = () => t.get('stardust/replica/gates/check/summary.md').split('\n')[0]; assert.match(sums(), /^\*\*NOT FINISHED: this check still runs/); const one = await t.run('--only', 'index'); assert.match(sums(), /^\*\*NOT FINISHED: (another|this) check still runs/, 'the big one writes it anew every 20 s'); const big = await all; assert.match(sums(), /^# Quick check: /);
   assert.equal(one.code, 0, one.out); assert.equal(t.record('index').pass, true); assert.match(one.out, /1 of 1 page/); assert.doesNotMatch(one.out, /taken along|NOW: /);
-  assert.doesNotMatch(big.out, /^NEXT: /m, 'it passed beside this check'); assert.ok(big.out.indexOf('NOW: the home page failed, 10 other') > 0 && big.out.indexOf('NOW: ') < big.out.indexOf('[2/11]'), big.out); assert.equal(big.out.match(/NOW: /g).length, 1);
+  assert.doesNotMatch(big.out, /^NEXT: /m, 'it passed beside this check'); assert.ok(big.out.indexOf('NOW: the home page failed, 10 other') > 0 && big.out.indexOf('NOW: ') < big.out.indexOf('[2/11]'), big.out); assert.equal(big.out.match(/NOW: /g).length, 2, big.out); assert.match(big.out, /^NOW: the home page's files changed since it failed\. .* -- node stardust\/scripts\/replica\/check-once\.mjs --only index --eds-host http/m);
   const ends = t.steps('done').map((x) => x.of); assert.deepEqual(ends, [1, 11], 'the home page was done first'); for (const p of SLOW) assert.equal(t.record(p).pass, true);
+});
+await t.check('repaired while the check goes on, and nobody checks it: said once, with the whole command', () => {
+  const args = ['--eds-host', 'https://a.example', '--only', 'index,b', '--again', '--dismiss', '.a b']; const l = (x) => repairedLine({ slug: 'index', fails: 1, again: false, args, dir: 'stardust/scripts/replica', ...x });
+  assert.equal(l({}), "NOW: the home page's files changed since it failed. When its repair is published, do not wait for the end of this check: node stardust/scripts/replica/run-bg.mjs start --name home-after-1 --slots 9 -- node stardust/scripts/replica/check-once.mjs --only index --eds-host https://a.example --dismiss '.a b'");
+  assert.match(l({ fails: ROUNDS }), /--only index --again --eds-host/); assert.match(l({ fails: ROUNDS, again: true }), /home-after-3-again .*--only index --eds-host/);
 });
 await t.check('without another check: before its second round it takes along the type never judged, and says nothing', async () => {
   home(60); r = await t.run('--only', 'index'); assert.equal(r.code, 2, r.out); assert.match(r.out, /taken along before the second rounds: later/); assert.match(r.out.trim().split('\n').at(-1), /^NEXT: the home page/); assert.ok(r.out.indexOf('] index') < r.out.indexOf('] later'), r.out); assert.equal(t.record('later').pass, true);
