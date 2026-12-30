@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { clipInventoryInPage, inPage, morePrelude } from '../../../diff/scripts/clip-probe.mjs';
 import { snapshotTableInPage } from '../../../diff/scripts/live-snapshot-capture.mjs';
 import { newContext, newPage, openBrowser } from '../../../stardust/scripts/browser.mjs';
-import { align, offAlike, split } from '../page-file.mjs';
+import { align, largestFirst, offAlike, split } from '../page-file.mjs';
 
 try { await import('playwright'); } catch { console.log('skip  page-file (playwright not importable from the scripts dir)'); process.exit(0); }
 const SCRIPT = fileURLToPath(new URL('../page-file.mjs', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'page-file-'));
@@ -89,8 +89,8 @@ await check('several pages in one call: what is off alike comes once with its pa
   } finally { PAGES['/bread'] = was; PAGES['/cake'] = page({ own: 'Cake week' }); }
 });
 await check('an icon that ours draws in another way is not missing, one that nobody draws is; a picture of another part and from another copy is named with both values', async () => {
-  const r = await run('off', 'signs', `${host}/signs-ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.filter((x) => /svg/.test(x)).length, 1, r.out); assert.match(l[0], /svg.*: missing$/); assert.equal(l[1], '- "Way 5" (span): right -32 px', 'without its icon the text stands elsewhere'); assert.equal(l.length, 5, r.out); assert.equal(l[4], '- 1 hard space (&nbsp;) missing: "Soft&nbsp;water"');
-  assert.match(l[2], /p-400-200\.bmp .*: shows another part: its file is 1 times as wide as high, source 2; copy 900 px wide, source 400$/); assert.match(l[3], /p-400-400\.bmp .*: object-position 50% 50%, source 50% 20%$/);
+  const r = await run('off', 'signs', `${host}/signs-ours`); assert.equal(r.code, 2, r.out); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.filter((x) => /svg/.test(x)).length, 1, r.out); assert.match(l[0], /svg.*: missing$/); assert.equal(l[1], '- "Way 5" (span): right -32 px', 'without its icon the text stands elsewhere'); assert.equal(l.length, 5, r.out); assert.equal(l[2], '- 1 hard space (&nbsp;) missing: "Soft&nbsp;water"');
+  assert.match(l[3], /p-400-200\.bmp .*: shows another part: its file is 1 times as wide as high, source 2; copy 900 px wide, source 400$/); assert.match(l[4], /p-400-400\.bmp .*: object-position 50% 50%, source 50% 20%$/);
 });
 await check('what needs no repair is not said: only the line height that pushes the next text down', async () => {
   const r = await run('off', 'quiet', `${host}/quiet-ours`); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.length, 2, r.out); assert.match(l[0], /"A line that pushes" \(p\.push\): .*size 16\/34, source 16\/24/); assert.match(l[1], /"What it pushes down" \(p\): down/);
@@ -102,6 +102,11 @@ await check('a page that does not come beside the others is asked for once more,
 await check('a list that is cut keeps the largest differences, not the first, and says how many it leaves out', async () => {
   PAGES['/long'] = page({ late: Array.from({ length: 30 }, (_, i) => `<p${i === 28 ? ' style="font-size:30px;line-height:90px"' : ''}>Line number ${i + 1}</p>`).join('') }); const r = await run('off', 'bread', `${host}/long`); const l = r.out.split('\n').filter((x) => x.startsWith('- '));
   assert.match(r.out, /^The 25 largest of 31, the largest first:$/m); assert.match(r.out, /^… and 6 smaller ones left out: --all$/m); assert.equal(l.length, 25, r.out); assert.match(l[0], /only in ours: "Line number 29"/, r.out);
+});
+await check('another copy or part of a picture comes after what moves or is missing, however large; when a list is cut five of them are still in it', () => {
+  const it = (n, size, copy = false) => ({ n, size, copy }); const names = (l) => l.map((x) => x.n).join(''); assert.equal(names(largestFirst([it('a', 9, true), it('b', 1), it('c', 5), it('d', 7, true)])), 'cbad');
+  const many = [...Array.from({ length: 30 }, (_, i) => it(`m${i} `, 100 - i)), ...Array.from({ length: 8 }, (_, i) => it(`c${i} `, 1000 - i, true))]; const seen = largestFirst(many, 25).slice(0, 25); assert.deepEqual([seen.filter((x) => x.copy).length, seen[19].n, seen[20].n], [5, 'm19 ', 'c0 ']); assert.equal(largestFirst(many, 25).length, 38); assert.equal(largestFirst(many.slice(20), 25).slice(0, 25).filter((x) => x.copy).length, 8, 'with room for all, all are there');
+  const x = (name, fact, size) => ({ name, sel: 'img', facts: [fact], sizes: [size] }); const pages = ['a', 'b'].map((slug) => ({ slug, rows: [x('one', 'shows another part: its file is 1 times as wide as high, source 2', 900), x('two', 'down from here on +4 px', 10)] })); assert.match(offAlike(pages).alike[0], /down from here/);
 });
 await check('alike: the same finding on elements of one name counts on every page, a missing text only where it is the same one', () => {
   const x = (name, sel, ...facts) => ({ name, sel, facts }); const size = 'size 17/27, source 18/28'; const a = { slug: 'a', rows: [x('"One"', 'p.intro', size, 'down +5 px'), x('"Two"', 'p.intro', size), x('"Gone"', 'p', 'missing'), x('"Logo"', 'a', 'down +2 px'), x('"New"', undefined, 'only in ours')] }; const b = { slug: 'b', rows: [x('"Three"', 'p.intro', size), x('"Lost"', 'p', 'missing'), x('"Logo"', 'a', 'down +2 px'), x('"New"', undefined, 'only in ours')] };

@@ -8,7 +8,7 @@
  *          Every text, picture, control and coloured box of the page, in its order: words, address, type, and its box at every width.
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
- *          → what sits elsewhere, looks different, is missing or too much, or is another copy or part of its picture, in the order of the page, one line for all widths; of
+ *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, then what is another copy or part of its picture, one line for all widths; of
  *          more than LINES the largest (--all: every one). Not said: what needs no repair, as another line height that moves nothing, a map's own words, a smaller file that is
  *          large enough, a file of another shape at a width whose picture passed the last check. Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
  *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
@@ -334,13 +334,20 @@ export function offAt(live, ours) {
 }
 const offLine = ({ name, sel, facts }) => (sel ? `${name} (${sel}): ${facts.join('; ')}` : `${facts.join('; ')}: ${name}`);
 const NAMES = 6; const SPACES = 30;
+/** Another copy or another part of the right picture: it stands in its place, so it comes after all that moves, is missing or looks different, and still before a list is cut (COPIES). Pure. */
+const ofCopy = (fact) => /^(copy|shows another part|object-position)\b/.test(fact); const COPIES = 5;
+/** The largest first, what is off on the page before copies; `most`: of so many lines at least COPIES are kept for copies, if there are as many. Pure. */
+export function largestFirst(list, most = Infinity) {
+  const by = [...list].sort((a, b) => a.copy - b.copy || b.size - a.size); const of = by.filter((x) => x.copy); const rest = by.filter((x) => !x.copy); const room = most - Math.min(COPIES, of.length); if (by.length <= most || rest.length <= room) return by;
+  return [...rest.slice(0, room), ...of.slice(0, most - room), ...rest.slice(room), ...of.slice(most - room)];
+}
 /** Lines for rows; the same change of copy on several pictures is one line: it is repaired in one place. all = every name. Pure. */
 export function offLines(rows, all = true) {
   const by = new Map(); const copyOf = (x) => x.facts.findIndex((f) => /^copy /.test(f)); for (const x of rows) { const i = copyOf(x); if (i >= 0) by.set(x.facts[i], [...(by.get(x.facts[i]) || []), x]); }
   const out = []; const done = new Set(); for (const x of rows) {
-    const i = copyOf(x); const same = i >= 0 ? by.get(x.facts[i]) : []; const size = (y, k) => y.sizes?.[k] || 0; if (same.length < 2) { out.push({ line: offLine(x), size: x.facts.reduce((s, _, k) => s + size(x, k), 0) }); continue; }
-    if (x.facts.length > 1) out.push({ line: offLine({ ...x, facts: x.facts.filter((_, k) => k !== i) }), size: x.facts.reduce((s, _, k) => s + (k === i ? 0 : size(x, k)), 0) });
-    if (!done.has(x.facts[i])) { done.add(x.facts[i]); const names = same.map((y) => y.name.replace(/^picture /, '')); out.push({ line: `${x.facts[i]}: ${same.length} pictures: ${(all ? names : names.slice(0, NAMES)).join(', ')}${all || names.length <= NAMES ? '' : ` and ${names.length - NAMES} more`}`, size: same.reduce((s, y) => s + size(y, copyOf(y)), 0) }); }
+    const i = copyOf(x); const same = i >= 0 ? by.get(x.facts[i]) : []; const size = (y, k) => y.sizes?.[k] || 0; if (same.length < 2) { out.push({ line: offLine(x), copy: x.facts.every(ofCopy), size: x.facts.reduce((s, _, k) => s + size(x, k), 0) }); continue; }
+    if (x.facts.length > 1) out.push({ line: offLine({ ...x, facts: x.facts.filter((_, k) => k !== i) }), copy: x.facts.every(ofCopy), size: x.facts.reduce((s, _, k) => s + (k === i ? 0 : size(x, k)), 0) });
+    if (!done.has(x.facts[i])) { done.add(x.facts[i]); const names = same.map((y) => y.name.replace(/^picture /, '')); out.push({ line: `${x.facts[i]}: ${same.length} pictures: ${(all ? names : names.slice(0, NAMES)).join(', ')}${all || names.length <= NAMES ? '' : ` and ${names.length - NAMES} more`}`, copy: true, size: same.reduce((s, y) => s + size(y, copyOf(y)), 0) }); }
   }
   return out;
 }
@@ -364,12 +371,12 @@ export function offList(live, ours) {
  * Several pages, [{ slug, rows }] → { alike: what is off in the same way on two or more of them, one line per finding, the largest first, pages: [{ slug, rows }] with the rest }.
  * Counted by the element's name in the source; a missing or additional text is alike only where it is the same text. Pure.
  */
-export function offAlike(pages) {
+export function offAlike(pages, most = Infinity) {
   const by = new Map(); const keyIn = (x, fact) => (x.sel && !/^missing/.test(fact) ? `${x.sel}: ${fact}` : offLine({ ...x, facts: [fact] }));
   for (const { slug, rows } of pages) for (const x of rows) for (const [i, fact] of x.facts.entries()) { const k = keyIn(x, fact); if (!by.has(k)) by.set(k, { x, fact, on: new Map(), size: 0 }); by.get(k).size += x.sizes?.[i] || 0; const { on } = by.get(k); on.set(slug, [...(on.get(slug) || []), x.name]); }
   const shared = new Map([...by].filter(([, { on }]) => on.size > 1)); const count = ({ on }) => [...on.values()].flat().length;
   return {
-    alike: [...shared].sort(([, a], [, b]) => b.size - a.size || b.on.size - a.on.size || count(b) - count(a)).map(([k, { x, fact, on }]) => `${new Set([...on.values()].flat()).size === 1 ? offLine({ ...x, facts: [fact] }) : `${k}, first at ${x.name}`} · on ${on.size} pages: ${[...on].map(([slug, l]) => `${slug}${l.length > 1 ? ` (${l.length})` : ''}`).join(', ')}`),
+    alike: largestFirst([...shared].sort(([, a], [, b]) => b.size - a.size || b.on.size - a.on.size || count(b) - count(a)).map(([k, v]) => ({ ...v, k, copy: ofCopy(v.fact) })), most).map(({ k, x, fact, on }) => `${new Set([...on.values()].flat()).size === 1 ? offLine({ ...x, facts: [fact] }) : `${k}, first at ${x.name}`} · on ${on.size} pages: ${[...on].map(([slug, l]) => `${slug}${l.length > 1 ? ` (${l.length})` : ''}`).join(', ')}`),
     pages: pages.map(({ slug, rows }) => ({ slug, rows: rows.map((x) => { const own = x.facts.map((fact) => !shared.has(keyIn(x, fact))); return { ...x, facts: x.facts.filter((_, i) => own[i]), ...(x.sizes ? { sizes: x.sizes.filter((_, i) => own[i]) } : {}) }; }).filter((x) => x.facts.length) })),
   };
 }
@@ -481,11 +488,11 @@ async function main(argv) {
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
     const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); const results = [];
     await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
-    const { alike, pages } = several ? offAlike(results) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = results.some((x) => x.rows.length);
+    const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
     if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
     for (const [n, x] of results.entries()) {
-      if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const found = offLines(pages[n].rows, all); const own = (all || found.length <= LINES ? found : found.sort((a, b) => b.size - a.size)).map((y) => y.line); const { lines, compared, split } = x;
+      if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const found = offLines(pages[n].rows, all); const own = (all || found.length <= LINES ? [...found.filter((y) => !y.copy), ...found.filter((y) => y.copy)] : largestFirst(found, LINES)).map((y) => y.line); const { lines, compared, split } = x;
       console.log(`${x.slug}: ${lines.length ? `${lines.length} texts and pictures are off${own.length < lines.length ? `, ${lines.length - own.length} of them only as said above` : ''}` : 'nothing is off'}; compared ${asks[n].widths.map((w, k) => `${compared[k]} at ${w}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''}${several ? '' : ' Not compared: colours of boxes, borders, background pictures.'}`);
       if (own.length) console.log(`${several ? '' : `${legend}\n`}${!all && own.length > LINES ? `The ${LINES} largest of ${own.length}, the largest first:\n` : ''}${cutAt(own).map((l) => `- ${l}`).join('\n')}`); more(own);
     }
