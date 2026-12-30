@@ -8,7 +8,7 @@ import { readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
-import { saveSheets, sheetAt } from '../live-sheets.mjs';
+import { saveSheets, sheetAt, watchSheets } from '../live-sheets.mjs';
 import { savedSheets } from '../page-file.mjs';
 
 const asked = []; const SHEETS = { '/a/theme.css': '@import url("more/extra.css");.card:hover{color:#c00}', '/a/more/extra.css': '.card:focus-visible{outline:3px solid #06c}', '/a/gone.css': '' };
@@ -19,13 +19,17 @@ if (!t) { other.close(); process.exit(0); }
 const DIR = 'stardust/current/assets/css'; const kept = (p) => JSON.parse(t.get(`stardust/replica/gates/all-360/${p}/baseline.json`)).sheets;
 await t.check('an address: without its query, whose sum stands instead; no address of a file or of data', () => { assert.match(sheetAt('/x/a.css?key=1', 'https://a.example/p'), /^a\.example\/x\/a\.css\?[0-9a-f]{8}$/); assert.equal(sheetAt('a.css', 'https://a.example/x/p'), 'a.example/x/a.css'); assert.equal(sheetAt('data:text/css,a{}'), null); });
 await t.check('kept by the freeze: once per content for both pages, and nothing was asked for once more', async () => {
-  t.put('stardust/current/pages/one.html', `<html><head>${head()}</head><body></body></html>`); const r = await t.freeze(); assert.equal(r.code, 0, r.out); const files = readdirSync(join(t.cwd, DIR)).sort();
+  t.put('stardust/current/pages/one.html', `<html><head>${head()}</head><body></body></html>`); const r = await t.freeze(); assert.equal(r.code, 0, r.out); assert.match(r.out, /^freeze: 2 of 2 references ready.*; 4 style sheets of the live pages kept, \d+ KB$/m); const files = readdirSync(join(t.cwd, DIR)).sort();
   assert.deepEqual(files.map((f) => f.replace(/\.[0-9a-f]{8}\.css$/, '')), ['extra', 'style', 'styles', 'theme']); assert.deepEqual(kept('one').map((s) => s.file).sort(), files); assert.deepEqual(kept('two'), kept('one')); assert.ok(!JSON.stringify(kept('one')).includes('SECRET'));
   assert.equal(asked.filter((u) => u.startsWith('/a/theme')).length, t.loads.live, 'as often as the pages were opened'); assert.match(t.get(`${DIR}/${files[1]}`), /letter-spacing: 1px/);
 });
 await t.check('and found: in the order of the page, what is not there is named, the script\'s rules are no longer unknown', () => {
   const files = readdirSync(join(t.cwd, DIR)).map((f) => join(t.cwd, DIR, f)); const s = savedSheets(t.get('stardust/current/pages/one.html'), 'http://x.example/one', files, kept('one'));
   assert.deepEqual(s.sheets.map((c) => /outline|c00|letter/.exec(c)[0]), ['outline', 'c00', 'letter']); assert.deepEqual(s.missing, [`${HOST}/a/gone.css`]); assert.equal(s.scripted, 0); assert.equal(savedSheets(t.get('stardust/current/pages/one.html'), 'http://x.example/one', []).scripted, 1);
+});
+await t.check('one whose answer never ends holds nothing: the others are kept, it is not', async () => {
+  let hear; const frame = {}; const page = { on: (_, f) => { hear = f; }, mainFrame: () => frame }; const answer = (name, text) => ({ request: () => ({ resourceType: () => 'stylesheet' }), frame: () => frame, ok: () => true, url: () => `https://a.example/${name}.css`, text: () => text });
+  const w = watchSheets(page); hear(answer('endless', new Promise(() => {}))); hear(answer('b', Promise.resolve('b{}'))); hear(answer('gone', Promise.reject(new Error('gone')))); const from = Date.now(); assert.deepEqual(await w.all(200), [{ at: 'a.example/b.css', css: 'b{}' }]); assert.ok(Date.now() - from < 2000);
 });
 await t.check('the same content from two addresses is one file, another content of one address a second one', () => {
   const dir = join(t.cwd, 'twice'); const l = saveSheets(dir, [{ at: 'a.example/x/a.css', css: 'a{}' }, { at: 'b.example/a.css', css: 'a{}' }, { at: 'a.example/x/a.css', css: 'b{}' }, { at: 'a.example/x/a.css', css: 'a{}' }]);
