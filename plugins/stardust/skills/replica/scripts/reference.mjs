@@ -93,7 +93,6 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, c
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SHEETS_DIR } from './live-sheets.mjs';
 
 export const HELP = `reference — freeze a page's origin reference after priming the session and measuring its noise floor
 
@@ -401,7 +400,7 @@ export function freeze(o, deps) {
   const snapAt = join(o.dir, 'ref-1.snapshot.json');
   for (const png of names) {
     // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
-    const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec), ...(existsSync('stardust/current') ? ['--sheets', SHEETS_DIR] : [])] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
+    const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec), ...(existsSync('stardust/current') ? ['--sheets'] : [])] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
     if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
     if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? (why ? `was given up: ${why} (exit 124 — no verdict, re-run)` : `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)`) : `failed (stitch-shot exit ${code})`}` };
   }
