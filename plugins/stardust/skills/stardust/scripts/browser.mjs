@@ -10,8 +10,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
-import { guardBrowser } from './own-script.mjs';
+import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser as launchChrome, launchStealthHeaded as launchHeaded, withInstalledChromeFlags } from './live-session.mjs';
+import { guardPlaywright } from './own-script.mjs';
 
 export * from './live-session.mjs';
 
@@ -46,7 +46,7 @@ async function importPlaywright() {
   }
   let mod;
   try { mod = await import(entry.url); } catch (error) { throw broken(entry.where, error); }
-  return mod.chromium ? mod : mod.default;
+  return guardPlaywright(mod.chromium ? mod : mod.default); // a script of the run gets every browser with the rules for the live site
 }
 
 /** The playwright module ({ chromium, … }), loaded once. Tries the working directory's project, then the script's own location. */
@@ -106,7 +106,7 @@ export function releaseOnExit(handles = process._getActiveHandles?.() ?? [], gra
 export async function openBrowser(options = {}) {
   const browser = await launchBrowser(options);
   releaseOnExit();
-  return options.playwright ? browser : guardBrowser(browser);
+  return browser;
 }
 async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
   if (!['chrome', 'headed', 'plain'].includes(mode)) throw new Error(`openBrowser: unknown mode '${mode}' (chrome, headed or plain)`);
@@ -120,6 +120,10 @@ async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright 
   browser.stardustTier = tier || 'chromium';
   return installFastClose(browser);
 }
+
+/** The launches of live-session.mjs, also with a `chromium` the script imported itself: guarded for a script of the run. */
+export const launchLiveBrowser = (chromium, options) => launchChrome(guardPlaywright({ chromium }).chromium, options);
+export const launchStealthHeaded = (chromium, options) => launchHeaded(guardPlaywright({ chromium }).chromium, options);
 
 export const newContext = (browser, options = {}) => browser.newContext(options);
 export const newPage = (browser, options = {}) => browser.newPage(options);

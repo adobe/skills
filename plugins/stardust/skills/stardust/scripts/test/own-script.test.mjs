@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as front from '../browser.mjs';
 import { doorLines, isOwnScript, pastTheDoor } from '../own-script.mjs';
 
 const HERE = fileURLToPath(new URL('..', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'own-script-')); let ok = 0; let bad = 0;
@@ -57,6 +58,35 @@ await check('no way around: a route of the script that goes on, context.request,
   const { out, reached: l } = await script("await p.route('**/*', (r) => r.continue()); await p.goto(LIVE); await p.evaluate(() => fetch('/x', { method: 'POST' }).catch(() => 0)); await p.context().request.post(LIVE + '/y', { data: '1' }).catch((e) => console.log(e.message)); const q = await newPage(b); await q.goto(OURS); await q.evaluate((a) => fetch(a + '/z', { method: 'POST', mode: 'no-cors' }).catch(() => 0), LIVE); await wait(300);");
   assert.deepEqual(acts(l).filter((x) => x !== 'site POST /count'), [], out); assert.equal(acts(l).length, 1, 'ours counts its own load'); assert.match(out, /not sent: POST \S+\/y/);
 });
+// every export of browser.mjs is in one of these two: a new one breaks the first check below, and whoever adds it says here whether a page can be reached with it
+const NO_PAGE = `acceptConsent attachOriginAuth botChallengeError browserIdentity browserTier browserUserAgent captchaMarker challengeMarker checkLanding chromeMajor consentAnswerInPage consentGoneInPage contextOptions defaultWaitUntil
+denialMarker denialProbeInPage dismissOverlays documentUrl documentUrlInPage dropLiveStorageState installFastClose isChallengeResponse isInstalledChrome isLiveHttpUrl isNavigating isOurs isSourceChange isTransportError keepIn keepOursIn keptIn
+layoutOverflow liveHostStateDir liveMaxParallel liveMaxWaitMs livePaceMs liveResponseSignalRecorded liveStateEnabled liveStateRoot liveStateTtlMs liveStopped liveThrottleDecision logLiveNavigation measures normalizeDenialText noteCloser
+overlaysShowing paceLiveNavigation paceSlot pageDenial pageSizeInPage persistLiveStorageState platformLabel playwrightDisabledFeatures recordLiveBotSignal recordLiveNavigationSuccess redirectChain refuseBlockPage releaseOnExit resetLivePacing
+resolveSiteAuth shotPlan sourceChangedLine standardHeaders stealthEnabled stoppedLine tryAcquireLiveLock uncounted uncountedScript withDeadline withInstalledChromeFlags`.split(/\s+/);
+const own = 'const { chromium } = await F.loadPlaywright(); const real = chromium.launch; chromium.launch = ({ channel, ...x } = {}) => real({ ...x, headless: true, args: [...(x.args || []), RULE] });'; // no window, and the made-up hosts
+const REACH = { // each leaves an open page of the live site in q
+  openBrowser: ['const q = await (await (await F.openBrowser(OPEN)).newContext()).newPage(); await q.goto(LIVE);'],
+  loadPlaywright: [`${own} const q = await (await chromium.launch()).newPage(); await q.goto(LIVE);`,
+    `${own} const c = await chromium.launchPersistentContext(DIR, { headless: true, args: [RULE] }); const q = c.pages()[0]; await q.goto(LIVE);`,
+    `${own} const s = await chromium.launchServer({ headless: true, args: [RULE] }); const c = await (await chromium.connect(s.wsEndpoint())).newContext(); const q = await c.newPage(); await q.mainFrame().goto(LIVE);`],
+  launchLiveBrowser: [`${own} const l = await F.launchLiveBrowser(chromium); const q = await (await F.newLiveContext(l, {})).newPage(); await F.gotoLive(q, LIVE, { source: true });`],
+  launchStealthHeaded: [`${own} const l = await F.launchStealthHeaded(chromium); const q = await l.newPage(); await q.goto(LIVE);`],
+  newContext: ['const q = await (await F.newContext(b)).newPage(); await q.goto(LIVE);'], newPage: ['const q = await F.newPage(b); await q.goto(LIVE);'], newLiveContext: ['const q = await (await F.newLiveContext(b, {})).newPage(); await q.goto(LIVE);'],
+  goto: ['const q = p; await F.goto(q, LIVE);'], gotoLive: ['const q = p; await F.gotoLive(q, LIVE, { source: true });'], runLiveNavigation: ['const q = p; await F.runLiveNavigation(q, LIVE, () => q.goto(LIVE));'],
+};
+await check('every function browser.mjs exports is known here: as a way to a page, or as none', () => { assert.deepEqual(Object.keys(front).filter((k) => typeof front[k] === 'function').sort(), [...NO_PAGE, ...Object.keys(REACH)].sort()); });
+await check('by every one of these ways the page is guarded: Donate and a POST reach nobody, also after the script has taken all routes away', async () => {
+  for (const [name, ways] of Object.entries(REACH)) for (const [n, way] of ways.entries()) {
+    const { out, reached: l } = await script(`const F = await import(${JSON.stringify(pathToFileURL(join(HERE, 'browser.mjs')).href)}); const RULE = '--host-resolver-rules=MAP *.test 127.0.0.1'; const OPEN = { mode: 'plain', launchOptions: { args: [RULE] } }; const DIR = ${JSON.stringify(join(dir, `profile-${n}`))};
+${way} await q.click('#give', { force: true, timeout: 3000 }); await q.click('#odd'); await q.context().unrouteAll(); await q.context().unroute('**/*'); await q.evaluate(() => fetch('/x', { method: 'POST', body: '1' }).catch(() => 0)); console.log('tried');`);
+    assert.ok(l.includes('site GET /') && /tried/.test(out), `${name} ${n}: ${out} ${l}`); assert.deepEqual(acts(l), [], `${name} ${n}: ${out}`);
+  }
+});
+await check('requests a script makes with playwright itself are held as well', async () => {
+  const { out, reached: l } = await script(`const F = await import(${JSON.stringify(pathToFileURL(join(HERE, 'browser.mjs')).href)}); const { request } = await F.loadPlaywright(); const r = await request.newContext(); await r.post(LIVE + '/y', { data: '1' }).catch((e) => console.log(e.message.split('\\n')[0])); await r.post(OURS + '/ours', { data: '1' });`);
+  assert.deepEqual(acts(l), ['site POST /ours'], out); assert.match(out, /own script\] not sent: POST http:\/\/www\.source\.test/);
+});
 await check('at most two loads at a time, whoever asks', async () => { most = 0; const { out } = await script("await Promise.all([1, 2, 3, 4].map(async (n) => { const q = await newPage(b); await q.goto(LIVE + '/slow' + n); })); console.log('all');"); assert.match(out, /all/, out); assert.ok(most <= 2 && most > 0, `${most} at a time`); });
 await check('a block page ends the loads: the next one is refused before it is asked for', async () => {
   let r = await script("await p.goto(LIVE + '/wall');"); assert.match(r.out, /THROWN bot challenge/, r.out); const stops = join(dir, 'stardust/replica/live-stopped'); assert.ok(existsSync(stops) && readdirSync(stops).length === 1);
@@ -70,7 +100,7 @@ await check('started from another folder it is guarded as well: no live load the
 await check('the tools of the plugin and their copy in a project are no scripts of a run', () => { const was = process.cwd(); process.chdir(dir); try { assert.equal(isOwnScript(join(HERE, 'browser.mjs')), false); assert.equal(isOwnScript(join(HERE, '../../replica/scripts/check-once.mjs')), false); assert.equal(isOwnScript(join(dir, 'stardust/build/mine.mjs')), true); assert.equal(isOwnScript(''), true, 'node -e'); } finally { process.chdir(was); } });
 await check('scripts that start a browser by themselves are named, as a repair where they reach the live site', () => {
   const was = process.cwd(); const put = (f, t) => { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), t); }; const start = "import { chromium } from 'playwright'; const b = await chromium.launch();";
-  put('stardust/tools/a.mjs', `${start} await p.goto('https://www.source.test/x')`); put('stardust/tools/b.mjs', `${start} const l = JSON.parse(readFileSync('stardust/state.json')).pages; p.goto(l[0].url)`); put('stardust/tools/shot.mjs', `${start} p.goto('https://main--a--b.aem.page/')`); put('stardust/scripts/replica/ours.mjs', start); put('stardust/build/good.mjs', "import { openBrowser } from '../scripts/stardust/browser.mjs'; // https://www.source.test"); process.chdir(dir);
-  try { const l = pastTheDoor('www.source.test'); assert.deepEqual(l.map((x) => [x.file, x.live]), [['stardust/tools/a.mjs', true], ['stardust/tools/b.mjs', true], ['stardust/tools/shot.mjs', false]]); const [r, h, ...more] = doorLines(l); assert.match(r, /^REPAIR own scripts that load the live site .*a\.mjs, stardust\/tools\/b\.mjs\. .*openBrowser/); assert.match(h, /^own scripts .*shot\.mjs/); assert.equal(more.length, 0); assert.deepEqual(doorLines([]), []); } finally { process.chdir(was); }
+  put('stardust/tools/a.mjs', `${start} await p.goto('https://www.source.test/x')`); put('stardust/tools/b.mjs', `${start} const l = JSON.parse(readFileSync('stardust/state.json')).pages; p.goto(l[0].url)`); put('stardust/tools/shot.mjs', `${start} p.goto('https://main--a--b.aem.page/')`); put('stardust/scripts/replica/ours.mjs', start); put('stardust/tools/far.mjs', "const { chromium } = createRequire('/app/node_modules/')('playwright'); await chromium.launch(); // www.source.test"); put('stardust/build/loaded.mjs', "import { loadPlaywright } from '../scripts/stardust/browser.mjs'; const { chromium } = await loadPlaywright(); await chromium.launch(); // https://www.source.test"); put('stardust/build/good.mjs', "import { openBrowser } from '../scripts/stardust/browser.mjs'; // https://www.source.test"); process.chdir(dir);
+  try { const l = pastTheDoor('www.source.test'); assert.deepEqual(l.map((x) => [x.file, x.live]), [['stardust/tools/a.mjs', true], ['stardust/tools/b.mjs', true], ['stardust/tools/far.mjs', true], ['stardust/tools/shot.mjs', false]]); const [r, h, ...more] = doorLines(l); assert.match(r, /^REPAIR own scripts that load the live site .*a\.mjs, stardust\/tools\/b\.mjs, stardust\/tools\/far\.mjs\. .*openBrowser/); assert.match(h, /^own scripts .*shot\.mjs/); assert.equal(more.length, 0); assert.deepEqual(doorLines([]), []); } finally { process.chdir(was); }
 });
 one.close(); two.close(); one.closeAllConnections(); two.closeAllConnections(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); console.log(`${ok} ok, ${bad} failed`); process.exitCode = bad ? 1 : 0;
