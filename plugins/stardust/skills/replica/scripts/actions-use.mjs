@@ -14,7 +14,7 @@ import { armScript, inFrames, installActions, lockChanges, markStart, startNow, 
 import { noteUnder } from './opened-words.mjs';
 import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 12; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 13; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -49,6 +49,15 @@ export const heldOf = (r, way = []) => (r ? (r.inside || r.controls || []).flatM
 export const barredOf = (r) => new Set((r ? r.inside || r.controls || [] : []).flatMap((c) => [...(c.unused === UNUSED.changes ? [nameOf(c)] : []), ...barredOf({ inside: c.inside })]));
 const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y: Math.min(...rows.map((r) => r.y)), r: Math.max(...rows.map((r) => r.x + r.w)), b: Math.max(...rows.map((r) => r.y + r.h)) } : null);
 
+/**
+ * A button for more, below what its press brought: many pages make a new one each time, others move the same one down. A visitor sees no difference, so it is always told as a new one: the old one
+ * went, one came, and that one is used again from there. a = the page before the press, d = what changed (changes), at = where it was pressed, in the page. → d. Pure.
+ */
+export function newButton(c, a, d, at) {
+  if (!MORE.test(c.text || '') || !d.appeared.length) return d; const down = Math.max(...d.appeared.filter((r) => r.k !== 'layer').map((r) => r.y));
+  const m = d.moved.find(({ id, dy }) => { const was = a.rows[id]; return was && was.t === c.text && dy > 0 && was.y + dy >= down && at[0] >= was.x - 40 && at[0] <= was.x + was.w + 40 && at[1] >= was.y - 40 && at[1] <= was.y + was.h + 40; }); if (!m) return d;
+  const was = a.rows[m.id]; return { ...d, appeared: [...d.appeared, { ...was, x: was.x + m.dx, y: was.y + m.dy }], gone: [...d.gone, was], moved: d.moved.filter((r) => r !== m), stays: true };
+}
 /** Both locks: no form leaves its page, in any frame, and on the network nothing passes that is not shown to be a read. → the second one. */
 async function lockForms(page, ours) { await page.context().addInitScript({ content: armScript }); await inFrames(page, armScript); return lockChanges(page, { ours }); }
 const barred = (c) => !!c.facts && !!whyNot(c.facts); // what is not pressed for what it says: it may be pointed at, where that opens a menu
@@ -219,6 +228,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       const b = await see(); const near = [a, b].flatMap((o) => Object.values(o.rows).filter((r) => r.s && r.y < b.state.scroll + 900 && r.y + r.h > b.state.scroll)); apart = near.length > 0;
       unclear = movers(a, b, new Set([...restless, ...near.map((r) => r.id)])); if (apart && !unclear.length) unclear = near.filter((r) => r.t).slice(0, 3).map(({ k, t }) => ({ k, t }));
     }
+    if (!nav && !popup && !jumps(d)) d = newButton(c, a, d, [p[0], p[1] + a.state.scroll]);
     let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
     const stopped = [...new Set(waitedFor(lock.requests.slice(since)).map(requestOf))].slice(0, 6); return { by, d, unclear, apart, settled, runs, asks, ...(stopped.length ? { stopped } : {}), ...left };
   };
@@ -238,7 +248,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const back = async (id, d) => {
     if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing']; atOnce = false; stood = !isRest(await see(), d); let s; let shut;
     await page.keyboard.press('Escape').catch(() => {}); await park(); [s, shut] = await shuts(d, link || who.hover ? SHUT_MS : 0); if (shut) return true;
-    const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); [s, shut] = await shuts(d); if (shut) return 'press'; }
+    const p = link || d.stays ? null : await act('point', id); if (p) { await click(p, who); await park(); [s, shut] = await shuts(d); if (shut) return 'press'; }
     for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); [s, shut] = await shuts(d); if (shut) return true; }
     if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); [s, shut] = await shuts(d, 300); if (shut) return true; } }
     rest = s; return link && 'link';
@@ -301,7 +311,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
-    if (quit) quit.lost = true; const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id)); const out = [];
+    if (quit) quit.lost = true; const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id && !p.d?.stays)); const out = [];
     const closes = new Set(found.filter((c) => CLOSE.test(nameOf(c)) || BACK.test(nameOf(c)) || (path.length > 1 && path.some((p) => nameOf(p) === nameOf(c)))));
     const inForm = path.some((p) => p.action); let free = 0; const days = daysOf(found); const taken = { n: path.some((p) => p.day) ? DAYS_USED : 0 }; // the list of a form's own field often stands outside the form: then its button tells
     const useIn = async (c) => {
