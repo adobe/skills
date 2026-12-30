@@ -338,6 +338,12 @@ crawl ran without the flag (redesign-only work).
     }
   ],
   "thirdPartyScriptHosts": [{ "host": "js.vendor.com", "count": 3 }],   // script responses from other sites; same-site scripts are not listed
+  "scripts": {                         // what the page itself asked for, in this order; `by` = the page's host or those of the scripts that asked;
+    "answered": true, "remembered": false,  // `after` = after the cookie question was answered (null: not answered here); `remembered`: cookies of an earlier page were there
+    "layer": "dataLayer", "defaults": [{ "ad_storage": "denied" }],  // the container's data layer, and what the page told it before it started: consent defaults,
+    "configs": [["G-XXXX", null]], "data": ["pageType"],            // the ids it starts in Google's own tag, the names of what else it told
+    "list": [{ "src": "https://www.googletagmanager.com/gtm.js?id=GTM-XXXX", "by": ["www.example.com"], "after": false }]
+  },
   "truncated": false,                  // true when the 150-endpoint cap was hit — treat the list as a sample
   "inlineData": [                      // <script type="application/json"> blobs (ld+json excluded — that's metadata)
     { "id": "__NEXT_DATA__", "type": "application/json", "bytes": 48213, "topLevelKeys": ["props", "page", "buildId"] }

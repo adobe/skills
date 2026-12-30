@@ -128,7 +128,7 @@ Habits that earlier runs proved: measure before writing CSS; start `check-once.m
 the page list exists; build the home page alone first: shared styles, header, footer and its blocks, publish that one document
 with `nav` and `footer`, check it, and repair it first when it fails. Where it lists other pages (the latest news), publish those
 it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
-then; write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
+then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`dynamics` skill, `reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
@@ -168,7 +168,7 @@ the part you need.
   replaced, every feature not rebuilt with its reason, each form whose service was not tried (`form-flow` says so), and
   what the owner has to do. The line `for the
   owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
-  feature list`, analytics and advertising included, and each line `for the report`.
+  feature list`, analytics and advertising included, and each line `for the report`. A line on tags comes first of the owner's when they are switched off.
 
 **While the last check of all pages runs, do everything else.** Before you start it: every repair, also of what the check
 only lists and fails nothing by, the lists of pages, and the `redirects` sheet, written and published: a document or a line

@@ -26,7 +26,7 @@ const REPO = resolve(PLUGIN, '..', '..');
 // Hosts that are not a site under migration. Suffix match: `x.example.com` passes with `example.com`.
 const ALLOW = [
   // placeholders and reserved names used in examples
-  'example.com', 'example.org', 'example.net', 'example.co', 'brand.com', 'store.com', 'vendor.com', 'site.com',
+  'example.com', 'example.org', 'example.net', 'example.co', 'example.co.uk', 'brand.com', 'store.com', 'vendor.com', 'site.com',
   // delivery and authoring infrastructure the skills drive
   'adobe.com', 'aem.live', 'aem.page', 'hlx.live', 'hlx.page', 'da.live', 'adobeaemcloud.com',
   // source hosting, packages, CDNs, specs
@@ -50,6 +50,8 @@ const ALLOW = [
   'wistia.net', 'brightcove.net', // embed-player hosts reskin's embed identity (source-normalize) keys provider:id on
   // tag-manager and consent vendor hosts spec-martech reads public configuration from
   'adobedtm.com', 'cookielaw.org', 'cookiebot.com', 'googletagmanager.com', 'tiqcdn.com', 'ensighten.com',
+  // consent and monitoring vendors live-tags.mjs tells apart (vendors.json rows, used in its tests)
+  'cookiehub.eu', 'civiccomputing.com', 'pingdom.net',
   // Adobe Web SDK hosts: the vendors.json loader pattern and the aem-martech plugin's default edge
   'adoberesources.net', 'adobedc.net',
   // the Internet Archive API spec-inventory and spec-fetch read captures from (--archive)

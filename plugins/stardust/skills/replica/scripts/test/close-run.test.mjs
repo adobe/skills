@@ -83,6 +83,12 @@ await check('what still leads to the old site is one line for the owner with its
   assert.match(said.join('\n'), /^for the owner's list — before 127\.0\.0\.1:\d+ points to the new site: 1 address in it still leads .*links in pages 1 \(\/team\)/m); assert.match(readFileSync('stardust/replica/before-the-domain-moves.md', 'utf8'), /\| \/team \| content\/index\.html \|/);
   put('content/index.html', ''); assert.equal(await run([], good), 0); assert.doesNotMatch(said.join('\n'), /owner's list/); assert.ok(!existsSync('stardust/replica/before-the-domain-moves.md'));
 });
+await check('the tags that start on the customer\'s domain are a line for the owner; a cookie service that comes with them shows its button there', async () => {
+  const tags = { feature: 'tags of the live site', type: 'tags', pass: true, off: false, host: 'www.example.com', why: 'x', starts: ['Google Tag Manager GTM-ABC1234, which brings Civic along'], notes: [], carries: ['Civic'], detail: 'x' };
+  put('stardust/current/pages/s.json', { slug: 's', url: `${site}/s`, dynamic: { thirdPartyScriptHosts: [{ host: 'cc.cdn.civiccomputing.com', count: 1 }] } }); put('stardust/current/pages/s.html', '<div id="ccc"></div>');
+  assert.equal(await run([], [...good, tags]), 0, said.join('\n')); assert.match(said.join('\n'), /^for the owner's list — \*\*These start by themselves on www\.example\.com\*\*.*GTM-ABC1234/m); assert.match(said.join('\n'), /^for the report — .*cookie button of Civic here.*On your own domain the service shows it itself\./m);
+  await run([], [...good, { ...tags, off: true, carries: [] }]); assert.match(said.join('\n'), /^for the owner's list — \*\*The site's tags are written and switched OFF/m); rmSync('stardust/current/pages/s.json'); rmSync('stardust/current/pages/s.html');
+});
 await check('what the live pages ask and the feature list does not name is named, and changes no answer; a reason to leave it out is enough and asks for no new replay', async () => {
   put('stardust/current/pages/s.json', { slug: 's', url: `${site}/s`, dynamic: { endpoints: [{ method: 'GET', host: new URL(site).host, path: '/api/shares', query: [], contentType: 'application/json', status: 200 }] } });
   assert.equal(await run([], good), 0, said.join('\n')); assert.match(said.join('\n'), /^not in the feature list — \/api\/shares: GET application\/json; 1 page \(s\)$/m); assert.equal(JSON.parse(readFileSync('stardust/replica/closing.json', 'utf8')).unnamed.length, 1);

@@ -1230,6 +1230,7 @@ async function captureFavicon(page, args) {
 // migration concern, not a redesign one).
 const DYNAMIC_MAX_ENDPOINTS = 150;
 const DYNAMIC_MAX_HOSTS = 60;
+const DYNAMIC_MAX_SCRIPTS = 250;
 const JSON_CT = /application\/(json|[a-z0-9.+-]*\+json)|text\/json|application\/graphql/i;
 
 // collapse ids so /api/products/1234 and /api/products/5678 read as one endpoint
@@ -1242,6 +1243,41 @@ function pathPattern(u) {
 function queryKeys(u) { return [...new Set([...u.searchParams.keys()])].sort(); }
 // loose eTLD+1: enough to tell cdn.brand.com from analytics.vendor.com
 function registrable(host) { return host.split('.').slice(-2).join('.'); }
+
+/** A script's address, without what belongs to one visit; the id of a tag container stays. */
+function scriptAddress(url) {
+  const u = new URL(url); const keep = new URLSearchParams();
+  for (const k of ['id', 'l', 'gtm_auth', 'gtm_preview', 'gtm_cookies_win']) if (u.searchParams.has(k)) keep.set(k, u.searchParams.get(k));
+  return `${u.origin}${u.pathname}${[...keep].length ? `?${keep}` : ''}`;
+}
+/**
+ * Every script the page itself asks for, in this order: who asked (the page, or the hosts of the scripts that did), and whether it was before or after the cookie
+ * question was answered. A copy of the site needs both to load the customer's tags as the live page does: some wait for the answer, some bring the question along.
+ * → finish(): { list: [{ src, by: [hosts], after: true | false | null }], answered: true | false, remembered: an earlier page's answer was still known, layer, defaults: what the page told
+ * Google's consent mode before its container, configs: the ids it starts in Google's tag itself, data: the names of what else it told it }. A page without this protocol has none of it.
+ */
+async function recordScripts(page) {
+  const rows = []; let main = null; let cdp = null; let remembered = false;
+  try { cdp = await page.context().newCDPSession(page); } catch { return { finish: async () => null }; }
+  cdp.on('Network.requestWillBeSent', (e) => {
+    if (e.type !== 'Script' || (main && e.frameId !== main) || rows.length >= DYNAMIC_MAX_SCRIPTS || !/^https?:/.test(e.request.url)) return;
+    const by = new Set(); const add = (u) => { try { by.add(new URL(u).host); } catch { /* an inline script without an address */ } }; const stack = (t) => { (t?.callFrames || []).forEach((f) => add(f.url)); if (t?.parent) stack(t.parent); };
+    if (e.initiator?.url) add(e.initiator.url); stack(e.initiator?.stack); rows.push({ src: scriptAddress(e.request.url), by: [...by].slice(0, 6), at: e.wallTime * 1000 });
+  });
+  try { main = (await cdp.send('Page.getFrameTree')).frameTree.frame.id; await cdp.send('Network.enable'); const kept = await page.context().storageState(); remembered = kept.cookies.length + kept.origins.length > 0; } catch { return { finish: async () => null }; }
+  return {
+    // the first press of the page is ours, on its cookie question: the browser keeps its time
+    finish: async () => {
+      const pressed = await page.evaluate(() => new Promise((ok) => { new PerformanceObserver((l) => ok(performance.timeOrigin + l.getEntries()[0].startTime)).observe({ type: 'first-input', buffered: true }); setTimeout(() => ok(null), 200); })).catch(() => null);
+      const told = await page.evaluate(() => {
+        const layer = [...document.scripts].map((e) => /googletagmanager\.com\/gt(?:m\.js|ag\/js)\?.*[?&]l=([\w$]+)/.exec(e.src)?.[1]).find(Boolean) || 'dataLayer'; const all = Array.isArray(window[layer]) ? [...window[layer]] : []; const start = all.findIndex((x) => x?.event === 'gtm.js'); const before = start < 0 ? all : all.slice(0, start);
+        const plain = (x) => { try { return JSON.parse(JSON.stringify(x)); } catch { return null; } };
+        return { layer, defaults: before.filter((x) => x?.[0] === 'consent' && x[1] === 'default').map((x) => plain(x[2])).filter(Boolean).slice(0, 10), configs: all.filter((x) => x?.[0] === 'config' && typeof x[1] === 'string').map((x) => [x[1], plain(x[2] || null)]).slice(0, 10), data: [...new Set(before.filter((x) => x && x.length === undefined && !x.event).flatMap((x) => Object.keys(x)))].slice(0, 20) };
+      }).catch(() => ({}));
+      return { answered: pressed !== null, remembered, ...told, list: rows.map(({ at, ...r }) => ({ ...r, after: pressed === null ? null : at > pressed })) };
+    },
+  };
+}
 
 function attachDynamicRecorder(page) {
   const endpoints = new Map(); // "METHOD host/path-pattern" → row
@@ -1849,6 +1885,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const dropState = live ? live.dropLiveStorageState : dropSharedState;
   const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
   const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
+  const scripts = args.dynamics ? await recordScripts(page) : null;
   const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
   const docs = watchDocuments(page);
   const { goto } = await liveSession();
@@ -1998,8 +2035,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     const net = recorder.finish(rec.finalUrl || resolvedUrl);
     const dom = rec.dynamicDom;
     delete rec.dynamicDom;
+    const asked = await scripts.finish();
     rec.dynamic = {
       ...net,
+      ...(asked && { scripts: asked }),
       ...dom,
       summary: {
         sameSiteEndpoints: net.endpoints.filter((e) => e.sameSite).length,

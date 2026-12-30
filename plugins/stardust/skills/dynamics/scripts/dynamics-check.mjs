@@ -78,6 +78,9 @@
  *                  with the attribute data-not-sent that says so. What appears at the end may not be a sentence of the source's page
  *                  (stardust/current/pages): there it was sent. The sentence stands in the report, for the owner
  *                  `submit` and a field of `fill` may be written as they stand inside the form, or in full; a field by its name or by "#id"
+ *   --require-operated   the customer's tags, for a site that keeps its design and its domain ("flow": "replica" in stardust/state.json, no martech contract): our page
+ *                        is opened under the customer's address in a browser that reaches nobody, and has to start the same tags as the live page, tied to
+ *                        consent as there (tags-check.mjs, live-tags.mjs; reference/martech.md). `leftOut` changes nothing in it.
  *   --require-operated   a form marked interim without a form-flow check FAILS
  *   Every press: the cookie question of our own page that lies over the control is answered first, and the result says so; no step for it in the
  *                  list. Not in a check that names it (cookie, consent). Whatever else lies there is named, and the check fails
@@ -114,6 +117,7 @@ import { oldCopies, sayOld } from './old-copy.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { clearWay, coverOf, fieldOf, inForm, wasAnswered, whenReady } from './press.mjs';
+import { checkTags, ownerTags } from './tags-check.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError, deliveredUrl, documentUrl } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
@@ -733,8 +737,8 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
 
 /** The report's part for the owner, services that refuse our address first, then those that depend on the place. Pure. */
 export function ownerPart(results, fixed = []) {
-  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); const silent = results.filter((r) => r.type === 'form-flow' && r.told !== undefined); if (!l.length && !old.length && !silent.length) return [];
-  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner || !!b.place - !!a.place).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : r.place ? 'NOT CERTAIN for every visitor until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
+  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); const silent = results.filter((r) => r.type === 'form-flow' && r.told !== undefined); const tags = results.filter((r) => r.type === 'tags').flatMap((r) => ownerTags(r, r.host)); if (!l.length && !old.length && !silent.length && !tags.length) return [];
+  return ['## For the owner', '', ...tags.map((t) => `- ${t}`), ...l.sort((a, b) => !!b.owner - !!a.owner || !!b.place - !!a.place).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : r.place ? 'NOT CERTAIN for every visitor until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
     ...old.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`),
     ...silent.map((r) => `- **${r.feature}**: sends nothing until it gets an address. ${r.told ? `At its end the visitor reads: "${r.told}"` : 'It does NOT tell the visitor so'}`), ''];
 }
@@ -799,6 +803,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
     for (const f of notGoneThrough(featuresOf(parity, null))) fail(f, 'form-flow', 'a form that is not connected yet, and no form-flow check goes through it: what does it tell the visitor at the end?');
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
     await otherHosts({ turn: inTurn, origin, live, watch, state, parity, contract, results, authHeader, headed, films });
+    if (state.flow === 'replica' && !contract && source) { const row = await inTurn(() => checkTags({ origin, source, authHeader, headed })); if (row) { results.push(row); console.error(`[dynamics-check] ${word(row)} ${row.feature} — ${row.detail}`); } }
     for (const r of results) { delete r.asked; delete r.mine; }
   }
   note(parity?.features || [], results);

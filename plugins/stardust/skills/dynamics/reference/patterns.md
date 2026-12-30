@@ -139,6 +139,9 @@ modal-bearing into a generic block. **Verify.** Known input → known output.
 
 ## consent-gated-tags
 
+**Same design, own domain** (replica): the live page's own containers and cookie service start there by themselves; `martech.md` § Same design,
+same domain. All below is for every other use.
+
 **Intent.** Nothing about a tag stack can be re-wired autonomously (domain-bound CMP scripts, report
 suites, property ids), but everything observed can be pre-filled. **Contract.** One owner-facing
 `scripts/site-config.js`: every observed vendor with ids and endpoints, all `enabled: false`; no

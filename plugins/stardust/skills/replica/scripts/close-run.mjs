@@ -28,6 +28,8 @@
  * A line `by hand` says what was compared by hand, what changed since and what nobody has compared (by-hand.mjs). It changes no answer.
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
+ * Lines `for the owner's list` on tags: what starts by itself on the customer's domain, by name and id, or that it is written and switched off (tags-check.mjs). They go into the
+ * report as they are, the switched-off one first.
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
  * One names the code files of which the published host still gives an old copy, and until when, where a feature failed there for it only (dynamics-check).
  * One says how often the run opened the live site, and when (live-session.mjs). They change no answer; a page that is not captured because the server answered with a sister site's is open.
@@ -236,7 +238,8 @@ export async function closeRun(argv, tools = TOOLS) {
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
-  let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices(); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
+  const tagged = report.results.filter((r) => r.type === 'tags'); if (tagged.length) { const { ownerTags } = await import(new URL(`file://${other('dynamics', 'tags-check.mjs')}`).href); for (const l of tagged.flatMap((r) => ownerTags(r, r.host))) console.log(`for the owner's list — ${l}`); }
+  let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices({ carried: report.results.flatMap((r) => r.carries || []) }); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
   const send = report.results.filter((r) => r.sendOnce).map((r) => `${r.feature}: ${r.detail}`); for (const l of send) console.log(`one person sends it once — ${l}`);
