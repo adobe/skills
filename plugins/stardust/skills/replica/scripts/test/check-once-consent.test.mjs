@@ -24,6 +24,7 @@ await check('every page passes, its actions used behind the banner', () => { ass
 await check('freeze names a button that the cookie step pressed and that did not go away', () => assert.match(frozen.out, /freeze team 1440: cookie step: pressed "Accept" and it did not go away/));
 await check('no use waits for another one', () => {
   assert.ok(isLiveHttpUrl(f.page), 'the address does not count as live');
-  const took = uses.filter((x) => x.slug !== 'team').map((x) => x.took); assert.ok(Math.max(...took) < 5, JSON.stringify(took)); // team waits for its own button
+  // blog and shop are opened beside each other: a use that waits for its turn ends 5 s after the other one. It waits before its own time starts, so `took` does not show it
+  const [x, y] = ['blog', 'shop'].map((slug) => Date.parse(uses.find((u) => u.slug === slug).at)); assert.ok(Math.abs(x - y) < 4000, `${Math.abs(x - y)} ms apart`);
 });
 f.end();
