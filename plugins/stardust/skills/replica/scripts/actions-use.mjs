@@ -92,7 +92,15 @@ export function sortOfUse(c) {
   const d = c.did; if (!d || d.unclear || d.untold || c.inside?.some((x) => x.unused === UNUSED.time)) return null; if (d.none) return 'nothing'; const end = c.closed === false ? ', stays' : ''; const gone = d.gone.some((g) => g.k !== 'layer');
   if (d.appeared.length) return gone && words(c.text) === 'words' && !/[(,]/.test(c.made || '') ? null : `shows${end}`; if (gone) return null; return d.goes ? 'leads away' : d.media.length ? 'plays' : 'moves';
 }
-
+/**
+ * Did those of a kind that were used all do the same? Three or more have to say so. One in which the time ran out is not among the three: what stands in it was not seen. What it did itself was, and
+ * another sort there is a difference as with any other. Whether a card stays open is known only where closing it was tried (`closed`): the others say nothing about it, one that closes beside one
+ * that stays is a difference. Pure.
+ */
+export function didTheSame(of) {
+  const l = of.filter((c) => c.did); const sorts = l.map((c) => sortOfUse({ ...c, closed: undefined, inside: undefined })); const ends = new Set(l.map((c) => c.closed).filter((x) => x !== undefined));
+  return l.filter((c) => !c.inside?.some((x) => x.unused === UNUSED.time)).length >= KIND_USED && sorts[0] !== null && sorts.every((s) => s === sorts[0]) && ends.size < 2;
+}
 /**
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
@@ -450,7 +458,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   // for those of a kind that the time did not reach, the others speak: three or more, and all of them did the same
-  for (const of of kinds) { const sorts = of.filter((c) => c.did).map(sortOfUse); if (sorts.length >= KIND_USED && sorts[0] && sorts.every((s) => s === sorts[0])) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); }
+  for (const of of kinds) { if (didTheSame(of)) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); }
   const owed = []; if (quit && leavers.some((x) => !x.to)) { // what was not pressed: here, or in a panel that was not opened any more
     const met = new Set(); const walk = (list, path) => list.forEach((c) => { if (leaver(c, path)) { const way = wayOf(path, c); met.add(way); if (c.unused === UNUSED.left) owed.push({ way, nth: nthOf(c, list, path) }); } walk(c.inside || [], [...path, c]); });
     walk(all, []); for (const { way } of leavers) if (!met.has(way)) { met.add(way); owed.push({ way, nth: 0 }); }

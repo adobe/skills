@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UNUSED, compareActions, nameOf, sayAction } from '../actions-compare.mjs';
-import { kindsOf, recordActions, sortOfUse } from '../actions-use.mjs';
+import { didTheSame, kindsOf, recordActions, sortOfUse } from '../actions-use.mjs';
 
 const card = (n, more = {}) => ({ id: n, kind: 'button', made: 'button(b,i) ', at: 'page', w: 200, text: `Place ${n}`, says: '', y: n * 40, ...more }); const cards = (n, more) => Array.from({ length: n }, (_, i) => card(i + 1, typeof more === 'function' ? more(i) : more));
 assert.equal(kindsOf(cards(8))[0].length, 8); assert.deepEqual(kindsOf(cards(7)), [], 'seven are too few');
@@ -17,6 +17,10 @@ for (const [what, more] of [['made in another way', (i) => ({ made: `button(${'b
 assert.deepEqual(kindsOf(Array.from({ length: 31 }, (_, i) => card(i, { text: String(i + 1) }))), [], 'the days of a calendar have a rule of their own');
 const did = (o) => ({ appeared: [], gone: [], media: [], ...o }); const t = { k: 'text', t: 'x' };
 assert.deepEqual([{ did: did({ none: true }) }, { did: did({ appeared: [t] }), closed: true }, { did: did({ appeared: [t] }), closed: false }, { did: did({ gone: [t] }) }, { did: did({ appeared: [t], gone: [t] }), text: 'All', made: 'button ' }, { did: did({ appeared: [t], gone: [t] }), text: 'A card', made: 'button(b,i) ' }, { did: did({ unclear: [t], none: true }) }, {}].map(sortOfUse), ['nothing', 'shows', 'shows, stays', null, null, 'shows', null, null]);
+const shows = (o) => ({ did: did({ appeared: [t] }), ...o }); const rest = { inside: [{ unused: UNUSED.time }] };
+for (const [what, l, is] of [['three alike', [shows(), shows(), shows()], true], ['one stays open, of the others nobody knows', [shows({ closed: false }), shows(), shows()], true], ['one stays open, one closes', [shows({ closed: false }), shows({ closed: true }), shows()], false],
+  ['the time ran out in the last one', [shows(), shows(), shows(), shows(rest)], true], ['the time ran out in the last one, and its words went away', [shows(), shows(), shows(), { did: did({ gone: [t] }), ...rest }], false], ['the time ran out in the last one, and it closes beside one that stays', [shows({ closed: false }), shows(), shows(), shows({ closed: true, ...rest })], false], ['two, and one in which the time ran out', [shows(), shows(), shows(rest)], false], ['one does nothing', [shows(), shows(), shows(), { did: did({ none: true }) }], false],
+  ['one of which nobody can tell', [shows(), shows(), shows(), { did: did({ gone: [t] }) }], false], ['none can be told', [1, 2, 3].map(() => ({ did: did({ gone: [t] }) })), false]]) assert.equal(didTheSame(l), is, what);
 console.log('✓ which controls are of a kind, and what three of them did');
 
 const { newContext, openBrowser } = await import('../../../stardust/scripts/browser.mjs'); let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch { console.log('skip  actions-kind (playwright not importable from the scripts dir)'); process.exit(0); }
