@@ -82,12 +82,19 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
   it again. Where the source lists copies of an image (`srcset`), take its largest resized copy, not the original upload,
-  though the list can name that too: its colours can be others than visitors see. The platform serves an image 2000 px
-  wide, or 750 below a 600 px viewport: never ask for less. Where the source shows its own file (`nat` in
-  `live-snapshot.json`) at a third of its width or smaller, and at 100 px or wider, 750 looks softer than the source: ask
-  for 2000 at every width, `createOptimizedPicture(src, alt, false, [{ width:
-  '2000' }])` from `aem.js` (it loads lazily). Not for the first large picture of a page. The check lists the ones that
-  came smaller as `REPAIR`: no page fails by it, repair them all the same.
+  though the list can name that too: its colours can be others than visitors see. By itself the platform
+  gives a page a copy of 2000 px, or 750 below a 600 px window. Ask for the width of the file the live page loads in each
+  window (`own` or `file` in the page file; `nat` in `live-snapshot.json`), and no more than 2000, or 1200 below 600 px. From
+  a wider file every edge in the photo differs and the page is several times as heavy; from a narrower one the photo is soft.
+  In the block's code, the widest window first, switching where the source does; the second line keeps it sharp on fine screens:
+  ```js
+  const picture = createOptimizedPicture(src, alt, false, [{ media: '(min-width: 1200px)', width: '316' }, { media: '(min-width: 600px)', width: '729' }, { width: '505' }]); // from aem.js, loads lazily
+  picture.querySelectorAll('source').forEach((s) => { s.srcset += ` 1x, ${s.srcset.replace(/width=(\d+)/, (_, w) => `width=${Math.min(s.media ? 2000 : 1200, 2 * w)}`)} 2x`; });
+  ```
+  Where the live file is cut to another shape than ours, more is needed for the same sharpness: 576x576 there and ours 16:9
+  is 1024. The first large picture of a page too, but in `decorateMain`, before the page shows: changed later it is loaded
+  twice. The check lists photos that came narrower, or from a file twice as wide or more, as `REPAIR`: no page fails by it,
+  repair them all the same.
 - The first step of a page marks only the first `img` of the first section as urgent. Where that section is a bar, breadcrumbs
   or a text, the large picture below it stays lazy and stands in line behind scripts and other pictures, for seconds on a slow
   line. Mark it at the end of `decorateMain`, and leave `loadEager` as it is: `const first = main.isConnected &&

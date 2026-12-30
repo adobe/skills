@@ -44,7 +44,7 @@ import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
 import { frameLine, readSide, STOOD_STILL } from './page-file.mjs';
-import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels } from './picture-size.mjs';
+import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
 import { keepPoints, placesLine, pointIn, pointsHere } from './served-from.mjs';
@@ -508,7 +508,7 @@ export function heightsAnyway(rows, blocksOf) {
   return rows.filter((r) => bad.includes(r) || (r.pass && blocksOf(r.slug).some((b) => touched.has(b)))).map((r) => heightLine(r.slug, r.widths)).filter(Boolean);
 }
 /** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each; data for search engines, and a menu that says where the visitor is, that the live page has and ours has not. → lines */
-export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows), ...firstRepairs(rows), ...headRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...dayRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
+export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows), ...firstRepairs(rows), ...headRepairs(rows), ...wideRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...dayRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -1183,7 +1183,7 @@ export async function lateFiles(files, { ask, clear = null, waitMs = 60000, ever
 export async function lateCode(ctx, origin, waitMs = Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000)) {
   const files = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => join(d, f)));
   const live = liveSite(origin); let auth = null;
-  const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; keepPoints(pointIn(r.headers())); if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); return b && b.equals(readFileSync(f)) ? 'same' : 'older'; };
+  const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; keepPoints(pointIn(r.headers?.())); if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); return b && b.equals(readFileSync(f)) ? 'same' : 'older'; };
   const clear = live && (async (f) => {
     if (auth === null) { try { const lib = ['../../stardust/scripts/lib/da-token.mjs', '../stardust/lib/da-token.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const T = await import(lib.href); const token = T.readDaToken(T.daTokenSource()); auth = token ? { authorization: `Bearer ${token}` } : {}; } catch { auth = {}; } }
     const r = await ctx.request.post(`https://admin.hlx.page/cache/${live.org}/${live.site}/${live.ref}/${f}`, { timeout: 20000, headers: auth }).catch(() => null);

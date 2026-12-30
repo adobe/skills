@@ -3,15 +3,17 @@ import { existsSync, readFileSync } from 'node:fs';
 /**
  * skills/replica/scripts/picture-size.mjs — which photos look softer from the platform's 750 px copy than on the source, and which of ours still do.
  *
- * The one place for that rule: page-file.mjs says ASK FOR 2000 by it, check-once.mjs looks by it whether ours was loaded large enough, and lists what is
- * not as REPAIR (it fails no page), close-run.mjs names what is still open. And which pictures are drawn from another copy than on the live page, wider or
+ * The one place for that rule: page-file.mjs says ASK FOR <width> by it, check-once.mjs looks by it whether ours was loaded large enough, and lists what is
+ * not as REPAIR (it fails no page), and the photos from a file much wider than there (wideRepairs), close-run.mjs names what is still open. And which pictures are drawn from another copy than on the live page, wider or
  * narrower, or cut at another place: a hint beside the percentage of a page that fails (copyHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
  */
 export const LARGEST = 2000; // px: the widest copy the platform makes
 const widthOf = (nat) => Number(String(nat || '').split('x')[0]) || 0;
-/** The first picture of a page like this comes at once and stays as it is: a larger copy would be late. */
-export const isLarge = (p, width) => !!p.nat && p.box[2] > 0.5 * width && p.box[1] < 900;
 /** The source draws its own file at a third of its width or smaller, and not as a small sign or face. */
+/** How wide a copy to ask for in a window of `width`: as wide as the file the live page loads, the first large picture included, and LARGEST where that is wider. A wider one is shrunk by the browser, and every edge in it is another. Measured on ten pages: with live's width five page × widths went under 1 %, none got worse. */
+export const askFor = (live, width = SMALL_WINDOW) => Math.min(live, width < SMALL_WINDOW ? ENOUGH : LARGEST);
+/** Below a window of 600 px, where the platform's own copy is 750, no wider one than ENOUGH: fifteen photos of 1400 px and more in a place of 330 differ from the live page's file by 0.1 % drawn from 1200 or 2000, on a screen three times as fine by 0.5 and 0.1 (from 750 by 2.1), and 2000 is twice as heavy. */
+const SMALL_WINDOW = 600; const ENOUGH = 1200;
 export const looksSoft = (p) => p.box[2] >= 100 && widthOf(p.nat) >= 3 * p.box[2];
 
 const nameIn = (u) => String(u || '').split('/').pop();
@@ -71,10 +73,22 @@ export async function picturesInPage(waitMs = 1500) {
     const px = !measured || !e.naturalWidth ? e.naturalWidth : Number((/[?&]width=(\d+)/.exec(src) || [])[1]) || 0;
     const css = getComputedStyle(e); const n = window.__sdIndex?.get(e); let [l, t, r, d] = [b.left, b.top, b.right, b.bottom]; // what the frames around it leave of it
     if (n !== undefined && css.position !== 'fixed') for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) { const s = getComputedStyle(p); const f = p.getBoundingClientRect(); if (/hidden|clip/.test(s.overflowX)) { l = Math.max(l, f.left); r = Math.min(r, f.right); } if (/hidden|clip/.test(s.overflowY)) { t = Math.max(t, f.top); d = Math.min(d, f.bottom); } }
-    const cut = Math.max(l - b.left, t - b.top, b.right - r, b.bottom - d) > 1; return { ...(n === undefined ? {} : { n }), ...(cut ? { shown: r - l > 2 && d - t > 2 ? [l + window.scrollX, t + window.scrollY, r - l, d - t] : null } : {}), fit: css.objectFit, at: css.objectPosition, shape: e.naturalHeight ? e.naturalWidth / e.naturalHeight : 0, src, alt: (e.alt || '').replace(/\s+/g, ' ').trim().slice(0, 60), px, box: [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height] };
+    const block = e.closest('.block[data-block-name]')?.dataset.blockName; const cut = Math.max(l - b.left, t - b.top, b.right - r, b.bottom - d) > 1; return { ...(n === undefined ? {} : { n }), ...(cut ? { shown: r - l > 2 && d - t > 2 ? [l + window.scrollX, t + window.scrollY, r - l, d - t] : null } : {}), ...(block ? { block } : {}), fit: css.objectFit, at: css.objectPosition, shape: e.naturalHeight ? e.naturalWidth / e.naturalHeight : 0, src, alt: (e.alt || '').replace(/\s+/g, ' ').trim().slice(0, 60), px, box: [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height] };
   });
 }
 
+const copyWidth = (p) => p.px ?? widthOf(p.nat);
+/** How wide a picture is drawn in its place, what `object-fit` cuts off included. */
+const drawnWidth = (p, shape) => { const [, , w, h] = p.box; return p.fit === 'cover' ? Math.max(w, h * shape) : /^(contain|scale-down)$/.test(p.fit || '') ? Math.min(w, h * shape) : w; };
+/**
+ * How wide our file has to be to be as sharp as the live page's: as wide as that one, and more where that one is cut already and ours is the whole photo of which the place shows a part
+ * (a square file of 576 px there, ours 16:9: 1024). 0 = nobody can tell. Pure.
+ */
+export function sameDetail(p, o, px = copyWidth(p)) {
+  const [w, h] = String(p.nat || '').split('x').map(Number); const there = h ? w / h : 0; if (!px || !there || !o.shape || Math.abs(there / o.shape - 1) <= 0.03) return px || 0; return Math.round((px * drawnWidth(o, o.shape)) / drawnWidth(p, there));
+}
+/** From here on a file is much wider than the live page's. Measured inside the photos: from twice to four times as wide 0.3 points more differ, above that 4, below next to nothing. */
+const MUCH_WIDER = 2;
 /** The same photo on both sides = the same width and place across, the name and then the height decide. → [[live, ours]]. Pure. */
 function samePhotos(live, ours) {
   const free = new Set(ours); const out = [];
@@ -87,24 +101,35 @@ function samePhotos(live, ours) {
 /**
  * Of one page at one width: the photos that look soft from a 750 px copy on the live page's measure, and that we loaded with fewer pixels than the live
  * page has and fewer than the platform can give.
- * → { first: the first large picture (not ours to change), soft: [{ src, n, ours, shown, live, px }] }, n = the how manieth with this address. Pure.
+ * And the other way round: `wide`, from a file MUCH_WIDER than there.
+ * → { soft: [{ src, n, ours, shown, live, px }], wide: [{ src, n, block, live, px }] }, n = the how manieth with this address. Pure.
  */
 export function tooFewPixels(live, ours, width) {
-  const seen = {}; const nth = new Map(live.map((p) => { seen[p.src] = (seen[p.src] || 0) + 1; return [p, seen[p.src]]; })); const first = live.find((p) => isLarge(p, width)); const soft = [];
+  const seen = {}; const nth = new Map(live.map((p) => { seen[p.src] = (seen[p.src] || 0) + 1; return [p, seen[p.src]]; })); const soft = []; const wide = [];
   for (const [p, own] of samePhotos(live, ours)) {
-    const w = p.box[2]; if (p !== first && looksSoft(p) && own.px > 0 && own.px < widthOf(p.nat) && own.px < LARGEST && !/\.svg(\?|$)/.test(own.src)) soft.push({ src: p.src, n: nth.get(p), ours: own.src, shown: Math.round(w), live: widthOf(p.nat), px: own.px });
+    const w = p.box[2]; if (looksSoft(p) && own.px > 0 && own.px < 0.98 * askFor(sameDetail(p, own, widthOf(p.nat)), width) && !/\.svg(\?|$)/.test(own.src)) soft.push({ src: p.src, n: nth.get(p), ours: own.src, shown: Math.round(w), live: sameDetail(p, own, widthOf(p.nat)), px: own.px });
+    else if (w >= 100 && own.px > 0 && !drawing(p, own)) { const there = sameDetail(p, own); if (there > 0 && own.px >= MUCH_WIDER * askFor(there, width)) wide.push({ src: p.src, n: nth.get(p), ...(own.block ? { block: own.block } : {}), live: there, px: own.px }); }
   }
-  return { first: first ? { src: first.src, n: nth.get(first) } : null, soft };
+  return { soft, ...(wide.length ? { wide } : {}) };
 }
 
 const short = (u) => { try { const a = new URL(u, 'https://x'); return a.searchParams.get('url') || a.pathname; } catch { return u; } };
-/** What is still ours to do on a page, from its record's widths ({ width: { pictures: tooFewPixels } }): one line per photo. The first large picture of one width is left alone at all. Pure. */
+/** `[[window, width]]` in words: one number where it is the same in all of them. Pure. */
+export const askEach = (l) => (new Set(l.map(([, n]) => n)).size === 1 ? `${l[0][1]}` : l.map(([w, n]) => `${n} at ${w}`).join(', '));
+/** What is still ours to do on a page, from its record's widths ({ width: { pictures: tooFewPixels } }): one line per photo. Pure. */
 export function pictureRepairs(widths = {}) {
-  const rows = Object.entries(widths).filter(([, r]) => r.pictures); const one = (x) => `${x.n} ${x.src}`; const firsts = new Set(rows.map(([, r]) => r.pictures.first).filter(Boolean).map(one)); const by = new Map();
-  for (const [w, r] of rows) for (const s of r.pictures.soft) if (!firsts.has(one(s))) { const k = `${s.src} ${short(s.ours)}`; if (!by.has(k)) by.set(k, { ...s, at: new Set(), sizes: [] }); by.get(k).at.add(w); by.get(k).sizes.push(s.px); }
-  return [...by.values()].map((s) => `photo ${short(s.src)}: ours has ${[...new Set([Math.min(...s.sizes), Math.max(...s.sizes)])].join(' to ')} px, the live page's ${s.live} (at ${[...s.at].join(', ')}). Ask for ${LARGEST} (SKILL.md): ${short(s.ours)}`);
+  const rows = Object.entries(widths).filter(([, r]) => r.pictures); const by = new Map();
+  for (const [w, r] of rows) for (const s of r.pictures.soft) { const k = `${s.src} ${short(s.ours)}`; if (!by.has(k)) by.set(k, { ...s, at: new Map(), sizes: [] }); by.get(k).at.set(w, s.live); by.get(k).sizes.push(s.px); }
+  const span = (n) => [...new Set([Math.min(...n), Math.max(...n)])].join(' to '); const ask = (at) => askEach([...at].map(([w, live]) => [w, askFor(live, Number(w))]));
+  return [...by.values()].map((s) => `photo ${short(s.src)}: ours has ${span(s.sizes)} px, the live page's ${span([...s.at.values()])} (at ${[...s.at.keys()].join(', ')}). Ask for ${ask(s.at)} (SKILL.md): ${short(s.ours)}`);
 }
 
+/** The photos of all pages from a file much wider than the live page's: one line, [] = none. The repair is one place, the block they stand in. rows = [{ slug, widths }]. Pure. */
+export function wideRepairs(rows = []) {
+  const all = new Map(); for (const r of rows) for (const [w, x] of Object.entries(r.widths || {})) for (const s of (x.pictures || {}).wide || []) { const k = `${r.slug} ${s.n} ${s.src}`; const had = all.get(k); if (!had || s.px / s.live > had.px / had.live) all.set(k, { ...s, slug: r.slug, w }); } if (!all.size) return [];
+  const l = [...all.values()].sort((a, b) => b.px / b.live - a.px / a.live); const by = new Map(); for (const s of l) by.set(s.block || '', (by.get(s.block || '') || 0) + 1); const [f] = l; const pages = new Set(l.map((s) => s.slug)).size;
+  return [`${l.length} photo${l.length > 1 ? 's' : ''} on ${pages} page${pages > 1 ? 's' : ''} from a file at least twice as wide as the live page's: ${[...by].sort((a, b) => b[1] - a[1]).map(([b, n]) => `${b ? `block ${b}` : 'outside a block'} (${n})`).join(', ')}. The browser shrinks it, every edge differs, and it is several times as heavy. Ask for the live page's width in each window (SKILL.md), in the code of that block. The widest: ${short(f.src)} on ${f.slug} at ${f.w}, ${f.live} px there, ${f.px} here`];
+}
 /**
  * The hint for a page that fails for its pixels: the pictures that show the same and are drawn from another copy, so every letter in them has other edges. Not a
  * finding: the verdict stays. A srcset, not one fixed copy: a fine screen needs the wide one. Measured on five long pages: another copy changes about 2 % of the pixels of the
@@ -114,14 +139,13 @@ const COPY_SHARE = 0.05;
 const mostly = (p) => p.share >= 0.5 && p.share >= 1.5 * p.area;
 /** Where the comparison itself points at a picture: what differs lies mostly inside pictures, or a spot lies in this one. Without that a hint would stand on nearly every page of some sites, and name no cause. Pure. */
 const pointsAt = (px) => (p) => !!px && !px.pass && ((!!px.pictures && mostly(px.pictures)) || (px.spots || []).some((s) => s.x < p.box[0] + p.box[2] && s.x + s.w > p.box[0] && s.y < p.box[1] + p.box[3] && s.y + s.h > p.box[1]));
-const copyWidth = (p) => p.px ?? widthOf(p.nat); const drawing = (p, o) => [p, o].some((x) => /\.svg([?#]|$)/i.test(x.src));
+const drawing = (p, o) => [p, o].some((x) => /\.svg([?#]|$)/i.test(x.src));
 /** Is ours drawn from a file of another width than the live page's? → { there, here } in px, or null: not, or nobody can tell. Pure. */
-export function otherCopy(p, o) { const there = copyWidth(p); const want = Math.min(there, LARGEST); return there > 0 && o.px > 0 && !drawing(p, o) && Math.abs(want - o.px) > 0.02 * want ? { there, here: o.px } : null; }
+export function otherCopy(p, o, width) { const there = sameDetail(p, o); const want = askFor(there, width); const most = Math.max(want, askFor(there)); return there > 0 && o.px > 0 && !drawing(p, o) && (o.px < 0.98 * want || o.px > 1.02 * most) ? { there, here: o.px } : null; }
 export function copyHint(live = [], ours = [], page = {}, compared = null) {
-  const px = copyWidth; const want = (p) => Math.min(px(p), LARGEST);
-  const l = samePhotos(live, ours).filter(([p]) => pointsAt(compared)(p)).filter(([p, o]) => otherCopy(p, o)); if (!l.length || l.reduce((n, [p]) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null;
-  const [p, o] = l[0]; const w = want(p); const place = Math.round(p.box[2]);
-  return `hint: the copies can be one cause: ${l.length === 1 ? 'a picture is' : `${l.length} pictures are`} drawn from a file of another width than on the live page, and every edge in ${l.length === 1 ? 'it' : 'them'} differs. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${px(p)} px wide there, ${o.px} here, in a place of ${place} px. Let the browser choose as there: srcset with "…?width=${w} ${w}w"${w < LARGEST ? ` and "…?width=${LARGEST} ${LARGEST}w"` : ''} (one entry for each width the live page loads), sizes "${p.sizes && p.sizes.length < 60 ? p.sizes : `${place}px`}"`;
+  const l = samePhotos(live, ours).filter(([p]) => pointsAt(compared)(p)).filter(([p, o]) => otherCopy(p, o, page.width)); if (!l.length || l.reduce((n, [p]) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null;
+  const [p, o] = l[0]; const { there } = otherCopy(p, o, page.width); const place = Math.round(p.box[2]);
+  return `hint: the copies can be one cause: ${l.length === 1 ? 'a picture is' : `${l.length} pictures are`} drawn from a file of another width than on the live page, and every edge in ${l.length === 1 ? 'it' : 'them'} differs. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${there} px wide there, ${o.px} here, in a place of ${place} px. Ask for the live page's width in each window (SKILL.md), here ${askFor(there, page.width)}`;
 }
 
 const middle = (at) => { const m = /^([\d.]+)% ([\d.]+)%$/.exec(at === 'center' ? '50% 50%' : at || '50% 50%'); return m ? [Number(m[1]), Number(m[2])] : null; };

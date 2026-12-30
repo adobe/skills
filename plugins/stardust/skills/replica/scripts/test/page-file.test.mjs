@@ -59,7 +59,7 @@ await check('every text and picture stands in the file with its box at each widt
   const r = await run(); assert.equal(r.code, 0, r.out); const t = file('bread');
   assert.match(line(t, 'A page about bread'), /^ *h1 t\d+ "A page about bread" @ 0,60,360,32 \| 0,60,1440,48$/); assert.match(t, /: 28\/32 40\/48 · 700 · Arial · #222222 · start/);
   assert.match(line(t, 'Bread is'), /"Bread is \[strong t\d+: baked daily\] in \[a t\d+ → \/oven: our oven\], by hand\." @ 50,\d+,260,48 \| 50,\d+,1340,24$/); assert.match(line(t, 'section#card'), /bg #eeeeff @/);
-  assert.match(line(t, 'large.svg'), /own 1200x800 alt "A loaf" ASK FOR 2000 @ 50,[\d.]+,150,100 \| 50,[\d.]+,300,200/);
+  assert.match(line(t, 'large.svg'), /own 1200x800 alt "A loaf" ASK FOR 1200 @ 50,[\d.]+,150,100 \| 50,[\d.]+,300,200/);
 });
 await check('what is drawn at one width only, in a shape, in a shut panel or only read aloud is there and says so; what is never drawn is counted', () => {
   const t = file('bread'); assert.match(line(t, 'from your phone'), /@ 0,[\d.]+,360,24 \| -$/); assert.match(line(t, 'small.svg'), /alt "In a triangle" \(in a shape\)/); assert.match(line(t, 'shut panel'), /@ closed$/); assert.match(line(t, 'Next slide'), /@ beside$/); assert.match(line(t, 'The next one'), /@ beside 60,40 \| beside 60,40$/);

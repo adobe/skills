@@ -27,7 +27,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spacesApart, textOf } from './hard-spaces.mjs';
 import { QUEUE, withBrowser } from './run-queue.mjs';
-import { isLarge, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
+import { askEach, askFor, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
 import { stylesOf } from './page-styles.mjs';
 import { sheetAt } from './live-sheets.mjs';
 
@@ -194,7 +194,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
   const stacked = (it) => [...stacks.values()].filter((x) => x.at === it).map((x) => x.said).join('');
   // where the source offers a list of copies the browser gives the size of the place, not of the file: nothing is said then
   const chosen = (at) => at.some((x, k) => { const p = x && x.on && x.said && sides[k].copies ? sides[k].copies.get(x.i) : null; return p && ((p.all && p.all.length > 1) || p.px !== undefined); });
-  let first = true; const lines = [];
+  const lines = [];
   for (const it of items) {
     const { u, e } = it; const { at } = u; const pad = '  '.repeat(it.depth); if (it.kind === 'aloud') { lines.push({ it, line: `${pad}${e.sel} "${flat(e.own)}" (only read aloud)` }); continue; }
     const box = places(at); const states = at.map((x) => (x && x.on ? (AWAY[x.state] ? '' : x.state) : null)); const state = states.some(Boolean) ? ` (${row(states.map((s) => (s === '' ? 'whole' : s)))})` : '';
@@ -202,9 +202,8 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     if (it.kind === 'picture') {
       const own = row(at.map((x) => (x && x.on && x.said ? x.said.nat || '' : null))); const fit = row(at.map((x) => (x && x.on && x.said ? x.said.of || '' : null))); const src = file(sourceOf(e));
       const sources = e.parent >= 0 && sides[at.indexOf(e)].els[e.parent].tag === 'picture' ? kidsOf(sides[at.indexOf(e)].els[e.parent].node).filter((c) => c[0] === 'source' && c[1] && c[1].media).map((c) => [c[1].media, file((c[1].srcset || c[1]['data-srcset'] || '').trim().split(/[\s,]+/)[0])]).filter(([, f]) => f && f !== src).map(([m, f]) => ` ${m}: ${f}`) : [];
-      const large = first && at.some((x) => x && x.on && x.said && isLarge({ nat: x.said.nat, box: x.box }, sides[at.indexOf(x)].width)); if (large) first = false;
-      const soft = !large && at.some((x) => x && x.on && x.said && looksSoft({ nat: x.said.nat, box: x.box }));
-      line += `${src ? ` ${src}` : ''}${own && !chosen(at) ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft ? ' ASK FOR 2000' : ''}`;
+      const soft = at.map((x, k) => [x, sides[k].width]).filter(([x]) => x && x.on && x.said && looksSoft({ nat: x.said.nat, box: x.box })).map(([x, w]) => [w, askFor(parseInt(x.said.nat, 10), w)]);
+      line += `${src ? ` ${src}` : ''}${own && !chosen(at) ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft.length ? ` ASK FOR ${askEach(soft)}` : ''}`;
     } else if (it.kind !== 'box') {
       if (it.kind === 'text') line += ` ${letter(at)} "${words(u)}"`; else if (a['aria-label']) line += ` aria "${a['aria-label']}"`;
       if (a.href !== undefined) line += goesTo(a); if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
@@ -216,7 +215,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
   const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
     `Made from the frozen captures at ${widths.join(', ')} px. One element per line, in the order of the page, indented below the element that holds it. "## n" starts a part of this file, not of the page.`,
     `After "@": its box, x,y,width,height in px from the page's top left corner, to 0.1 px, one per width (${widths.join(' | ')}): x,y alone = the size given last, "-" = not drawn there. t1, t2 … = its type, listed below ("=" the same as the width before).`,
-    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR 2000 = the platform\'s 750 px copy looks softer here (SKILL.md). NEW TAB = the link opens one: ours too.',
+    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR n = the platform\'s 750 px copy looks softer here (SKILL.md). NEW TAB = the link opens one: ours too.',
     'Instead of a box: closed = in a panel or menu that is shut there, beside = past the left, right or top edge of the page; one word alone = at every width. Of a picture its size stands with it.',
     'cut off = a box hides more than half of it, in a shape = seen through a clip-path, whole, in part or not at all.', '',
     'NOT in this file, ask for it:',
@@ -320,7 +319,7 @@ export function offAt(live, ours) {
   pairs.forEach(([l, o], i) => {
     const near = l.pic ? (small(l) || (l.key === 'picture|' && isDrawing(l)) ? NEAR.icon : NEAR.picture) : NEAR.text; const d = dy[i] - moved; from = moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`, 4 * Math.abs(d) * live.side.width); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`, moves(l, d)); }
     if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`, moves(l, v));
-      const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q);
+      const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q, live.side.width);
       if (shape && !live.passed && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l) / 10); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
     const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`, moves(l, x));
     if (l.rows !== o.rows && l.whole === o.whole) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
