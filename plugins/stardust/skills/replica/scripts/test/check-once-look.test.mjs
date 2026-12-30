@@ -39,5 +39,11 @@ try {
     const gone = face('A', GONE) + face('F', LOCAL); await look(gone, T('A, F')); assert.equal(await state('A'), 'error'); assert.notEqual(await look(gone, T('A, F')), no, 'the font failed, so the other one draws');
     const G = face('A', GONE) + css.replace('"A"', '"Z"'); assert.notEqual(await look(G, '<p style="font:20px A, F"></p>'), await look(G, '<p style="font:20px A, F"></p>', load('F')), 'the one before it failed: its state counts');
   });
+  await check('a rule for a marker, a first letter, a placeholder: it counts on a page that has something it is for, and changes no other page of the same sheet', async () => {
+    const LIST = '<div class="legal"><ul><li>One</li></ul><p>Words</p><input placeholder="Name"></div>'; const none = await look('', TWO); const bare = await look('', LIST);
+    for (const rule of ['.legal li::marker{color:#c00}', '.legal > p::first-letter{color:#c00}', '.legal ::placeholder{color:#c00}', '.other, .legal li::marker{color:#c00}', '@media (width > 100px){.legal li::marker{color:#c00}}', '.legal{& li::marker{color:#c00}}']) { assert.notEqual(await look(rule, LIST), bare, rule); if (!rule.includes('&')) assert.equal(await look(rule, TWO), none, rule); }
+    for (const rule of ['.legal input:not(:placeholder-shown)::placeholder{color:#c00}', '.legal :is(li, p)::marker{color:#c00}', '.legal input:is(:not(:placeholder-shown), .x)::-webkit-search-cancel-button{color:#c00}']) assert.notEqual(await look(rule, LIST), bare, rule);
+    assert.notEqual(await look('::selection{color:#c00}', TWO), none, 'for everything'); assert.notEqual(await look('::-webkit-scrollbar{width:4px}', TWO), none);
+  });
 } finally { await browser.close(); }
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed'); process.exit(failed ? 1 : 0);
