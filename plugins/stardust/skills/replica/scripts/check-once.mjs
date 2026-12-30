@@ -24,7 +24,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
+import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -537,6 +537,11 @@ export function noTimeLine(rows) {
   const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, n: ((x.actions || {}).notes || []).filter((y) => y.detail && y.detail.endsWith(UNUSED.time)).length }))).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
   return `${l.reduce((s, x) => s + x.n, 0)} control(s) not compared, no time left: ${l.slice(0, 6).map((x) => `${x.slug} ${x.w} px (${x.n})`).join(', ')}${l.length > 6 ? ` and ${l.length - 6} more` : ''}. Nobody knows whether ours do the same there: use the ones that matter by hand, and say the number in the report`;
 }
+/** On which pages a part of the live page had not come when it was used, twice: what stands there does was compared with nothing. One line, or ''. Those pages can pass, a run can do nothing about it. rows = [{ slug, widths }]. Pure. */
+export function notComeLine(rows) {
+  const l = rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => ((x.actions || {}).notes || []).filter((y) => /had not come when it was used/.test(y.detail || '')).map((y) => `${r.slug} ${w} px: ${y.detail}`)));
+  return l.length ? `Not compared, for the live page itself was not complete: ${l.slice(0, 6).join('; ')}${l.length > 6 ? `; and ${l.length - 6} more` : ''}. Whether ours works the same there nobody knows: say so in the report, there is nothing to repair` : '';
+}
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : r.owed ? ' owed' : ' ✗'}`);
   const ws = s._provenance.widths;
@@ -544,7 +549,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed, s.finalLeft)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...(noTimeLine(s.rows) ? [`${noTimeLine(s.rows)}.`, ''] : []), ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...s.rows.map((r) => spacesLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Hint, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
+    ...(noTimeLine(s.rows) ? [`${noTimeLine(s.rows)}.`, ''] : []), ...(notComeLine(s.rows) ? [`${notComeLine(s.rows)}.`, ''] : []), ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...s.rows.map((r) => spacesLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Hint, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -778,6 +783,19 @@ async function freeze(o) {
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
   /** The site answered with a block page: said once, and nothing of it is loaded any more. What is not captured yet ends here. */
   let ended = false; const halted = (p, w) => { const s = liveStopped(p.url); if (!s) return false; bad += 1; tellChecks(`${p.slug} ${w}`, stoppedLine(s)); if (!ended) { ended = true; console.log(`NOW: ${stoppedLine(s)}`); } return true; };
+  /**
+   * The live page can be used in another load than that of its picture (a restarted freeze), and a list can come in one and not in the other. Then what it does would be compared with nothing, and nobody would know. The page
+   * is used once more, in one load more; not where the site has shown an error page. What is missing again stays in the record (`notCome`) and is said of the page: no fault of ours, and no pass in silence.
+   */
+  const cameLate = async (p, w, dir, capture) => {
+    const f = join(dir, 'actions', 'record.json'); const rec = readJson(f); if (!rec || rec.notCome) return; const snap = readJson(join(dir, 'live-snapshot.json')) || {}; const items = snap.probes?.contentPresence?.inv?.items; const lacks = (r) => notCome(items, r);
+    let l = lacks(rec); if (l.length && !errorTexts(snap).length && !readJson(againFile(), []).some((x) => x.error)) {
+      const aside = join(dir, 'actions-only'); rmSync(aside, { recursive: true, force: true }); await capture(aside, false); const next = actionRecord(join(aside, 'actions')); const m = next && lacks(next);
+      if (m && m.length < l.length) { l = m; rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(aside, 'actions'), join(dir, 'actions')); } rmSync(aside, { recursive: true, force: true });
+      log(o, 'used again', { slug: p.slug, width: w, lacked: lacks(rec).length, left: l.length }); console.log(`freeze ${p.slug} ${w}: a part of the live page had not come when it was used. It was used once more: ${l.length ? `${sayNotCome(l)}. What it does stays not compared` : 'now it is there'}`);
+    }
+    writeJson(f, { ...readJson(f), notCome: l.slice(0, 60) });
+  };
   /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
   const frozen = async ({ p, w }, again = false) => {
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
@@ -802,6 +820,7 @@ async function freeze(o) {
     if (!again && (r.code === 124 || (noActions && /actions not recorded: STUCK/.test(said)))) {
       log(o, 'capture stuck', { slug: p.slug, width: w, actions: !!noActions }); say(p, w, `NOT captured yet: ${noActions ? 'its pictures are there, its menus and actions are not' : 'the live page stopped advancing'}. It is taken once more by itself, alone${noActions ? '; its pictures can be judged' : '; until then the page is not judged, do not wait for it'}`); return noActions ? 'actions' : 'pictures';
     }
+    if (r.code === 0 && acts && !noActions && o.stage !== 'prototype') await cameLate(p, w, dir, capture);
     if (noActions) { bad += 1; const why = (said.match(/actions not recorded: .*/) || ['no reason given'])[0]; tellChecks(`${p.slug} ${w}`, why); say(p, w, `its actions are not recorded, its pictures can be judged, but it cannot pass before you start freeze again and they are: ${why}`); } else if (r.code === 0) {
       tellChecks(`${p.slug} ${w}`); if (had) reused += 1; const x = acts && actionRecord(join(dir, 'actions')); if (x) { notUsed += x.late; forms += x.forms.length; }
       for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
@@ -1796,7 +1815,7 @@ async function checkNow(o) {
   if (o.stage !== 'prototype') { const own = (slug) => Object.keys((chosen.has(slug) && inputs(chosen.get(slug)).blocks) || {}).filter((b) => !/^(header|footer|fragment)$/.test(b)); const tall = heightsAnyway(pages, own); tall.slice(0, 3).forEach((l) => console.log(`while you repair it: ${l} than on the live page. Fails nothing, needs no check of its own`)); if (tall.length > 3) console.log(`… and ${tall.length - 3} more such pages in ${join(out, 'summary.md')}`); }
   // the same for its texts: here for a page that is repaired anyway
   const hard = pages.filter((r) => !r.pass && !r.owed && !r.lost).map((r) => spacesLine(r.slug, r.widths)).filter(Boolean); hard.slice(0, 5).forEach((l) => console.log(`hint: ${l}`)); if (hard.length > 5) console.log(`… and ${hard.length - 5} more such pages in ${join(out, 'summary.md')}`);
-  if (noTimeLine(pages)) console.log(noTimeLine(pages)); const open = openNotes(pages);
+  if (noTimeLine(pages)) console.log(noTimeLine(pages)); if (notComeLine(pages)) console.log(notComeLine(pages)); const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = [...openRepairs(pages), ...features.repairs, ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
   if (o.stage !== 'prototype' && !byHand && wasSaid()) console.log(handNow());

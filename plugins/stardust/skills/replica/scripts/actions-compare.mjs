@@ -151,6 +151,19 @@ export function pastScreen(live, build, width) {
 const higher = (live, build) => sameTexts(live, build).filter(([l, b]) => b.h > l.h * 1.12 && b.h - l.h > 3).sort(([l, b], [m, c]) => c.h / m.h - b.h / l.h)[0] || null;
 const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return r.length ? { left: Math.min(...r.map((x) => x.x)), top: Math.min(...r.map((x) => x.y)), right: Math.max(...r.map((x) => x.x + x.w)), bottom: Math.max(...r.map((x) => x.y + x.h)) } : null; };
 
+/**
+ * What the live page's frozen picture shows and was not there when the page was used: a list whose data had not come. items = the picture's texts (contentPresence), live = the record of
+ * the actions. Read as words, for the two cut a text at other places. A heading is enough, or three texts: less than that is a line nobody sees, or a counter. Not what plays by itself. → [{ k, t, y }]. Pure.
+ */
+export function notCome(items, live) {
+  const said = new Set([...(live.words || []), ...(live.links || []).map((x) => x.t), ...live.controls.flatMap((c) => [c.text, c.says])].flatMap(words)); if (!said.size) return [];
+  const plays = (i) => (live.plays || []).some((p) => i.x < p.x + p.w && i.x + i.w > p.x && i.y < p.y + p.h && i.y + i.h > p.y);
+  const l = (items || []).filter((i) => i.state === 'visible' && /^(text|heading|button)$/.test(i.kind) && i.text && i.y >= 0 && !plays(i)).filter((i) => { const w = words(i.text); const n = w.filter((x) => said.has(x)).length; return w.length === 1 ? !n : n < w.length - 1 && n * 2 < w.length; });
+  return l.length >= 3 || l.some((i) => i.kind === 'heading') ? l.map((i) => ({ k: i.kind, t: i.text.slice(0, 80), y: Math.round(i.y) })) : [];
+}
+/** The same in words. Pure. */
+export const sayNotCome = (l) => `${l.length} text(s) of the live page had not come when it was used: ${l.slice(0, 4).map((x) => `"${x.t}"`).join(', ')}${l.length > 4 ? ', …' : ''} (y ${Math.min(...l.map((x) => x.y))} to ${Math.max(...l.map((x) => x.y))})`;
+
 /** One part of a live record's `start` (startNow) in words. Pure. */
 export const sayStart = (m) => (m.box ? `${m.box} at y ${m.y} is moved by ${m.to.map((v, i) => v - m.from[i]).map((v, i) => (v ? `${v} px ${i ? 'down' : 'sideways'}` : '')).filter(Boolean).join(' and ')}` : `"${m.control}" at y ${m.y} is switched ${m.off ? 'off' : 'on'}`);
 /** What did not start as in the live page's picture, where a control or slider stands: up to 120 px above or below it. Pure. */
@@ -162,7 +175,7 @@ export const sayLeft = (r) => `"${r.left.after}" left this page for ${r.left.to}
  * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. seen = the texts of the live page's frozen picture (onlyOurs). → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
 export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity, seen = [] }) {
-  const problems = []; const notes = []; let compared = 0;
+  const problems = []; const notes = []; let compared = 0; if (live.notCome?.length) notes.push({ control: ['the page'], what: 'not compared', detail: sayNotCome(live.notCome) });
   for (const [r, side] of [[live, 'live'], [build, 'our']]) if (r.left) { const c = r.controls.find((x) => nameOf(x) === r.left.after.split(' › ')[0]); problems.push({ control: [r.left.after], what: `left the ${side} page`, detail: sayLeft(r), time: true, left: true, ...(c?.at === 'header' ? { header: true } : {}) }); }
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
   const addresses = (rows, spell) => new Set(rows.filter((r) => r.href).map((r) => spell(r.href)));
