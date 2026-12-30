@@ -27,6 +27,16 @@ export function watchActions(armed) {
     S.sent.push({ how, to: to.slice(0, 200), method: String(form.getAttribute('method') || 'get').toLowerCase() });
   };
   add.call(window, 'submit', (e) => { if (!on()) return; e.preventDefault(); e.stopImmediatePropagation(); note(e.target, 'event'); }, true);
+  // A link to another page, once the actions are used: its click is stopped here, first of all. A site that changes the page by script asks whether it was (every router does), and
+  // no lock on the network sees such a change. At the change of the address it would be too late: the new page is drawn before or without it. `its`: the page's own code stopped it, so it leads nowhere
+  add.call(window, 'click', (e) => {
+    S.click = null; if (!on() || !window.__sdAct || S.free || window !== window.top) return; const a = e.composedPath().find((n) => n.localName === 'a' && typeof n.href === 'string' && n.hasAttribute('href'));
+    if (!a || !/^https?:$/.test(a.protocol) || (a.target && !/^_(self|top|parent)$/i.test(a.target)) || (a.origin === location.origin && a.pathname === location.pathname)) return;
+    const c = { a, its: false }; S.click = c; e.preventDefault(); const its = () => { c.its = true; };
+    Object.defineProperties(e, { preventDefault: { value: its }, returnValue: { get: () => false, set: (v) => { if (v === false) its(); } } });
+  }, true);
+  /** The link of the last click, if that was stopped: { to: where it would have gone, its }. */
+  S.stopped = () => { const c = S.click; S.click = null; return c && { to: c.a.href.split('#')[0], its: c.its }; };
   const native = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function submit() { if (on()) note(this, 'script'); else native.call(this); };
 }
@@ -214,8 +224,11 @@ export function installActions() {
   /** Of what was seen before: what now stands outside the window with the box that is fixed to it, { its id: the id of that box }. */
   S.out = () => { fresh(); const m = {}; S.held.forEach((e) => { if (!e.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return; const b = e.getBoundingClientRect(); if (b.width < 2 || (b.bottom > 1.5 && b.top < innerHeight - 1.5)) return; const p = pinOf(e); if (p && !shown(e)) m[id(e)] = id(p); }); return m; };
   S.pin = (i) => { const e = S.els[i]; if (!e?.isConnected) return null; fresh(); const p = pinOf(e); return p ? id(p) : null; };
+  // The page was left without a navigation: the address is another page's, and most of what stood between header and footer is gone. A panel with an address of its own leaves it there
+  const from = location.pathname; const core = all().filter((e) => own(e) && e.checkVisibility() && where(e) === 'page');
+  const isLeft = () => location.pathname !== from && core.filter((e) => e.isConnected && e.checkVisibility()).length <= core.length / 2;
   S.state = () => ({
-    scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, path: location.pathname + location.search + location.hash, step: window.navigation?.currentEntry?.index ?? 0,
+    left: isLeft(), scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, path: location.pathname + location.search + location.hash, step: window.navigation?.currentEntry?.index ?? 0,
     // `plays`: not one whose file is broken or missing; `waits`: it starts by itself as soon as enough of it is here
     media: [...document.querySelectorAll('video,audio')].filter((v) => !v.closest(FOREIGN)).map((v) => { const works = !v.error && v.networkState !== 3; return { id: id(v), plays: !v.paused && works, waits: v.paused && v.autoplay && works && v.networkState !== 0 }; }),
   });
@@ -320,6 +333,15 @@ export function installActions() {
     }
     return null;
   };
+  /** A place in the window where nothing is to be pressed, outside this box: [x, y] or null. */
+  S.empty = (box) => {
+    for (const py of [0.95, 0.8, 0.6, 0.4]) for (const px of [0.02, 0.98, 0.5, 0.25, 0.75]) {
+      const x = innerWidth * px; const y = innerHeight * py; if (box && x > box.x - 24 && x < box.r + 24 && y + scrollY > box.y - 24 && y + scrollY < box.b + 24) continue;
+      let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; }
+      if (hit && !hit.closest('a,button,input,select,textarea,label,summary,iframe,video,[role=button],[role=tab],[onclick]') && getComputedStyle(hit).cursor !== 'pointer') return [x, y];
+    }
+    return null;
+  };
   /** Does what lies over it belong to one of these rows (an open panel: they are in it, or it is the box around them)? */
   S.under = (i, among) => {
     const e = S.els[i]; if (!e?.isConnected) return false; const b = e.getBoundingClientRect(); const own = among.map((j) => S.els[j]).filter((x) => x?.isConnected);
@@ -370,7 +392,7 @@ export function installActions() {
   // what moved in the last look for calm, or since the look before it: `left` = where everything in the window stood then
   let left = new Map(); let swung = new Set(); let before = { at: 0, swung, rested: left };
   S.glance = () => { left = boxes(); }; // what has just come into view
-  S.mark = () => { before = { at: performance.now(), swung, rested: left }; }; // now it is used
+  S.mark = () => { if (window.__sdActions) window.__sdActions.click = null; before = { at: performance.now(), swung, rested: left }; }; // now it is used
   /** Which of these moved before that already? Also one of which nobody knows, since it was out of view. */
   S.swayed = (ids) => ids.filter((i) => { const e = S.els[i]; if (!e || !before.rested.has(e)) return true; for (let p = e; p; p = up(p)) if (before.swung.has(p) || drifts.get(p) < before.at) return true; return false; });
   let stood = null;

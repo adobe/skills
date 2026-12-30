@@ -390,8 +390,10 @@ const actionReasons = (a) => { if (a.error) return [a.error]; const l = a.proble
 export const TIME_UP = 'not judged, no fault of the page and no round used: there was no time left for';
 /** Nor where a panel that ours opened and could not close lay over it. */
 const LIES_UNDER = 'not judged, no round used: a panel of the page stayed open over';
+/** Nor where a control changed the address and the page by a script: what came after it is not recorded. */
+const WAS_LEFT = 'not judged, no round used: a control left the page while it was used:';
 /** The width with that: alone it is owed, beside a failure it is said. `timeUp` = in how many checks in a row (timesUp). Pure. */
-function withTime(r) { const l = ((r.actions || {}).problems || []).filter((p) => p.time); if (!l.length) return r; const say = (head, x) => (x.length ? [`${head} ${x.slice(0, 3).map(sayAction).join('; ')}${x.length > 3 ? ` … (${x.length})` : ''}`] : []); const line = [...say(TIME_UP, l.filter((p) => !p.under)), ...say(LIES_UNDER, l.filter((p) => p.under))].join('; '); return r.reasons.length ? { ...r, reasons: [...r.reasons, line] } : { ...owe(r, line), timeUp: l.some((p) => p.what === ONCE_MORE) ? 0 : 1 }; }
+function withTime(r) { const l = ((r.actions || {}).problems || []).filter((p) => p.time); if (!l.length) return r; const say = (head, x) => (x.length ? [`${head} ${x.slice(0, 3).map(sayAction).join('; ')}${x.length > 3 ? ` … (${x.length})` : ''}`] : []); const line = [...say(TIME_UP, l.filter((p) => !p.under && !p.left)), ...say(LIES_UNDER, l.filter((p) => p.under)), ...say(WAS_LEFT, l.filter((p) => p.left))].join('; '); return r.reasons.length ? { ...r, reasons: [...r.reasons, line] } : { ...owe(r, line), timeUp: l.some((p) => p.what === ONCE_MORE) ? 0 : 1 }; }
 /** After two checks in which nothing of the page changed another one does not help: the check cannot see it (close-run.mjs). Pure. */
 export const timesUp = (old, now, same) => (now.timeUp && same && old && old.timeUp ? { ...now, timeUp: old.timeUp + 1 } : now);
 /**

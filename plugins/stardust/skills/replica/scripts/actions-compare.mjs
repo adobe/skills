@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 13; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 14; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -14,7 +14,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 /** A slider's arrow, or one of its dots. Pure. */
 export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
-export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', header: 'same header as an earlier page' };
+export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', left: 'the page was left before', header: 'same header as an earlier page' };
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
@@ -126,12 +126,15 @@ const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return
 export const sayStart = (m) => (m.box ? `${m.box} at y ${m.y} is moved by ${m.to.map((v, i) => v - m.from[i]).map((v, i) => (v ? `${v} px ${i ? 'down' : 'sideways'}` : '')).filter(Boolean).join(' and ')}` : `"${m.control}" at y ${m.y} is switched ${m.off ? 'off' : 'on'}`);
 /** What did not start as in the live page's picture, where a control or slider stands: up to 120 px above or below it. Pure. */
 const startAt = (live, y) => (live.start || []).filter((m) => y >= m.y - 120 && y <= m.y + m.h + 120).slice(0, 3);
+/** A record that ends where a control left the page (useActions), in words. Pure. */
+export const sayLeft = (r) => `"${r.left.after}" left this page for ${r.left.to}, by a script that no lock stops: nothing was used after it, and ${r.left.lost ? `${r.left.lost} controls are` : 'what it had opened is'} not recorded`;
 /**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
  * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
 export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity }) {
   const problems = []; const notes = []; let compared = 0;
+  for (const [r, side] of [[live, 'live'], [build, 'our']]) if (r.left) { const c = r.controls.find((x) => nameOf(x) === r.left.after.split(' › ')[0]); problems.push({ control: [r.left.after], what: `left the ${side} page`, detail: sayLeft(r), time: true, left: true, ...(c?.at === 'header' ? { header: true } : {}) }); }
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
   const addresses = (rows, spell) => new Set(rows.filter((r) => r.href).map((r) => spell(r.href)));
   // a slider is judged as a whole: which slide a dot or an arrow brings depends on the one before
@@ -155,7 +158,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', off.map((k) => { const [v, of] = apart(k); return `${k} ${v > 0 ? '+' : ''}${Math.round(v)} px${of}`; }).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };
   /** Listed here and not used: a fault, but where the time ran out or an open panel lay over it nobody knows (`time`: neither a fault nor a pass). A panel that stays open here only is a fault of its own (does not close). */
-  const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : {}));
+  const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : b.unused === UNUSED.left ? { time: true, left: true } : {}));
   const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
   const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near, over) => {
@@ -169,7 +172,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (d?.unclear) { note(UNCLEAR, `${b ? '' : 'not found here; '}on the live page only ${told(d.unclear)} changed`); return; }
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
       if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
-      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : {}); else note('not found here', `not used on the live page: ${l.unused}`); return;
+      if (sure) say('missing', build.late ? `${build.late} of our controls were not used, ${UNUSED.time}: it may show only after one of them` : '', build.late ? { time: true } : build.left ? { time: true, left: true } : {}); else note('not found here', `not used on the live page: ${l.unused}`); return;
     }
     if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
     const toChapter = typeof l.there === 'string' && b.to; const far = Math.max(60, (live.height || 0) / 100); let stands = false; // it stands at the chapter afterwards, as the live page does
@@ -181,6 +184,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
       if (known && !stands && Math.abs(d.scroll) > 40 && Math.abs(b.did.scroll) < 3) { compared += 1; say('scrolls nowhere', `on the live page ${d.scroll} px, to "${l.there.slice(0, 40)}"`); return; }
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
+    if (l.unsure) note('not checked', 'whether it opens something here before it leads away');
     if (d.none) return; compared += 1; const e = b.did;
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else unusable(b, say); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
@@ -207,7 +211,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
     // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
     if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
-    if (l.closed && b.closed === false) say('does not close');
+    if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close'); }
     if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
@@ -266,7 +270,7 @@ export function bothSay(first, second, secondLive) {
   const same = (p, q) => less(p) || less(q) || (p.of && q.of ? p.of.some((w) => q.of.includes(w)) : p.by && q.by ? Object.keys(p.by).some((k) => p.by[k] * q.by[k] > 0) : true); const stands = (p) => (again.get(key(p)) || []).some((q) => same(p, q));
   const unused = new Set(); const walk = (list, way) => list.forEach((c) => { const w = [...way, nameOf(c).slice(0, 40)]; if (c.unused) unused.add(w.join(' › ')); walk(c.inside || [], w); }); walk(secondLive.controls, []);
   const at = (p) => p.control.join(' › '); // what the first look could not tell is what the second one says of the same control
-  return first.flatMap((p) => (p.live ? second.filter((q) => at(q) === at(p)) : [p])).filter((p) => p.live || stands(p) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
+  return first.flatMap((p) => (p.live ? second.filter((q) => at(q) === at(p)) : [p])).filter((p) => p.live || p.left || stands(p) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
 }
 export const ONCE_MORE = 'has to be used on the live page once more'; const EMPTIES = 'leaves an empty place on the live page'; const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
@@ -283,7 +287,7 @@ export function tellNotes(notes) {
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {
   if (!record.header.same || !owner) return record;
-  const mine = (c) => c.at === 'header'; return { ...record, header: { key: record.header.key }, controls: [...owner.controls.filter((c) => mine(c) && !c.late), ...record.controls.filter((c) => !(mine(c) && c.unused === UNUSED.header))] };
+  const mine = (c) => c.at === 'header'; return { ...record, ...(record.left || owner.left ? { left: record.left || owner.left } : {}), header: { key: record.header.key }, controls: [...owner.controls.filter((c) => mine(c) && !c.late), ...record.controls.filter((c) => !(mine(c) && c.unused === UNUSED.header))] };
 }
 /** The record without them: they are judged on the page they were used on. Pure. */
 export const withoutHeader = (record) => ({ ...record, controls: record.controls.filter((c) => c.unused !== UNUSED.header) });

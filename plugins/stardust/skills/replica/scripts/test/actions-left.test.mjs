@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, max-len, no-await-in-loop, no-restricted-syntax */
+/**
+ * skills/replica/scripts/test/actions-left.test.mjs — a site that changes the page by script: a menu's word that is a link is never pressed to close its panel, the click on a link to
+ * another page is stopped in the page, and where a button leaves the page all the same, nothing is used after it and the record says so. What opens something here still does.
+ *   node test/actions-left.test.mjs [--pure]      --pure: only what needs no browser
+ */
+import assert from 'node:assert/strict'; import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+import { bothSay, compareActions, nameOf, sayAction, withHeader } from '../actions-compare.mjs';
+import { ACTIONS_VERSION, actionsText, recordActions } from '../actions-use.mjs';
+
+let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1500)}`); } };
+const done = () => { console.log(failed ? `\nactions-left: ${failed} check(s) failed` : '\nactions-left: all checks passed'); process.exit(failed ? 1 : 0); };
+const place = (h) => new URL(h, 'http://a.test').pathname; const compare = (l, b) => compareActions(l, b, { place });
+
+const opens = { by: 'press', appeared: [{ k: 'text', t: 'More words', x: 0, y: 300, w: 90, h: 20 }], gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null, none: false };
+const button = (text, y, more) => ({ kind: 'button', at: 'page', text, says: text, x: 300, y, w: 90, h: 40, ...more });
+const record = (controls, more = {}) => ({ version: ACTIONS_VERSION, url: 'http://a.test/', width: 1440, height: 3000, header: { key: 'k' }, used: 1, links: [], words: [], forms: [], controls, ...more });
+const whole = () => record([button('First', 400, { did: opens }), button('Second', 900, { did: opens })]);
+const cut = () => record([button('First', 400, { did: { ...opens, appeared: [], goes: '/other' } }), button('Second', 900, { unused: 'the page was left before' })], { left: { after: 'First', to: '/other', lost: 1 } });
+await check('a record that was cut off is neither a fault of the page nor a pass, on either side, and no second look takes that away', () => {
+  for (const [l, b] of [[cut(), whole()], [whole(), cut()]]) { const { problems } = compare(l, b); const mine = problems.filter((p) => p.left); assert.ok(mine.length, JSON.stringify(problems)); assert.ok(mine.every((p) => p.time)); assert.ok(!problems.some((p) => !p.time && p.control[0] === 'Second'), JSON.stringify(problems)); assert.equal(bothSay(mine.slice(0, 1), [], whole()).length, 1); }
+  assert.match(sayAction(compare(cut(), whole()).problems[0]), /"First" left this page for \/other, by a script that no lock stops: nothing was used after it, and 1 controls are not recorded/); assert.match(actionsText(cut()), /"First" left this page/); assert.ok(!/left this page/.test(actionsText(whole())));
+  assert.ok(withHeader(record([], { header: { key: 'k', same: 'home' } }), cut()).left, 'a page that has its menus from such a record is not judged whole either');
+});
+await check('how a panel was closed is no fault by the way it is pressed; one that stays open with nothing to excuse it is', () => {
+  const one = (more) => record([button('Menu', 40, { at: 'header', did: opens, ...more })]);
+  assert.deepEqual(compare(one({ closed: true, shut: 'press' }), one({ closed: false, shut: 'link' })).problems, []); assert.equal(compare(one({ closed: true }), one({ closed: false, shut: 'link' })).problems[0].what, 'does not close'); assert.deepEqual(compare(one({ closed: false, shut: 'link' }), one({ closed: true, shut: 'press' })).problems, []);
+});
+if (process.argv.includes('--pure')) done();
+
+try { await import('playwright'); } catch { console.log('skip  actions-left, in a browser (playwright not importable from the scripts dir)'); done(); }
+const { newContext, openBrowser } = await import('../../../stardust/scripts/browser.mjs'); const root = mkdtempSync(join(tmpdir(), 'left-')); const browser = await openBrowser({ mode: 'chrome' });
+// two menu words that are links; their panels open when they are pointed at. `stays`: a panel stays when the mouse is gone
+const menu = (stays) => `<header><nav><ul>${['Visit', 'Join'].map((w) => `<li><a href="/${w.toLowerCase()}" data-link aria-expanded="false">${w}</a><div class="panel"><p>${w} us today</p><a href="/${w.toLowerCase()}/one" data-link>${w} one</a><p>All about ${w}</p></div></li>`).join('')}</ul></nav></header>
+  <script>document.querySelectorAll('nav li').forEach((l)=>{l.onmouseenter=()=>{document.querySelectorAll('nav li').forEach((o)=>o.classList.remove('on'));l.classList.add('on')};${stays ? '' : "l.onmouseleave=()=>l.classList.remove('on')"}});${stays === 'empty' ? "document.addEventListener('click',(e)=>{if(!e.target.closest('nav'))document.querySelectorAll('nav li').forEach((o)=>o.classList.remove('on'))})" : ''}</script>`;
+// the router of such a site: it asks whether the click was stopped, then changes the page after `ms`
+const router = (ms) => `<script>const go=(to)=>setTimeout(()=>{history.pushState({},'',to);document.querySelector('main').innerHTML='<h1>Another page</h1><p>'+to+'</p><button>Other button</button>'},${ms});document.addEventListener('click',(e)=>{const a=e.target.closest('a[data-link]');if(!a||e.defaultPrevented)return;e.preventDefault();window.gone=a.pathname;go(a.pathname)})</script>`;
+const more = '<button id="m">More</button><p id="w" hidden>These are more words</p><script>m.onclick=()=>{w.hidden=!w.hidden}</script>';
+const sites = {
+  menu: () => `${menu('stays')}<main><h1>Home</h1><p>Words of the page</p>${more}</main>${router(300)}`, empty: () => `${menu('empty')}<main><h1>Home</h1><p>Words of the page</p>${more}</main>${router(300)}`,
+  button: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p>${more}<button id="g">Find</button><button id="z">Later</button><p id="y" hidden>Later words</p></main>${router(300)}<script>g.onclick=()=>go('/found');z.onclick=()=>{y.hidden=!y.hidden}</script>`,
+  slow: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p><button id="g">Find</button>${more}<button id="z">Later</button><p id="y" hidden>Later words</p></main>${router(2600)}<script>g.onclick=()=>go('/found');z.onclick=()=>{y.hidden=!y.hidden}</script>`,
+  dialog: (asks) => `<main><h1>Home</h1><p>Words of the page</p><a id="d" href="/login" aria-haspopup="dialog" aria-expanded="false">Sign in</a>${more}<a href="#far" aria-expanded="false">Further down</a><div id="b" hidden style="position:fixed;inset:200px;background:#fff"><p>Welcome back here</p><p>Your name please</p><button id="c">Close</button></div><h2 id="far" style="margin-top:2000px">Far down</h2><div style="height:1500px"></div></main>${router(300)}<script>d.onclick=(e)=>{if(${asks}&&e.defaultPrevented)return;e.preventDefault();b.hidden=false};c.onclick=()=>{b.hidden=true}</script>`,
+  own: () => `<main><h1>Home</h1><p>Words of the page</p><p>And others</p><button id="q">Quick look</button><div id="b" hidden style="position:fixed;inset:200px;background:#fff"><p>A closer look</p><button id="c">Close</button></div>${more}</main><script>q.onclick=()=>{history.pushState({},'','/look');b.hidden=false};c.onclick=()=>{b.hidden=true};addEventListener('popstate',()=>{b.hidden=true})</script>`,
+  brief: () => `<main><h1>Home</h1><p>Words of the page</p><button id="k">Blink</button></main><script>k.onclick=()=>{setTimeout(()=>history.pushState({},'','/brief'),100);setTimeout(()=>history.replaceState({},'','/'),400)}</script>`,
+  plain: () => `${menu()}<main><h1>Home</h1><p>Words of the page</p><a href="/login" aria-haspopup="true">Sign in</a>${more}</main>`,
+};
+let n = 0; const use = async (site, arg, width = 1440) => {
+  const c = await newContext(browser, { viewport: { width, height: 900 } }); const p = await c.newPage(); const asked = [];
+  await p.route('**/*', (r) => { asked.push(new URL(r.request().url()).pathname); return r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title><style>body{margin:0;font:16px/20px Arial}ul{display:flex;gap:40px;margin:0;padding:10px}li{list-style:none}.panel{display:none;position:absolute;top:40px;left:0;width:500px;background:#eee}li.on .panel{display:block}main{padding:260px 20px 0}[hidden]{display:none!important}</style>${sites[site](arg)}</html>` }); }); await p.goto('http://a.test/');
+  const pressed = []; const click = p.mouse.click.bind(p.mouse); p.mouse.click = async (x, y, o) => { pressed.push(await p.evaluate(([a, b]) => document.elementFromPoint(a, b)?.closest('a,button')?.textContent || '', [x, y])); return click(x, y, o); };
+  n += 1; const r = await recordActions(p, join(root, String(n)), { width }); const now = await p.evaluate(() => ({ h1: document.querySelector('h1').textContent, gone: window.gone || null })); await c.close(); return { r, asked, pressed, now, of: (name) => r.controls.find((x) => nameOf(x) === name) };
+};
+const shows = (c) => (c.did?.appeared || []).map((r) => r.t).filter(Boolean);
+await check('menu words that are links are never pressed to close their panel: it says that it does not close, and the next menu and the page are recorded', async () => {
+  const { r, of, pressed, now } = await use('menu'); assert.deepEqual(now, { h1: 'Home', gone: null }); assert.ok(!pressed.includes('Visit') && !pressed.includes('Join'), pressed.join()); assert.equal(r.left, undefined);
+  for (const w of ['Visit', 'Join']) { assert.ok(shows(of(w)).includes(`${w} us today`), JSON.stringify(of(w))); assert.deepEqual([of(w).did.by, of(w).did.goes], ['hover', null]); } assert.deepEqual([of('Visit').closed, of('Visit').shut, r.addresses], [false, 'link', undefined]); assert.deepEqual(shows(of('More')), ['These are more words']);
+});
+await check('one that a press in an empty place closes is closed', async () => { const { of, now } = await use('empty'); assert.equal(now.h1, 'Home'); for (const w of ['Visit', 'Join']) assert.deepEqual([of(w).closed, of(w).shut], [true, undefined]); });
+await check('a button that leaves the page by script: where it leads is recorded, nothing is used after it, on the page that came either', async () => {
+  const { r, of, pressed } = await use('button'); assert.equal(of('Find').did.goes, '/found'); assert.deepEqual([shows(of('Find')), of('Later').unused, r.left], [[], 'the page was left before', { after: 'Find', to: '/found', lost: 1 }]); assert.equal(r.url, 'http://a.test/'); assert.deepEqual(shows(of('More')), ['These are more words']); assert.equal(pressed.at(-1), 'Find'); assert.ok(!of('Other button'));
+});
+await check('the page comes seconds later: nothing of it is booked on another control', async () => { const { r, of } = await use('slow'); assert.ok(r.left, JSON.stringify(r.controls)); for (const c of r.controls) assert.ok(!shows(c).includes('Another page'), JSON.stringify(c)); assert.ok(!of('Other button')); assert.equal(r.left.to, '/found'); assert.deepEqual(r.addresses.map((a) => a.to), ['/found']); assert.ok(r.addresses[0].ms > 2600 && r.addresses[0].after, JSON.stringify(r.addresses)); });
+await check('an address that changes and comes back is in the record, with its moment and the control before it', async () => { const { r } = await use('brief'); assert.equal(r.left, undefined); assert.deepEqual(r.addresses.map((a) => [a.to, a.after]), [['/brief', 'Blink'], ['/', 'Blink']]); assert.ok(r.addresses[1].ms >= r.addresses[0].ms); });
+for (const asks of [false, true]) await check(`a link that opens a dialog still does${asks ? ', where its code asks whether the click was stopped' : ''}; a link to a place in the page still scrolls`, async () => { const { r, of, now } = await use('dialog', asks); assert.ok(shows(of('Sign in')).includes('Welcome back here'), JSON.stringify(of('Sign in'))); assert.equal(of('Sign in').closed, true); assert.equal(now.h1, 'Home'); assert.equal(r.left, undefined); assert.ok(of('Further down').did.scroll > 1000, JSON.stringify(of('Further down').did)); });
+await check('a panel with an address of its own is a panel: the page is not left', async () => { const { r, of } = await use('own'); assert.equal(r.left, undefined); assert.ok(shows(of('Quick look')).includes('A closer look')); assert.deepEqual(shows(of('More')), ['These are more words']); });
+await check('a page without a router: its links lead where they led, its panels close, and no other page is asked for', async () => { const { r, of, asked, now } = await use('plain'); assert.equal(now.h1, 'Home'); assert.deepEqual([of('Sign in').did.goes, of('Sign in').did.none, of('Sign in').did.appeared.length], ['http://a.test/login', false, 0]); assert.deepEqual([of('Visit').closed, of('Visit').shut], [true, undefined]); assert.equal(r.left, undefined); assert.deepEqual(asked.filter((x) => x !== '/' && x !== '/favicon.ico' && x !== '/login'), []); });
+await browser.close(); rmSync(root, { recursive: true, force: true }); done();
