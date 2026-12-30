@@ -111,7 +111,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   /** What changed since a, once what the press started has ended; d = what the first look saw. */
   const ended = async (a, d) => {
     if (!runsOn() || quit) return d; const from = Date.now(); const end = until(); let now = d;
-    do { while (wanted.size && Date.now() < end) await sleep(100); now = changes(a, await still(Math.max(100, end - Date.now()), true), restless); } while (runsOn() && Date.now() < end && !quit);
+    do { while (wanted.size && Date.now() < end) await sleep(100); now = diff(a, await still(Math.max(100, end - Date.now()), true)); } while (runsOn() && Date.now() < end && !quit);
     wanted.forEach((q) => endless.add(askedOf(q))); awaited += Date.now() - from; return now;
   };
   const park = () => point(Math.round(width / 2), 896);
@@ -119,7 +119,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // parts that play by themselves, a demo that starts again and again: what changes in one of them while something else is used is not credited to that. `said` = for a control that stands in such a
   // part itself, the words that came there without it: others it did bring
   const parts = []; let said = null; const plays = (r) => !!r.s && !(said && !said.has(`${r.k} ${r.t}`.replace(/\d+/g, '#'))); const diff = (a, b) => changes(a, b, restless, plays);
-  const study = async () => { const from = Date.now(); for (const { words, ...p } of await act('plays', STUDY_MS, 7000)) { parts.push(p); words.forEach((w) => { if (!moving.some((o) => o.k === w.k && o.t === w.t)) moving.push(w); }); } studied += Date.now() - from; };
+  const study = async () => { const from = Date.now(); for (const { words, ...p } of await act('plays', STUDY_MS, 7000, tried.filter((c) => c.did?.box && !c.closed).map((c) => c.did.box))) { parts.push(p); words.forEach((w) => { if (!moving.some((o) => o.k === w.k && o.t === w.t)) moving.push(w); }); } studied += Date.now() - from; };
   // `pressed`: after a press. What stood still before it was set going by it, and is no part of what never rests: → started, their rows
   const watch = async (ms = 900, pressed = false) => {
     await act('watch', 'begin'); const a = await see(); await sleep(0.4 * ms); await act('watch', 'look'); const mid = await see(); await sleep(0.6 * ms); await act('watch', 'end'); const b = await see();
@@ -149,18 +149,26 @@ export async function useActions(page, { width, shot = async () => null, earlier
    * `clean` = no press so far left anything behind: what plays after one that did may have been set going by it, and is never taken for a part that plays by itself
    */
   let idle = null; let clean = true; let studies = 0; const elsewhere = (x, y) => { const c = diff(x, y); const by = Math.abs(c.scroll) > 2; const far = (r) => !by || [x, y].every((o) => r.y + r.h < o.state.scroll - 500 || r.y > o.state.scroll + 1400); return [...c.appeared, ...c.gone].some((r) => r.k === 'text' && far(r)); };
+  /**
+   * A demo that plays only while a visitor looks at it is not seen from the top. `came` = the page just after it was scrolled to a control, `a` = when it had come to rest. Words that changed in between may only have
+   * come with the scroll; do they change once more within half a second, that part of the page is watched as well, three times a page. Where an earlier press left something, it may be what set it going: never there.
+   */
+  let views = 0; const inView = async (came, a) => {
+    const words = (x, y) => { const c = diff(x, y); return [...c.appeared, ...c.gone].some((r) => r.k === 'text'); }; if (!came || quit || !words(came, a)) return a;
+    const from = Date.now(); await sleep(500); const b = await see(); studied += Date.now() - from; if (quit || !words(a, b)) return a; views += 1; await study(); return Object.assign(await still(900), { pin: a.pin });
+  };
   /** The address is another page's: does that page come, or is it a panel with an address of its own? */
   const comes = async () => { for (let i = 0; i < 5 && !quit; i += 1) { await sleep(400); await see(); } };
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
   const press = async (c, path = []) => {
     const first = !path.length; if (quit) return null; const who = { way: wayOf(path, c), href: c.href, id: c.id, barred: barred(c) }; const since = lock.requests.length; lock.begin(who.way); ways.set(c.id, who); const onOther = () => quit && quit.by.id !== c.id;
-    if (await act('bring', c.id)) { await act('glance'); await sleep(350); }
+    said = null; let came = null; if (await act('bring', c.id)) { await act('glance'); if (first && views < STUDIES) came = await see(); await sleep(350); }
     delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
     for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
-    await sleep(40); let a = await still(900); a.pin = await act('pin', c.id); if (first && idle && studies < STUDIES && !quit && elsewhere(idle, a)) { studies += 1; await study(); a = Object.assign(await still(900), { pin: a.pin }); } idle = null;
+    await sleep(40); let a = await still(900); a.pin = await act('pin', c.id); if (first && idle && studies < STUDIES && !quit && elsewhere(idle, a)) { studies += 1; await study(); a = Object.assign(await still(900), { pin: a.pin }); } else a = await inView(came, a); idle = null;
     const its = parts.length ? await act('says', c.id) : null; said = its && new Set(its); await act('mark'); nav = null; popup = null; if (quit) return null; touched = [who.way, 'pointed at']; await point(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
       await sleep(first ? 260 : 120); const d = diff(a, await still(1500)); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
@@ -391,7 +399,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!stands(c)) continue; c.unused = quit ? UNUSED.like : skip(c); if (c.unused) continue; if (path.length) await wayTo(path); await use();
   }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
-  const lost = quit ? unusedOf(tried, UNUSED.left) : 0;
+  const lost = quit ? unusedOf(tried, UNUSED.left) : 0; if (parts.length) (await act('anew').catch(() => []) || []).forEach((x, i) => { if (parts[i] && x.anew) Object.assign(parts[i], x); }); // a part that the page made anew: how often
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,

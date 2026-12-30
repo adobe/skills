@@ -206,6 +206,17 @@ export function installActions() {
   const S = { ids: new WeakMap(), els: [], ignore: new Set(), held: new Set() };
   // a part of the page that plays by itself, a demo that starts again and again (plays): its element → the words seen in it while nobody touched the page
   const stages = new Map(); const stageOf = (n) => { if (stages.size) for (let p = n.nodeType === 1 ? n : n.parentElement; p; p = up(p)) if (stages.has(p)) return p; return null; };
+  // where such parts stood, { box, words, els: its elements, anew, left }: a page can make one anew, with all that is around it, when it comes back into view. What stands in that place with known words, and is made of them for the greater part, is the
+  // same part again; its element is the largest one that fits in the place. Not what is fixed or belongs to a menu or a window: that lies over it
+  const grounds = []; const norm = (k, t) => `${k} ${t}`.replace(/\d+/g, '#');
+  const again = (e, r) => {
+    const x = r.x + r.w / 2; const y = r.y + r.h / 2; const g = r.t.length > 2 && grounds.find((o) => x > o.box[0] - 8 && x < o.box[2] + 8 && y > o.box[1] - 8 && y < o.box[3] + 8 && o.words.has(norm(r.k, r.t)));
+    if (!g || pinOf(e) || e.closest('header,nav,dialog,[role="dialog"]')) return; let top = e;
+    for (let p = e; p && p !== document.body; p = up(p)) { const b = p.getBoundingClientRect(); if (b.left < g.box[0] - 8 || b.right > g.box[2] + 8 || b.top + scrollY < g.box[1] - 8 || b.bottom + scrollY > g.box[3] + 8) break; top = p; }
+    const said = [top, ...top.querySelectorAll('*')].map(own).filter((w) => w.length > 2); if (said.filter((w) => g.words.has(norm('text', w))).length * 2 >= said.length) { stages.set(top, g.words); g.anew += 1; if (g.els.some((x) => !x.isConnected)) g.left += 1; g.els = [top]; }
+  };
+  /** How often each such part was known again under another element, and how often the one before had left the page by then. */
+  S.anew = () => grounds.map(({ anew, left }) => ({ anew, left }));
   const id = (e) => { if (!S.ids.has(e)) { S.ids.set(e, S.els.length); S.els.push(e); } return S.ids.get(e); };
 
   /**
@@ -229,7 +240,8 @@ export function installActions() {
     const a = link(e); const of = k === 'text' ? drawn(e) : null; // a picture's alternative text can hold all the words of a drawing
     return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
   };
-  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { if (stageOf(e)) r.s = 1; m[r.id] = r; if (pinOf(e)) S.held.add(e); } } return m; };
+  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { m[r.id] = r; if (pinOf(e)) S.held.add(e); if (grounds.length && !stageOf(e)) again(e, r); } }
+    if (stages.size) for (const r of Object.values(m)) if (stageOf(S.els[r.id])) r.s = 1; return m; };
   /** Of what was seen before: what now stands outside the window with the box that is fixed to it, { its id: the id of that box }. */
   S.out = () => { fresh(); const m = {}; S.held.forEach((e) => { if (!e.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return; const b = e.getBoundingClientRect(); if (b.width < 2 || (b.bottom > 1.5 && b.top < innerHeight - 1.5)) return; const p = pinOf(e); if (p && !shown(e)) m[id(e)] = id(p); }); return m; };
   S.pin = (i) => { const e = S.els[i]; if (!e?.isConnected) return null; fresh(); const p = pinOf(e); return p ? id(p) : null; };
@@ -431,9 +443,9 @@ export function installActions() {
   /**
    * Nobody touches the page: which parts of it play by themselves, and what do they say? Looked at until nothing new has come for `quiet` ms (another number in the same words is nothing new), `most` ms at most, and 4 s where nothing changes.
    * What came, went or got other words lies in groups, by its place (what only moves is `drifts`' own); a group plays when it changed at three moments or more, and still did towards the end: what loads, comes into view or counts up once does
-   * not. Its element is the smallest one around all of the group, unless that is most of the page: then each changed thing has its own. → the parts found now: { x, y, w, h, words: [{ k, t }] }
+   * not, nor does what lies in one of the boxes `avoid` { x, y, r, b }. Its element is the smallest one around all of the group, unless that is most of the page: then each changed thing has its own. → the parts found now: { x, y, w, h, of: its element, words: [{ k, t }] }
    */
-  S.plays = async (most, quiet) => {
+  S.plays = async (most, quiet, avoid = []) => {
     const hits = new Map(); const over = new Map(); const line = (i) => { if (over.has(i)) return; const l = []; for (let p = S.els[i]; p; p = up(p)) l.push(p); over.set(i, l); }; // those around it, while it is there
     const begin = performance.now(); let was = S.rows(); Object.values(was).forEach((r) => line(r.id)); const said = new Set(); let fresh = begin; let last = begin;
     const hit = (r, o = r) => {
@@ -451,13 +463,14 @@ export function installActions() {
       const [p, q] = [groups[i], groups[j]]; if (p.box[0] - 24 > q.box[2] || q.box[0] - 24 > p.box[2] || p.box[1] - 24 > q.box[3] || q.box[1] - 24 > p.box[3]) continue;
       groups[i] = { ids: [...p.ids, ...q.ids], at: new Set([...p.at, ...q.at]), words: new Map([...p.words, ...q.words]), box: [0, 1, 2, 3].map((n) => Math[n < 2 ? 'min' : 'max'](p.box[n], q.box[n])) }; groups.splice(j, 1); i = -1; break;
     }
-    groups = groups.filter((g) => g.at.size >= 3 && Math.max(...g.at) * 150 > took / 2); const out = []; const area = (b) => Math.max(1, b[2] - b[0]) * Math.max(1, b[3] - b[1]);
+    groups = groups.filter((g) => !avoid.some((b) => g.box[0] < b.r && g.box[2] > b.x && g.box[1] < b.b && g.box[3] > b.y) && g.at.size >= 3 && Math.max(...g.at) * 150 > took / 2); const out = []; const area = (b) => Math.max(1, b[2] - b[0]) * Math.max(1, b[3] - b[1]);
     for (const g of groups) {
       const lines = g.ids.map((i) => over.get(Number(i)).filter((e) => e.isConnected)).filter((l) => l.length); if (!lines.length) continue;
       const one = lines[0].find((e) => lines.every((l) => l.includes(e))); const b = one && one.getBoundingClientRect();
       const own = one && !/^(html|body|main)$/i.test(one.localName) && b.width * b.height <= 4 * area(g.box) ? [one] : [...new Set(lines.map((l) => l[0]))];
       const words = [...g.words.values()]; own.forEach((e) => { stages.set(e, new Set([...(stages.get(e) || []), ...[...g.words.keys()].map((k) => k.replace(/\d+/g, '#'))])); drift(e); });
-      out.push({ x: Math.round(g.box[0]), y: Math.round(g.box[1]), w: Math.round(g.box[2] - g.box[0]), h: Math.round(g.box[3] - g.box[1]), words });
+      const whole = own.length > 1 ? [] : [own[0].getBoundingClientRect()].map((r) => [r.left, r.top + scrollY, r.right, r.bottom + scrollY]); grounds.push({ box: [0, 1, 2, 3].map((n) => Math[n < 2 ? 'min' : 'max'](g.box[n], ...whole.map((r) => r[n]))), words: new Set([...g.words.keys()].map((k) => k.replace(/\d+/g, '#'))), els: own, anew: 0, left: 0 });
+      out.push({ x: Math.round(g.box[0]), y: Math.round(g.box[1]), w: Math.round(g.box[2] - g.box[0]), h: Math.round(g.box[3] - g.box[1]), of: own.length > 1 ? `${own.length} elements` : `${own[0].localName}${[...own[0].classList].slice(0, 2).map((c) => `.${c}`).join('')}`, words });
     }
     return out;
   };
