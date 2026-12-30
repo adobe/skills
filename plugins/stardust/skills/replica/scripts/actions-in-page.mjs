@@ -342,19 +342,21 @@ export function installActions() {
     const e = S.els[i]; if (!e?.isConnected) return false; const b = e.getBoundingClientRect(); const mid = b.left + b.width / 2; const side = mid < 0 || mid > innerWidth;
     if (b.top >= 0 && b.bottom <= innerHeight && !side) return false; intoView(e, b, side); return true;
   };
+  const byWord = new WeakSet(); // arrows that were pressed on the word of their entry
   /** Where to press it, [x, y] in the window; null when it does not show or something else lies over it. */
   S.point = (i) => {
     fresh(); const e = S.els[i]; if (!e?.isConnected || !shown(e)) return null;
     let b = e.getBoundingClientRect(); if (b.top < 0 || b.bottom > innerHeight) { intoView(e, b, false); b = e.getBoundingClientRect(); }
-    const l = Math.max(b.left, 0); const r = Math.min(b.right, innerWidth);
+    const l = Math.max(b.left, 0); const r = Math.min(b.right, innerWidth); const word = arrowOf(e); let onWord = null; // a row pressed as a whole: its arrow lets the press through, to the entry's own link
     for (const [px, py] of [[0.5, 0.5], [0.5, 0.25], [0.2, 0.5], [0.8, 0.5]]) {
       const x = l + (r - l) * px; const y = b.top + Math.min(b.height * py, 40); let hit = document.elementFromPoint(x, y);
       while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; }
+      if (hit && word?.contains(hit)) onWord ||= [x, y];
       const over = hit?.closest('button,summary,[role=button]'); // its own button, laid over the word
       if (over && !over.contains(e) && !e.contains(over) && spoken(e) && spoken(over).toLowerCase().includes(spoken(e).toLowerCase()) && over.closest('li')?.contains(e)) return [x, y];
       if (hit && (e.contains(hit) || hit.contains(e))) { const a = hit.closest('a[href]'); if (!a || a.contains(e) || !e.contains(a) || e.tagName === 'LI') return [x, y]; }
     }
-    return null;
+    if (onWord) byWord.add(e); return onWord;
   };
   /** A place in the window where nothing is to be pressed, outside this box: [x, y] or null. */
   S.empty = (box) => {
@@ -374,7 +376,7 @@ export function installActions() {
   /** The mouse at [x, y] pressed this control: is it on something else now, or on what appeared? */
   S.strays = (i, [x, y], among) => {
     let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; } if (!hit) return false;
-    const e = S.els[i]; const news = new Set(among.map((j) => S.els[j])); let on = false; for (let n = hit; n; n = up(n)) { if (n === e) return on; if (news.has(n)) on = true; } return true;
+    const e = S.els[i]; const news = new Set(among.map((j) => S.els[j])); let on = false; const word = byWord.has(e) && arrowOf(e); for (let n = hit; n; n = up(n)) { if (n === e || n === word) return on; if (news.has(n)) on = true; } return true;
   };
   /** One of many small things of a kind laid out by hand, as the markers of a map: does another lie over it, or is it outside the map's window? Then waiting does not free it. */
   S.lies = (i) => {
