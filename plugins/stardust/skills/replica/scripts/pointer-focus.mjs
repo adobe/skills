@@ -6,6 +6,7 @@
  * stitch-shot.mjs reads it once per frozen page, at 1440 px, after the picture and before the actions (baseline.json, `states`); page-file.mjs prints it in the head
  * of the page file and `page-file.mjs off` compares it with ours. It is told and fails nothing. What a page's own code does when the mouse comes stands in the
  * actions record. Not read: controls inside a component's shadow root, and what is not seen at rest, as the entries of a closed menu.
+ * Of more than eight that are built alike and are the same at rest the others are taken for the same: one that differs with nothing in its markup to show it is not seen.
  */
 export const STATES_WIDTH = 1440;
 const LIMIT_MS = 5000; const MOST = 400; const KINDS = 8;
@@ -25,22 +26,31 @@ function prepareInPage({ most, forMs }) {
   };
   const values = ([x, q]) => { const s = getComputedStyle(x, q || null); return q && /^(none|normal)$/.test(s.content) ? null : PROPS.map((p) => (!q && /^(content|width|height)$/.test(p) ? '' : s.getPropertyValue(p))); };
   const freeze = document.__sdFreeze; const timesOf = (x, q) => { const s = getComputedStyle(x, q || null); const n = s.transitionDuration.split(',').map((t) => parseFloat(t) || 0); return s.transitionProperty.split(',').map((p, i) => [p.trim(), n[i % n.length]]); };
-  const list = []; if (freeze) freeze.disabled = true; // for this moment only: under the freeze every duration is 0
   // the menu and the first screen come first, then the rest of the page: where the time ends, that is what is known
-  const early = (e) => !!e.closest('header,nav,[role=banner],[role=navigation]') || e.getBoundingClientRect().top + window.scrollY < window.innerHeight; const place = new Map(seen.map((e, i) => [e, i]));
-  for (const e of [...seen.filter(early), ...seen.filter((x) => !early(x))]) {
-    if (list.length >= most || performance.now() - from > forMs) break; const parts = partsOf(e); const chain = []; for (let x = e; x; x = x.parentElement) chain.push(nodeOf(x)); const b = e.getClientRects()[0]; const [mx, my] = [b.left + b.width / 2, b.top + b.height / 2]; const under = (x) => [...x.children].reverse().find((c) => [...c.getClientRects()].some((r) => r.left <= mx && mx <= r.right && r.top <= my && my <= r.bottom)); for (let deep = under(e); deep; deep = under(deep)) chain.unshift(nodeOf(deep)); // the pointer stands on the innermost element
-    list.push({ e, parts, chain, times: parts.map(([x, q]) => timesOf(x, q)), node: nodeOf(e) });
-  }
-  if (freeze) freeze.disabled = false;
+  const early = (e) => !!e.closest('header,nav,[role=banner],[role=navigation]') || e.getBoundingClientRect().top + window.scrollY < window.innerHeight; const place = new Map(seen.map((e, i) => [e, i])); const over = (part) => performance.now() - from > forMs * part;
+  const built = (x) => `${x.localName}${[...x.attributes].filter((a) => /^(class|style|type|role|target|data-|aria-(?!label|describedby|controls|owns))/.test(a.name)).map((a) => `[${a.name}=${a.name === 'style' ? a.value.replace(/-?[\d.]+(px|%)|(z-index: *)-?\d+/g, '$20') : a.value}]`).join('')}`; const chains = new Map(); const path = (x) => { if (!x) return ''; if (!chains.has(x)) chains.set(x, `${path(x.parentElement)}>${built(x)}`); return chains.get(x); };
+  // the markers of a map, the dates of a calendar: hundreds that are built alike. ALIKE of them are looked at; where those are the same at rest, all are
+  const ALIKE = 8; const list = []; const alike = new Map(); const more = [];
+  for (const e of [...seen.filter(early), ...seen.filter((x) => !early(x))]) { const k = `${path(e)}|${e.disabled}|${[...e.querySelectorAll('*')].slice(0, 14).map(built).join()}`; const l = alike.get(k) || alike.set(k, []).get(k); const c = { e, group: l }; if (l.length < ALIKE) { l.push(c); if (list.length < most) list.push(c); } else more.push(c); }
   const calm = new CSSStyleSheet(); const any = ':is(*,#x#x#x#x)'; calm.replaceSync(`${any},${any}::before,${any}::after{transition:none!important}`); // stronger than a rule of the page that says !important itself
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, calm];
   const playing = ([x, q]) => x.getAnimations({ subtree: !!q }).filter((a) => a.effect?.target === x && (a.effect.pseudoElement || '') === q);
   const framed = (a) => Object.keys(Object.assign({}, ...a.effect.getKeyframes())).filter((x) => !/^(offset|computedOffset|easing|composite)$/.test(x)).map((x) => [x.replace(/[A-Z]/g, (u) => `-${u.toLowerCase()}`), x]);
-  for (const c of list) { c.rest = c.parts.map(values); c.plays = c.parts.map((p) => playing(p).map((a) => a.animationName)); }
+  /** Its parts, their values at rest and what plays, as far as the time goes: → those that were looked at. */
+  const look = (l, part) => {
+    const got = []; if (freeze) freeze.disabled = true; calm.disabled = true; // for this moment only: under both every duration is 0
+    for (const c of l) { if (over(part * 0.5)) break; c.parts = partsOf(c.e); c.times = c.parts.map(([x, q]) => timesOf(x, q)); got.push(c); } if (freeze) freeze.disabled = false; calm.disabled = false;
+    for (const c of got) { if (over(part)) break; c.rest = c.parts.map(values); c.plays = c.parts.map((p) => playing(p).map((a) => a.animationName)); } return got.filter((c) => c.plays);
+  };
   // built alike and with the same values at rest: what is read of one is true of all, as of the cards of a list
-  const built = (x) => `${x.localName}${[...x.attributes].filter((a) => /^(class|style|type|role|target|data-|aria-(?!label|describedby|controls|owns))/.test(a.name)).map((a) => `[${a.name}=${a.value}]`).join('')}`; const kinds = new Map(); const chains = new Map(); const path = (x) => { if (!x) return ''; if (!chains.has(x)) chains.set(x, `${path(x.parentElement)}>${built(x)}`); return chains.get(x); };
-  list.forEach((c, n) => { const k = JSON.stringify([path(c.e), c.e.disabled, c.parts.map(([x, q, name]) => [built(x), q, name]), c.rest]); if (!kinds.has(k)) kinds.set(k, n); c.like = kinds.get(k); });
+  const kinds = new Map(); const known = look(list, 0.8); list.length = 0; const kindOf = (c) => { const k = JSON.stringify([path(c.e), c.e.disabled, c.parts.map(([x, q, name]) => [built(x), q, name]), c.rest]); if (!kinds.has(k)) kinds.set(k, list.length); c.like = kinds.get(k); list.push(c); }; known.forEach(kindOf);
+  const loose = (c) => (c.loose ??= JSON.stringify([c.parts.length, c.rest]).replace(/(matrix\((?:[^,)]*,){4})[^)]*\)/g, '$1)')); // where a marker is placed is no difference
+  const [same, apart] = [[], []]; for (const c of more) { const g = c.group; if (!g.every((x) => x.rest)) continue; (g.every((x) => loose(x) === loose(g[0])) ? same : apart).push(c); } // eslint-disable-line no-continue
+  look(apart.slice(0, Math.max(0, most - list.length)), 1).forEach(kindOf); for (const c of same) { c.like = c.group[0].like; list.push(c); }
+  list.forEach((c, n) => { // where the pointer would stand on it: only one of each kind is asked
+    c.chain = []; c.node = null; if (c.like !== n) return; for (let x = c.e; x; x = x.parentElement) c.chain.push(nodeOf(x)); const b = c.e.getClientRects()[0]; const [mx, my] = [b.left + b.width / 2, b.top + b.height / 2]; const under = (x) => [...x.children].reverse().find((y) => [...y.getClientRects()].some((q) => q.left <= mx && mx <= q.right && q.top <= my && my <= q.bottom));
+    for (let deep = under(c.e); deep; deep = under(deep)) c.chain.unshift(nodeOf(deep)); c.node = nodeOf(c.e); // the pointer stands on the innermost element
+  });
   const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }); const inks = new Map();
   const ink = (c) => { if (!inks.has(c)) { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data; inks.set(c, a ? `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}${a === 255 ? '' : `/${Math.round((a / 255) * 100) / 100}`}` : 'none'); } return inks.get(c); };
   const colour = (v) => v.replace(/\b(rgba?|hsla?|oklab|oklch|lab|lch|color)\([^()]*\)/g, ink); const layers = (v) => v.split(/,(?![^(]*\))/).map((x) => colour(x.trim())).filter((x) => !/^none\b/.test(x) && !/^\S+( 0px){4}/.test(x)).map((x) => x.replace(/(\d)px/g, '$1').replace(/\b0( 0)*$/, '0')).join(', ') || 'none';
@@ -81,10 +91,10 @@ export async function readStates(page, { width = STATES_WIDTH, limitMs = LIMIT_M
   const call = async (fn, ...args) => { const r = await cdp.send('Runtime.callFunctionOn', { objectId: it, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] || r.exceptionDetails.text); return r.result.value; };
   try {
     await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('DOM.getDocument', { depth: 0 });
-    const made = await cdp.send('Runtime.evaluate', { expression: `(${prepareInPage})(${JSON.stringify({ most, forMs: limitMs / 3 })})` }); if (made.exceptionDetails) throw new Error(made.exceptionDetails.exception?.description?.split('\n')[0] || made.exceptionDetails.text); it = made.result.objectId;
+    const made = await cdp.send('Runtime.evaluate', { expression: `(${prepareInPage})(${JSON.stringify({ most, forMs: limitMs / 2 })})` }); if (made.exceptionDetails) throw new Error(made.exceptionDetails.exception?.description?.split('\n')[0] || made.exceptionDetails.text); it = made.result.objectId;
     const { about, seen } = await call('function () { return { about: this.about, seen: this.seen }; }'); const { result: array } = await cdp.send('Runtime.callFunctionOn', { objectId: it, functionDeclaration: 'function () { return this.nodes; }' });
-    const { result: own } = await cdp.send('Runtime.getProperties', { objectId: array.objectId, ownProperties: true }); const ids = await Promise.all(own.filter((p) => /^\d+$/.test(p.name)).map((p) => cdp.send('DOM.requestNode', { objectId: p.value.objectId }).then((r) => r.nodeId)));
-    const force = async (want) => { const now = [...forced.keys()].filter((n) => !want.has(n)).map((n) => [n, []]); for (const [n, l] of want) if (String(forced.get(n)) !== String(l)) now.push([n, l]); for (const [n, l] of now) if (l.length) forced.set(n, l); else forced.delete(n); await Promise.all(now.map(([n, l]) => cdp.send('CSS.forcePseudoState', { nodeId: ids[n], forcedPseudoClasses: l }))); };
+    const { result: own } = await cdp.send('Runtime.getProperties', { objectId: array.objectId, ownProperties: true }); const objects = own.filter((p) => /^\d+$/.test(p.name)).map((p) => p.value.objectId); const ids = []; const idOf = async (n) => { ids[n] ??= (await cdp.send('DOM.requestNode', { objectId: objects[n] })).nodeId; }; // each when it is needed: thousands at once take longer than the reading
+    const force = async (want) => { const now = [...forced.keys()].filter((n) => !want.has(n)).map((n) => [n, []]); for (const [n, l] of want) if (String(forced.get(n)) !== String(l)) now.push([n, l]); for (const [n] of now) await idOf(n); for (const [n, l] of now) if (l.length) forced.set(n, l); else forced.delete(n); await Promise.all(now.map(([n, l]) => cdp.send('CSS.forcePseudoState', { nodeId: ids[n], forcedPseudoClasses: l }))); };
     const found = about.map(() => ({ hover: '', focus: '' })); const change = (n) => call('function (n) { return this.changes(n); }', n); const one = about.map((a, n) => [n, a]).filter(([n, a]) => a.like === n); const done = new Set(); const late = () => Date.now() - t0 > limitMs; // one of each kind is read, the others are like it
     // twenty under the pointer, then the same with the focus: what stands around the next control keeps its state, and Chrome does not draw the whole page anew for each
     for (let i = 0; i < one.length && !late(); i += 20) {
