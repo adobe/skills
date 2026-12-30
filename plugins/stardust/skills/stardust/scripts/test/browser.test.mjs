@@ -110,7 +110,7 @@ const childLoad = (cwd, copyDir) => spawnSync(process.execPath, ['--input-type=m
 `], { cwd, encoding: 'utf8' });
 const copyFront = () => {
   const dir = tempDir();
-  for (const f of ['browser.mjs', 'live-session.mjs', 'live-lock.mjs', 'own-script.mjs']) copyFileSync(join(HERE, '..', f), join(dir, f));
+  for (const f of ['browser.mjs', 'live-session.mjs', 'live-lock.mjs', 'own-script.mjs', 'own-playwright.mjs']) copyFileSync(join(HERE, '..', f), join(dir, f));
   cpSync(join(HERE, '..', 'lib'), join(dir, 'lib'), { recursive: true }); // live-session imports lib/same-page.mjs
   return dir;
 };

@@ -6,13 +6,14 @@
  *   node test/own-script.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as front from '../browser.mjs';
+import { realEntry } from '../own-playwright.mjs';
 import { doorLines, isOwnScript, pastTheDoor } from '../own-script.mjs';
 
 const HERE = fileURLToPath(new URL('..', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'own-script-')); let ok = 0; let bad = 0;
@@ -63,7 +64,7 @@ const NO_PAGE = `acceptConsent attachOriginAuth botChallengeError browserIdentit
 denialMarker denialProbeInPage dismissOverlays documentUrl documentUrlInPage dropLiveStorageState installFastClose isChallengeResponse isInstalledChrome isLiveHttpUrl isNavigating isOurs isSourceChange isTransportError keepIn keepOursIn keptIn
 layoutOverflow liveHostStateDir liveMaxParallel liveMaxWaitMs livePaceMs liveResponseSignalRecorded liveStateEnabled liveStateRoot liveStateTtlMs liveStopped liveThrottleDecision logLiveNavigation measures normalizeDenialText noteCloser
 overlaysShowing paceLiveNavigation paceSlot pageDenial pageSizeInPage persistLiveStorageState platformLabel playwrightDisabledFeatures recordLiveBotSignal recordLiveNavigationSuccess redirectChain refuseBlockPage releaseOnExit resetLivePacing
-resolveSiteAuth shotPlan sourceChangedLine standardHeaders stealthEnabled stoppedLine tryAcquireLiveLock uncounted uncountedScript withDeadline withInstalledChromeFlags`.split(/\s+/);
+resolveSiteAuth shotPlan sourceChangedLine standardHeaders stealthEnabled stoppedLine tryAcquireLiveLock guarded uncounted uncountedScript withDeadline withInstalledChromeFlags`.split(/\s+/);
 const own = 'const { chromium } = await F.loadPlaywright(); const real = chromium.launch; chromium.launch = ({ channel, ...x } = {}) => real({ ...x, headless: true, args: [...(x.args || []), RULE] });'; // no window, and the made-up hosts
 const REACH = { // each leaves an open page of the live site in q
   openBrowser: ['const q = await (await (await F.openBrowser(OPEN)).newContext()).newPage(); await q.goto(LIVE);'],
@@ -87,6 +88,16 @@ await check('requests a script makes with playwright itself are held as well', a
   const { out, reached: l } = await script(`const F = await import(${JSON.stringify(pathToFileURL(join(HERE, 'browser.mjs')).href)}); const { request } = await F.loadPlaywright(); const r = await request.newContext(); await r.post(LIVE + '/y', { data: '1' }).catch((e) => console.log(e.message.split('\\n')[0])); await r.post(OURS + '/ours', { data: '1' });`);
   assert.deepEqual(acts(l), ['site POST /ours'], out); assert.match(out, /own script\] not sent: POST http:\/\/www\.source\.test/);
 });
+await check('a script under stardust/ that imports playwright by its name is guarded as well; a tool gets the real one, and what is not handed on says so', async () => {
+  const root = realpathSync(dir); const pack = join(root, 'stardust/node_modules/playwright'); assert.ok(existsSync(join(pack, 'index.cjs')), 'the first browser of a project puts it there'); assert.equal(readFileSync(join(pack, '../.gitignore'), 'utf8'), '*\n');
+  const run = async (code, name = 'by-name.mjs', cwd = dir) => { const f = join(dir, 'stardust/build', name); writeFileSync(f, code); reached = []; const c = spawn(process.execPath, [f], { cwd, env: { ...process.env, STARDUST_LIVE_PACE_MS: '0', TMPDIR: dir } }); let out = ''; for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d; }); await new Promise((r) => { c.on('close', r); }); return { out, reached: [...reached] }; };
+  const RULE = "'--host-resolver-rules=MAP *.test 127.0.0.1'"; const go = `const b = await chromium.launch({ args: [${RULE}] }); const p = await b.newPage(); await p.goto('${LIVE}'); await p.click('#give', { force: true }); await p.click('#odd'); await p.evaluate(() => fetch('/x', { method: 'POST' }).catch(() => 0)); console.log('tried', !!devices['iPhone 13']); await b.close();`;
+  for (const [name, head, tail] of [['by-name.mjs', "import { chromium, devices } from 'playwright';", ''], ['by-default.mjs', "import pw from 'playwright'; const { chromium, devices } = pw;", ''], ['by-require.cjs', "const { chromium, devices } = require('playwright'); (async () => {", '})();'], ['by-create.mjs', "import { createRequire } from 'node:module'; const { chromium, devices } = createRequire(import.meta.url)('playwright');", '']]) {
+    const { out, reached: l } = await run(`${head} ${go} ${tail}`, name); assert.ok(l.includes('site GET /') && /tried true/.test(out), `${name}: ${out}`); assert.deepEqual(acts(l), [], `${name}: ${out}`); assert.match(out, /not pressed on the live site: "Donate"/);
+  }
+  assert.match((await run("import { test } from 'playwright/test'; test('x', () => {});")).out, /this part of playwright is not handed on.*openBrowser/); assert.match((await run("import 'playwright/lib/util';")).out, /not handed on/);
+  assert.equal(realEntry(join(pack, 'index.cjs')).startsWith(pack), false); const tool = spawnSync(process.execPath, ['--input-type=module', '-e', `process.argv[1] = ${JSON.stringify(join(HERE, 'browser.mjs'))}; const { loadPlaywright } = await import(${JSON.stringify(pathToFileURL(join(HERE, 'browser.mjs')).href)}); const { chromium } = await loadPlaywright(); console.log(String(chromium.launch).includes('inPlace'), String(chromium.launch).includes('guard'));`], { cwd: join(dir, 'stardust'), encoding: 'utf8' }); assert.match(tool.stdout, /^false false/, tool.stdout + tool.stderr);
+});
 await check('at most two loads at a time, whoever asks', async () => { most = 0; const { out } = await script("await Promise.all([1, 2, 3, 4].map(async (n) => { const q = await newPage(b); await q.goto(LIVE + '/slow' + n); })); console.log('all');"); assert.match(out, /all/, out); assert.ok(most <= 2 && most > 0, `${most} at a time`); });
 await check('a block page ends the loads: the next one is refused before it is asked for', async () => {
   let r = await script("await p.goto(LIVE + '/wall');"); assert.match(r.out, /THROWN bot challenge/, r.out); const stops = join(dir, 'stardust/replica/live-stopped'); assert.ok(existsSync(stops) && readdirSync(stops).length === 1);
@@ -99,8 +110,8 @@ await check('started from another folder it is guarded as well: no live load the
 });
 await check('the tools of the plugin and their copy in a project are no scripts of a run', () => { const was = process.cwd(); process.chdir(dir); try { assert.equal(isOwnScript(join(HERE, 'browser.mjs')), false); assert.equal(isOwnScript(join(HERE, '../../replica/scripts/check-once.mjs')), false); assert.equal(isOwnScript(join(dir, 'stardust/build/mine.mjs')), true); assert.equal(isOwnScript(''), true, 'node -e'); } finally { process.chdir(was); } });
 await check('scripts that start a browser by themselves are named, as a repair where they reach the live site', () => {
-  const was = process.cwd(); const put = (f, t) => { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), t); }; const start = "import { chromium } from 'playwright'; const b = await chromium.launch();";
-  put('stardust/tools/a.mjs', `${start} await p.goto('https://www.source.test/x')`); put('stardust/tools/b.mjs', `${start} const l = JSON.parse(readFileSync('stardust/state.json')).pages; p.goto(l[0].url)`); put('stardust/tools/shot.mjs', `${start} p.goto('https://main--a--b.aem.page/')`); put('stardust/scripts/replica/ours.mjs', start); put('stardust/tools/far.mjs', "const { chromium } = createRequire('/app/node_modules/')('playwright'); await chromium.launch(); // www.source.test"); put('stardust/build/loaded.mjs', "import { loadPlaywright } from '../scripts/stardust/browser.mjs'; const { chromium } = await loadPlaywright(); await chromium.launch(); // https://www.source.test"); put('stardust/build/good.mjs', "import { openBrowser } from '../scripts/stardust/browser.mjs'; // https://www.source.test"); process.chdir(dir);
+  rmSync(join(dir, 'stardust/build'), { recursive: true }); const was = process.cwd(); const put = (f, t) => { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), t); }; const start = "import { chromium } from 'playwright'; const b = await chromium.launch();";
+  put('stardust/tools/a.mjs', `${start} await p.goto('https://www.source.test/x')`); put('stardust/tools/b.mjs', `${start} const l = JSON.parse(readFileSync('stardust/state.json')).pages; p.goto(l[0].url)`); put('stardust/tools/shot.mjs', `${start} p.goto('https://main--a--b.aem.page/')`); put('stardust/scripts/replica/ours.mjs', start); put('stardust/tools/far.mjs', "const { chromium } = createRequire('/app/node_modules/')('playwright'); await chromium.launch(); // www.source.test"); put('stardust/build/loaded.mjs', "import { loadPlaywright } from '../scripts/stardust/browser.mjs'; const { chromium } = await loadPlaywright(); await chromium.launch(); // https://www.source.test"); put('stardust/build/good.mjs', "import { openBrowser } from '../scripts/stardust/browser.mjs'; // https://www.source.test"); process.chdir(dir); const pack = 'stardust/node_modules/playwright'; assert.deepEqual(pastTheDoor('www.source.test').map((x) => x.file), ['stardust/tools/far.mjs'], 'by its name it is guarded'); rmSync(pack, { recursive: true });
   try { const l = pastTheDoor('www.source.test'); assert.deepEqual(l.map((x) => [x.file, x.live]), [['stardust/tools/a.mjs', true], ['stardust/tools/b.mjs', true], ['stardust/tools/far.mjs', true], ['stardust/tools/shot.mjs', false]]); const [r, h, ...more] = doorLines(l); assert.match(r, /^REPAIR own scripts that load the live site .*a\.mjs, stardust\/tools\/b\.mjs, stardust\/tools\/far\.mjs\. .*openBrowser/); assert.match(h, /^own scripts .*shot\.mjs/); assert.equal(more.length, 0); assert.deepEqual(doorLines([]), []); } finally { process.chdir(was); }
 });
 one.close(); two.close(); one.closeAllConnections(); two.closeAllConnections(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); console.log(`${ok} ok, ${bad} failed`); process.exitCode = bad ? 1 : 0;

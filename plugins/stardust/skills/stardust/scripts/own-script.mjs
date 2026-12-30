@@ -7,13 +7,14 @@
  *   the requests what is not shown to be a read is stopped, whoever starts it: a press, the page's own code, JavaScript the script runs in it, context.request (live-lock.mjs refusal)
  *   the presses  what sends, buys, donates, votes is not pressed, however it is called, and no form is sent (live-lock.mjs pressGuard)
  *
- * Each refusal is one line on stderr with its reason and what to use instead. Not covered: a playwright that browser.mjs did not load (check-once.mjs names such a script), a
+ * Each refusal is one line on stderr with its reason and what to use instead. A script under stardust/ that imports playwright by its name gets it too (own-playwright.mjs). Not covered: another playwright (check-once.mjs names such a script), a
  * WebSocket, and a request the script makes outside the browser. A library, no CLI.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EDS_HOST_RE, gotoLive, isLiveHttpUrl, isNavigating, isOurs, keepOursIn, LIVE_LOADS, measures, refuseBlockPage, runLiveNavigation } from './live-session.mjs';
+import { isHandedOver } from './own-playwright.mjs';
 import { isRead, kindOf, learnFrame, pressGuard, refusal, siteOf } from './live-lock.mjs';
 
 const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
@@ -110,11 +111,13 @@ export function guardPlaywright(mod, take = async () => () => {}, own = isOwnScr
 }
 
 const NOT_THEIRS = /^(stardust\/(scripts|current|replica|migrated|rollout|prototypes)|.*node_modules)(\/|$)/;
+/** Does it get the package in stardust/node_modules? By the name alone, from a file under stardust/. */
+const byName = (file, t) => file.startsWith('stardust/') && /\.(m?js|cjs|ts)$/.test(file) && isHandedOver() && !/['"][^'"\n]*(playwright[/-]|\/playwright|puppeteer)|createRequire\s*\(\s*['"`]/.test(t);
 /** The scripts of the run that start a browser with a playwright of their own, not the one browser.mjs loads, so past all of this → [{ file, live }]; live = it names the source's host, or takes addresses from state.json. */
 export function pastTheDoor(source = sourceHost()) {
   const files = []; const walk = (d) => { let l = []; try { l = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of l) { const f = `${d}/${e.name}`; if (NOT_THEIRS.test(f)) continue; if (e.isDirectory()) walk(f); else if (/\.(m?js|cjs|ts|py|sh)$/.test(e.name)) files.push(f); } }; // eslint-disable-line no-continue
   ['stardust', 'tools'].forEach(walk); const name = source && source.replace(/^www\./, '');
-  return files.sort().flatMap((file) => { let t = ''; try { t = readFileSync(file, 'utf8'); } catch { /* gone */ } return /\b(chromium|firefox|webkit|puppeteer|chrome)\b[\s\S]{0,40}\.(launch|connect)\w*\s*\(/.test(t) && (/\.(py|sh)$/.test(file) || /(\bfrom|\bimport|\)|require)\s*\(?\s*['\"][^'\"\n]*(playwright|puppeteer)/.test(t)) ? [{ file, live: !!name && (t.includes(name) || (/state\.json/.test(t) && /\.url\b/.test(t))) }] : []; });
+  return files.sort().flatMap((file) => { let t = ''; try { t = readFileSync(file, 'utf8'); } catch { /* gone */ } return /\b(chromium|firefox|webkit|puppeteer|chrome)\b[\s\S]{0,40}\.(launch|connect)\w*\s*\(/.test(t) && (/\.(py|sh)$/.test(file) || /(\bfrom|\bimport|\)|require)\s*\(?\s*['"][^'"\n]*(playwright|puppeteer)/.test(t)) && !byName(file, t) ? [{ file, live: !!name && (t.includes(name) || (/state\.json/.test(t) && /\.url\b/.test(t))) }] : []; });
 }
 /** What the check says of them: a repair where the live site is in reach, else a line. Pure. */
 export function doorLines(found) {

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFastClose, isInstalledChrome, keepOursIn, launchLiveBrowser as launchChrome, launchStealthHeaded as launchHeaded, withInstalledChromeFlags } from './live-session.mjs';
+import { handOver, realEntry } from './own-playwright.mjs';
 import { guardPlaywright, isOwnScript, projectOf } from './own-script.mjs';
 
 export * from './live-session.mjs';
@@ -39,15 +40,19 @@ function resolveFrom(where, resolve) {
 // playwright brings another bundled browser).
 async function importPlaywright() {
   const here = dirname(fileURLToPath(import.meta.url));
-  const entry = resolveFrom(process.cwd(), () => ({ where: process.cwd(), url: pathToFileURL(createRequire(join(process.cwd(), 'package.json')).resolve('playwright')).href }))
-    ?? resolveFrom(here, () => ({ where: here, url: import.meta.resolve('playwright') }));
+  const entry = resolveFrom(process.cwd(), () => ({ where: process.cwd(), url: pathToFileURL(realEntry(createRequire(join(process.cwd(), 'package.json')).resolve('playwright'))).href }))
+    ?? resolveFrom(here, () => ({ where: here, url: pathToFileURL(realEntry(fileURLToPath(import.meta.resolve('playwright')))).href }));
   if (!entry) {
     throw Object.assign(new Error(`playwright is not importable from ${here} or from ${process.cwd()}. From the project root run: ${INSTALL_LINE}`), { code: 'PLAYWRIGHT_MISSING' });
   }
   let mod;
   try { mod = await import(entry.url); } catch (error) { throw broken(entry.where, error); }
+  const root = projectOf(); if (root) { const copy = join(root, 'stardust/scripts/stardust/browser.mjs'); handOver(root, createRequire(entry.url).resolve(fileURLToPath(entry.url).replace(/\.mjs$/, '.js')), existsSync(copy) ? copy : join(here, 'browser.mjs')); }
   return guardPlaywright(mod.chromium ? mod : mod.default, placeOfProcess); // a script of the run gets every browser with the rules for the live site
 }
+
+/** For the package own-playwright.mjs puts into a project: this playwright, guarded for a script of the run. */
+export const guarded = (mod) => guardPlaywright(mod, placeOfProcess);
 
 /** The playwright module ({ chromium, … }), loaded once. Tries the working directory's project, then the script's own location. */
 export function loadPlaywright() {
