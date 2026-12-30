@@ -31,6 +31,8 @@
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
  * One names the code files of which the published host still gives an old copy, and until when, where a feature failed there for it only (dynamics-check).
  * One says how often the run opened the live site, and when (live-session.mjs). They change no answer; a page that is not captured because the server answered with a sister site's is open.
+ * A line `one person sends it once` comes for each form in another company's frame, whatever the answer is: its fields and its button were seen, nobody has sent it. It
+ * goes into the report as it is. It changes no answer: with nothing else open the run ends as done.
  * Lines `not in the feature list` name what the live pages ask of a service and neither parity.json's features nor its `leftOut` name (services.mjs of the dynamics
  * skill, from the capture). The report says what becomes of each. They change no answer.
  * When the features have to be used again it starts as a job of run-bg.mjs: started directly it prints that command, exit 64, no answer (STARDUST_DIRECT=1
@@ -237,10 +239,11 @@ export async function closeRun(argv, tools = TOOLS) {
   let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices(); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);
   for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
+  const send = report.results.filter((r) => r.sendOnce).map((r) => `${r.feature}: ${r.detail}`); for (const l of send) console.log(`one person sends it once — ${l}`);
   const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
   if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
   const film = word === 'open' ? onlyFilms(report.results, open, live) : null; if (film) console.log(`nothing more to try; write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(film)}`);
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: f.person, proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: f.person, ...(send.length && { sendOnce: send }), proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

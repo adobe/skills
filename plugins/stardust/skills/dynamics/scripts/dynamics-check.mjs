@@ -109,7 +109,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, playersOf, refusedPlayer } from './refusal.mjs';
-import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
+import { byOwner, deliveredCode, errorsProved, formsOfOthers, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { oldCopies, sayOld } from './old-copy.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
@@ -272,6 +272,8 @@ export function notOperated(features = []) {
   return features.filter((f) => /^(done|interim)/.test(f.status || '') && !(f.checks || []).some((c) => !PASSIVE.includes(c.type)));
 }
 
+/** A form another company shows in its frame, by what the list says: the full run looks into the frame (outside.mjs formsOfOthers). Pure. */
+export const framedForm = (f) => /^(f|forms?)$/i.test(f.class || '') && (f.outside || []).some((o) => o.kind === 'embedded');
 /** Forms that send nothing yet and that no form-flow check goes through: nobody knows what they tell the visitor. Pure. */
 export const notGoneThrough = (features = []) => features.filter((f) => /^interim/.test(f.status || '') && /^(f|forms?)$/i.test(f.class || '') && !(f.checks || []).some((c) => c.type === 'form-flow'));
 
@@ -696,7 +698,9 @@ async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, par
   results.push(...judgeChanging({ pages: pages.map((p) => ({ ...p, html: look.documents.get(p.path) })), features: parity?.features, fixed }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   results.push({ feature: 'numbers that change', type: 'looks-compared', pass: true, thirdParty: '', ms: 0, detail: `${looked.length} page(s) with two or more frozen looks, ${pages.length} with a changing number. NOT SEEN, look yourself: a number equal in all looks or of one digit, two small ones like "1 / 5", one hidden at a width, a price or date that changes by the day` }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
   if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
-  const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
+  const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length);
+  for (const r of formsOfOthers(outside, look.forms)) { const i = results.findIndex((x) => x.id === r.id && x.type === 'operated'); if (i >= 0) results.splice(i, 1); results.push({ thirdParty: '', ms: 0, ...r }); } // seen in its frame: no more can be done here
+  const tried = [`${on(origin, 1).where} 1`];
   const uses = sourceUses('stardust/current/pages'); const owners = (r) => { if (r.mine) return false; const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
   const prove = errorsProved({ sourceOf: films.urlOf, headed, turn });
   await prove([...seen, ...results.flatMap((r) => r.asked || [])]); for (const r of results) if (!r.pass && owners(r)) r.owner = true;
@@ -742,7 +746,7 @@ export const repairPart = (results) => { const l = results.filter((r) => r.repai
 export const widthPart = (fixed = []) => { const l = fixed.filter(byWidth); return l.length ? ['## Numbers that differ by width', '', 'The run says so, no check has proved it. They do not get old.', '', ...l.map((f) => `- "${f.value}" on ${[f.on].flat().join(', ')}`), ''] : []; };
 
 /** The report's part for whoever opens the site once: what a service hides from every machine, on the source too. Pure. */
-export const personPart = (results) => { const l = results.filter((r) => !r.pass && r.person); return l.length ? ['## A person has to look once', '', ...l.map((r) => `- **${r.feature}**: ${r.detail}`), ''] : []; };
+export const personPart = (results) => [['## A person has to look once', results.filter((r) => !r.pass && r.person)], ['## A person has to send once', results.filter((r) => r.sendOnce)]].flatMap(([title, l]) => (l.length ? [title, '', ...l.map((r) => `- **${r.feature}**: ${r.detail}`), ''] : []));
 
 /* ---------------------------------------------------------------- cli ---- */
 if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
@@ -770,7 +774,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const queue = ['../../replica/scripts/run-queue.mjs', '../replica/run-queue.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const { withBrowser, waiting = () => 0 } = queue ? await import(queue.href) : { withBrowser: (fn) => fn() };
   const inTurn = (fn) => withBrowser(fn, { slots: Number(process.env.STARDUST_MAX_BROWSERS) || 3, told: ({ waited }) => { if (waited >= 1) console.error(`[dynamics-check] waited ${waited} s for a browser: a page check had them all`); } });
   // no browser is held from the first feature to the last while pages wait for one: after a minute, with --open after each feature, the pages go first
-  const missing = (f) => [...(notOperated([f]).length ? [`no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`] : []), ...(notGoneThrough([f]).length ? ['a form that is not connected yet, and no form-flow check goes through it'] : []), ...notUpdated([f]).map((x) => x.why)];
+  const missing = (f) => [...(notOperated([f]).length && !framedForm(f) ? [`no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`] : []), ...(notGoneThrough([f]).length ? ['a form that is not connected yet, and no form-flow check goes through it'] : []), ...notUpdated([f]).map((x) => x.why)];
   const open = flag('open'); let stopping = false; const note = (features, rows, more) => writeJSON(USED, noteUse(readJSON(USED, {}), features, rows, { origin, code, at: new Date().toISOString(), ...more }));
   if (open) process.on('SIGTERM', () => { stopping = true; setTimeout(() => process.exit(143), 5000).unref(); });
   const inParts = async (features) => {

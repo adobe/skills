@@ -191,6 +191,9 @@ answers with one word.
 
 A feature that works but that no check type can see (`dynamics-check.mjs --help`) stays failed: give it `cannotSee: {
 test, why }` in `parity.json`, `test` being your own script that uses it on the host it is given and exits 0.
+A form in another company's frame needs none of this: class `form`, its host in `outside` as `embedded`, a `dom-count` on the frame.
+The closing check sees its fields and its button there and sends nothing. It is no open item; the line `one person sends it once`
+goes into your report as it is.
 
 ## Limits
 

@@ -231,9 +231,24 @@ export async function withoutData({ origin, features, seen, authHeader = null, h
   return rows;
 }
 
-/** Every page once, scrolled to its end: what it asks of other hosts, and what of the source's address it names. keep: pages whose document is wanted. → { seen, closed: ['/path (404)', …], documents: Map path → html } */
+/** In a frame: a form a visitor can fill in? → { fields, button } of what is seen there. */
+function formInFrame() {
+  const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; const all = (s) => [...document.querySelectorAll(s)].filter(seen);
+  return { fields: all('input:not([type=hidden],[type=submit],[type=button],[type=reset],[type=image],[type=range],[type=search]),textarea,select,[contenteditable=true],[role=textbox],[role=radiogroup]').length, button: all('button,input[type=submit],input[type=image],[role=button]').length };
+}
+/**
+ * A form that stands in another company's frame: our page only shows it, and what is sent goes to the owner's own form at that company. We see that its fields and its
+ * button are there, we fill in and send nothing, so every run says the same of it: one person sends it once. seen = lookAtPages().forms. → rows, passed. Pure.
+ */
+export function formsOfOthers(features, seen) {
+  return features.filter((f) => !(f.checks || []).some((c) => ['video-plays', 'form-flow'].includes(c.type))).flatMap((f) => {
+    const l = seen.filter((x) => (f.outside || []).some((o) => o.kind === 'embedded' && (x.host === o.host || x.host.endsWith(`.${o.host}`)))); if (!l.length) return []; const [one] = l; const on = [...new Set(l.map((x) => x.page))];
+    return [{ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'foreign-form', host: one.host, pass: true, sendOnce: one.page, detail: `the form on ${short(on)} is ${one.host}'s own page in a frame: its ${one.fields} field(s) and its button are there, nobody has filled it in or sent it. One person sends it once, and the owner looks whether it arrives` }];
+  });
+}
+/** Every page once, scrolled to its end: what it asks of other hosts, and what of the source's address it names. keep: pages whose document is wanted. → { seen, closed: ['/path (404)', …], documents: Map path → html, forms: [{ page, host, fields, button }] = forms in the frames of others } */
 export async function lookAtPages({ origin, paths, authHeader = null, ours, source = null, headed = false, keep = [] }) {
-  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const documents = new Map(); const closed = []; const queue = [...paths];
+  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const documents = new Map(); const closed = []; const forms = []; const queue = [...paths];
   try {
     await Promise.all(Array.from({ length: 3 }, async () => {
       const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); await attachOriginAuth(ctx, origin, authHeader); await uncounted(ctx, origin); const take = await watchOutside(ctx, { ours, source });
@@ -243,10 +258,11 @@ export async function lookAtPages({ origin, paths, authHeader = null, ours, sour
           const r = await goto(page, origin + path, { waitUntil: 'load', timeout: 60000 }); if (!r || !r.ok()) closed.push(`${path} (${r ? r.status() : 'no answer'})`); else if (keep.includes(path)) documents.set(path, await r.text());
           await scrollThrough(page);
           await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}); named = await page.evaluate(namedInPage);
+          for (const f of page.frames().slice(1)) { const u = urlOf(f.url()); if (!u || !u.host || ours.includes(u.host)) continue; const at = await Promise.race([f.evaluate(formInFrame).catch(() => null), page.waitForTimeout(3000).then(() => null, () => null)]); if (at?.fields && at.button) forms.push({ page: path, host: u.host, ...at }); }
         } catch (e) { closed.push(`${path} (${String(e.message).split('\n')[0].slice(0, 80)})`); }
         await page.close(); seen.push(...take(), ...named.map(urlOf).filter((u) => u && isOld(u.host, source)).map((u) => ({ host: u.host, address: `${u.origin}${u.pathname}`, type: 'named', page: path, state: 'ok' })));
       }
     }));
   } finally { await browser.close().catch(() => {}); }
-  return { seen, closed, documents };
+  return { seen, closed, documents, forms };
 }
