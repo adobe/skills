@@ -311,8 +311,14 @@ export const gateFailureIsCaptureErrorOnly = (error) => {
   return parts.length > 0 && parts.every((p) => /pixel error|missing capture|reference-unstable/i.test(p));
 };
 
-/** The gate width of a table: its `_provenance.breakpoint`, else the `all-<w>` in its path; null when neither names one. */
-export const gateWidth = (file, breakpoint = null) => String(breakpoint || (/(?:^|\/)all-(\d+)/.exec(file || '') || [])[1] || '') || null;
+/**
+ * The gate width of a table: its `_provenance.breakpoint`, else its path (`all-<w>/summary.json`, `all-<w>/runs/<f>`,
+ * `all-<w>.json`). Null when neither names one, or when the breakpoint is not a positive whole number.
+ */
+export const gateWidth = (file, breakpoint = null) => {
+  const width = String(breakpoint ?? (/(?:^|\/)all-(\d+)(?:\.json|\/(?:runs\/)?[^/]+)$/.exec(file || '') || [])[1]);
+  return /^[1-9]\d*$/.test(width) ? width : null;
+};
 
 /**
  * The records of a page's `delivery.gate`, by width. A record from before `widths` held the last table only: it counts

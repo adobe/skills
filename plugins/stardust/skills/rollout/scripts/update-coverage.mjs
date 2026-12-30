@@ -19,8 +19,8 @@
  *   criteria (clip, content, units) measured no failure is not a verdict: it changes no status, keeps a
  *   verdict already measured at that width (adding only the error), else records `pass: null` for it;
  *   a page such a row failed earlier (its `gate: …` error names only capture errors) returns to `deployed`.
- *   The width is the table's `_provenance.breakpoint`, else the `all-<w>` in its path; a table with neither, and
- *   a gate-all --wide report, are refused (exit 1).
+ *   The width is the table's `_provenance.breakpoint`, else the `all-<w>` folder or file name in its path; a table
+ *   with neither, or a breakpoint that is no whole number, and a gate-all --wide report are refused (exit 1).
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
  *   matched row that passes, on a page no width fails, is also pinned — `delivery.pinned` {by: 'first-page',
  *   table, at} — and a pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
@@ -220,7 +220,7 @@ if (gateFile) {
   const prov = table._provenance || {};
   if (prov.wide) { console.error(`rollout: ${gateFile} is a --wide report, not a delivery criterion — not recorded.`); process.exit(1); }
   const width = gateWidth(gateFile, prov.breakpoint);
-  if (!width) { console.error(`rollout: ${gateFile} names no gate width — run gate-all.mjs again, or add "_provenance": { "breakpoint": <px> } to a table written by hand.`); process.exit(1); }
+  if (!width) { console.error(`rollout: ${gateFile} names no gate width (a whole number of px) — run gate-all.mjs again, or add "_provenance": { "breakpoint": <px> } to a table written by hand.`); process.exit(1); }
   const doc = readCoverage(pagesPath);
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   const PIN = process.argv.includes('--pin');

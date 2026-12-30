@@ -535,5 +535,22 @@ await check('--new --status verified is refused while a width fails, and writes 
   assert.equal((await add('--title', 'New title')).code, 0, 'the row can still be updated');
 });
 
+await check('--gate: a width is a positive whole number, and a path names one only as a whole all-<w> folder or file', async () => {
+  const { proj, read } = onePage();
+  const record = async (file, _provenance) => {
+    mkdirSync(dirname(join(proj, file)), { recursive: true });
+    writeFileSync(join(proj, file), JSON.stringify({ _provenance, rows: [{ slug: 'a', ...FAIL }] }));
+    return run(['--gate', file], proj);
+  };
+  for (const breakpoint of ['1440px', 0, -360, 14.5, true, '']) {
+    const r = await record('all-1440/summary.json', { breakpoint });
+    assert.equal(r.code, 1, `breakpoint ${JSON.stringify(breakpoint)}`); assert.match(r.err, /names no gate width/);
+  }
+  for (const file of ['all-360-notes/summary.json', 'all-360-notes.json', 'small-360.json', 'all-0/summary.json']) assert.equal((await record(file)).code, 1, file);
+  assert.deepEqual(read(), { status: 'deployed' });
+  for (const [file, provenance] of [['x.json', { breakpoint: '1440' }], ['x.json', { breakpoint: 1440 }], ['all-360/runs/r.json'], ['all-360.json']]) assert.equal((await record(file, provenance)).code, 0, file);
+  assert.deepEqual(Object.keys(read().gate.widths), ['360', '1440']);
+});
+
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');
 process.exit(failed ? 1 : 0);
