@@ -210,7 +210,8 @@ likely cause: mostly an `overflow` on `body` or another box around it, which swi
 because every capture holds the page's timers. The freeze watches each such place on the live page once more, untouched, for 30 s
 and says what came; the page file names it, with pictures of the designs. Where the live page changes by itself, ours is watched
 too, at every width, and fails until it changes between the same designs. "It stood still" is said only when no other design was
-drawn and no more than 1 % of the picture changed. A sentence in the report does not settle it. A design that stays for more than
+drawn and no more than 1 % of the picture changed. It proves nothing (on a busy machine a card that changes every few seconds stood
+still): the page file and the check name the place, look at it by hand on the live page. A sentence in the report does not settle it. A design that stays for more than
 30 s is not noticed. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
 
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
