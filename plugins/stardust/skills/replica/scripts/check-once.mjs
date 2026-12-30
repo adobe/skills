@@ -26,6 +26,7 @@ import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
+import { CHOICES_MS, judgeChoices, tryChoices } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
@@ -1045,7 +1046,7 @@ export async function readInTime(front, browser, url, width, asks, newer = [], {
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 4 * ACTION_LIMIT_MS, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 4 * ACTION_LIMIT_MS + CHOICES_MS, STOPPED); }), { lacks, tidy, clock, first, locale }).catch((e) => ({ error: last(e.message.split('\n')[0]) }));
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     const why = r.error || (r.used || {}).error; const gone = n === 1 && why && ((browser.isConnected && !browser.isConnected()) || lostPicture(why) === 'its browser died'); // its browser was stopped, or fell over: that says nothing about the page
     if (!r.late && !gone && (r.used !== STOPPED || n === 2)) return r;
@@ -1091,7 +1092,8 @@ async function judgeActions(o, slug, w, old, why = null) {
   const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const moved = movedOf(o, live.first.url); const place = (href, side) => { const k = linkKey(href, side === 'live' ? live.first.url : here.url, own); return (side === 'live' && moved.get(k)) || k; };
   const how = { place, eyes: await pictureEyes(), width: w, header: here.header.same ? menus || menusOf(o, here, w).record : null, seen: ((liveSide(o, slug, w) || {}).items || []).filter((i) => i.state === 'visible').map((i) => i.text) }; const a = compareActions(known(live.first), ours, how);
   if (live.second && a.problems.length) { const all = a.problems; a.problems = bothSay(all, compareActions(live.second, ours, how).problems, live.second); a.notes.push(...livesOwn(all, a.problems)); }
-  return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
+  const chosen = judgeChoices(here.choices, live.first);
+  return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems, ...chosen.problems], notes: [...a.notes, ...chosen.notes] };
 }
 const judged = new Map(); // the answers of the pages whose menus were used, in this run
 
@@ -1450,6 +1452,13 @@ async function checkNow(o) {
     const p = readJson(join(out, 'pages', f)); const build = p && (chosen.has(p.slug) ? buildOf(chosen.get(p.slug)) : p.build);
     if (build) for (const w of o.widths.filter(wants)) { const r = actionRecord(ourActions(o, p.slug, w)); if (r && !r.header.same && await actsDue(p.slug, w, build, docOf(build)) === 'still') menus.set(`${w} ${r.header.key}`, { slug: p.slug, ready: Promise.resolve() }); }
   }
+  /** Its filters, day choices and tabs, each in a fresh load of ours: does one of their choices ever leave something? Into its record; the data is the same at every width. */
+  const choicesOf = async (p, slug, w, record) => {
+    const { goto, keepIn, newContext, newPage, uncountedScript } = front; const url = p.url(); const go = (page, to) => goto(page, to, { waitUntil: 'load' });
+    const open = async () => { const ctx = await newContext(p.context().browser(), { viewport: { width: w, height: 900 }, reducedMotion: 'reduce', locale: languageOf(o, slug, w) }); await ctx.addInitScript({ content: uncountedScript(url) }); await keepIn(ctx, url); const page = await newPage(ctx); await go(page, url); return page; };
+    record.choices = await tryChoices(open, record, { go }).catch((e) => ({ groups: [], tabs: [], error: last(e.message.split('\n')[0]) }));
+    if (record.choices.groups.length || record.choices.tabs.length || record.choices.error) { writeFileSync(join(ourActions(o, slug, w), 'record.json'), `${JSON.stringify(record)}\n`); log(o, 'choices', { slug, width: w, groups: record.choices.groups.length, tried: record.choices.groups.reduce((n, g) => n + g.tried, 0), took: Math.round((record.choices.ms || 0) / 100) / 10, ...(record.choices.error ? { error: record.choices.error } : {}) }); }
+  };
   /** What a read of this page × width does after it was read: use its actions. */
   const use = (slug, w) => {
     const build = buildOf(chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page); const doc = docOf(build); const key = `${slug} ${w}`;
@@ -1458,7 +1467,8 @@ async function checkNow(o) {
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 4 * ACTION_LIMIT_MS + 40000) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) });
+        const r = await recordActions(p, ourActions(o, slug, w), { width: w, earlier, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS, ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), more: () => ({ made: made(build, doc, files()) }) }); if (done) { done(); done = null; } // who waits for the menus has them
+        if (w === ACTION_WIDTHS[0]) await choicesOf(p, slug, w, r);
         used.set(key, { ok: true }); log(o, 'actions', { slug, width: w, uses: r.used, controls: r.controls.length, took: Math.round((Date.now() - from) / 100) / 10, ...(r.header.same ? { header: r.header.same } : {}), ...(r.late ? { notUsed: r.late } : {}), ...(r.forms.length ? { forms: r.forms } : {}) });
       } catch (e) { if (mine) menus.delete(mine); rmSync(ourActions(o, slug, w), { recursive: true, force: true }); const error = last(e.message.split('\n')[0]); if (!(lostUse(error) && (used.get(key) || {}).error)) used.set(key, { error }); } finally { if (done) done(); ended(slug, w); }
       return used.get(key);

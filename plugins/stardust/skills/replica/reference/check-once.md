@@ -240,6 +240,9 @@ itself, but not while a page that was set aside still has its `--again` (the hom
 with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 `DRAWN DIFFERENTLY` is one of them: in an opened panel a word is right, but its button, colour or place is not. Look at the two pictures it names and
 repair what a visitor would see, with the next change of that code.
+A filter, a day choice or a tab is tried on ours at 1440, in a load of its own: `finds nothing` means that none of its choices
+leaves anything of the list (of a calendar: 28 days in a row). Give the data the column it asks for. `not all tried` fails
+nothing and says why; a panel with a field to write in, and a filter that asks another host, are left alone: try them by hand.
 What the time did not suffice for is used once more, alone. If that is not enough either, the page stays open: `no fault of the page`
 means what it says, no round is used, and after two such checks you list it in the report and go on. `has to be used on the live page
 once more`: start `freeze`, it does only that, and check again.

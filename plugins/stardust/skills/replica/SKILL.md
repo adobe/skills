@@ -65,7 +65,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   a `section-metadata` block. A page has exactly one `h1`: if the source has none, its main visible heading becomes the
   `h1` and keeps its look.
 - A link alone in bold is a primary button, in italics a secondary one. `/nav` and `/footer` are documents, read by the
-  `header` and `footer` blocks. Paths have no extension, no trailing slash, lower case.
+  `header` and `footer` blocks. Paths have no extension, no trailing slash, no underscore, lower case.
 - The platform makes a heading's `id` from its words. Where links lead to another `id` on the live page (`#faq`), let the
   block's or the page's code set that one, before the page scrolls to it.
 - The platform wraps every image in `<p><picture>` and serves it as `/media_<hash>`. A cell that starts with text or an
@@ -93,6 +93,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   leaves out `/library/**`, the documents for authors. A field with a page's text, for a search, takes what a visitor reads: not the
   heading, which has its own field, and no block that holds settings or links for the code, nor an
   address on a line of its own that a block turns into something else (a film, a frame, a map).
+- A list whose data you copy into a sheet gets every column its filters, tabs and day choice ask for: without the column a
+  filter finds nothing, whatever a visitor chooses, and its page fails.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait, not at the end

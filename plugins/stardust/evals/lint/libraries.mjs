@@ -35,6 +35,7 @@ export const LIBRARIES = {
   'replica/scripts/hard-spaces.mjs': 'library: the texts whose hard spaces differ between the live page and ours, a hint of check-once; no CLI',
   'replica/scripts/error-page.mjs': 'library: does a frozen page show an error the other widths do not, for the freeze of check-once; no CLI',
   'replica/scripts/drift.mjs': 'library: the box from which a long page of ours starts to stand a pixel higher or lower than the live one, imported by check-once; no CLI',
+  'replica/scripts/choices.mjs': 'library: does a filter, day choice or tab of our page ever leave something of its list? Imported by check-once; no CLI',
   'replica/scripts/opened-words.mjs': 'library: words of an opened panel that are drawn differently from the live page, imported by actions-compare and actions-use; no CLI',
   'replica/scripts/open-work.mjs': 'library: which page type can be built now and is not published, imported by run-bg; no CLI',
   'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
