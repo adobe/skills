@@ -50,8 +50,8 @@ it is still, after 12 s at most: a block that comes late is no fault (`read agai
 wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
 or cut off, every link goes where the live one goes, every image keeps its alt text and every action does what it does
 on the live page. Cut off = a visitor cannot get
-to a part of it, however small, and the live page does not cut it the same way: let it wrap, or scroll in a box of its
-own. The `-webkit-font-smoothing` of the text is compared by its value: only a Mac draws it, no picture made on Linux
+to a part of it, however small, and the live page does not cut it the same way: let it wrap, or give it
+the live page's type size; a box that scrolls sideways hides the end of it and is right only where the live page has one. The `-webkit-font-smoothing` of the text is compared by its value: only a Mac draws it, no picture made on Linux
 shows that it is missing. A page that passed is not measured again until its content, its code, its host or the live reference change: the
 script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
 text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
@@ -222,7 +222,7 @@ still): the page file and the check name the place, look at it by hand on the li
 
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
-links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages
+links, goes elsewhere, does not close, opens more than 8 px from its place, or has a text that ends past the screen there and not on the live page. The menus of a header that several pages
 share are used on the first one, and fail that page. A page's actions are used once its pictures and texts pass at every
 width, or when it fails a second time, the home page's in its first check already, so that you can repair both in one
 round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a

@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 17; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 18; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -139,6 +139,16 @@ export function onlyOurs(live, build, taken, lost = [], seen = []) {
 /** Posts of a social network: other ones every day. */
 const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
 const pageOf = (c) => (c.dir || '').split(/[\\/]/).at(-2); // menus used on another page have that page behind them
+/** The texts that both sides show once, in pairs. */
+const sameTexts = (live, build) => { const once = (rows) => { const n = new Map(); rows.filter((x) => x.k === 'text' && x.t && x.w > 0 && x.h > 0).forEach((x) => n.set(x.t, n.has(x.t) ? null : x)); return n; }; const b = once(build); return [...once(live)].flatMap(([t, l]) => (l && b.get(t) ? [[l, b.get(t)]] : [])); };
+const sizes = ([l, b]) => `${b.w} × ${b.h} px here, ${l.w} × ${l.h} there`;
+/** Texts of an opened panel that end past the screen on our page and fit on the live one. A visitor cannot read their end, also where a box around them scrolls sideways. Of texts inside each other the inner one. Pure. */
+export function pastScreen(live, build, width) {
+  const out = sameTexts(live, build).filter(([l, b]) => b.x + b.w > width + 3 && l.x + l.w <= width + 3 && l.x < width && b.x < width); const has = ([, a], [, b]) => a !== b && a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h && a.h > b.h;
+  return out.filter((a) => !out.some((b) => has(a, b)));
+}
+/** The text of a panel that is so much higher here that it may be what moves the rest: larger type, or more lines. Pure. */
+const higher = (live, build) => sameTexts(live, build).filter(([l, b]) => b.h > l.h * 1.12 && b.h - l.h > 3).sort(([l, b], [m, c]) => c.h / m.h - b.h / l.h)[0] || null;
 const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return r.length ? { left: Math.min(...r.map((x) => x.x)), top: Math.min(...r.map((x) => x.y)), right: Math.max(...r.map((x) => x.x + x.w)), bottom: Math.max(...r.map((x) => x.y + x.h)) } : null; };
 
 /** One part of a live record's `start` (startNow) in words. Pure. */
@@ -172,9 +182,10 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     const missing = less(bag(d.appeared), bag(e.appeared), net(d.appeared, d.gone), net(e.appeared, e.gone)); const more = less(bag(e.appeared), bag(d.appeared), net(e.appeared, e.gone), net(d.appeared, d.gone));
     if (missing.length) say('words missing', some(missing, 14), { of: missing, instead: more.length }); if (more.length) say('words too many', some(more, 14), { of: more, instead: missing.length });
     const here = addresses(e.appeared, B); const there = addresses(d.appeared, L); const gone = [...there].filter((x) => !here.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...here].filter((x) => !there.has(x)).length });
+    const past = pastScreen(l.did.appeared, e.appeared, width); if (past.length) say('ends past the screen', some(past.map(([x, y]) => `"${y.t.slice(0, 40)}" by ${y.x + y.w - width} px, on the live page it fits: ${sizes([x, y])}`), 3, '; '), { of: past.map(([x]) => x.t) });
     const p = textBox(d.appeared); const q = textBox(e.appeared); if (!p || !q || missing.length || more.length) return;
     const apart = (k) => { const v = q[k] - p[k]; const own = v - (now(b) - now(l)); return (k === 'top' || k === 'bottom') && Math.abs(own) < Math.abs(v) ? [own, ' from its control'] : [v, '']; }; const away = (k) => Math.abs(apart(k)[0]); // in height: on the page, or from its control, whichever is less
-    const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', off.map((k) => { const [v, of] = apart(k); return `${k} ${v > 0 ? '+' : ''}${Math.round(v)} px${of}`; }).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
+    const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', ((h) => (h ? `"${h[1].t.slice(0, 40)}" is ${sizes(h)}; ` : ''))(higher(l.did.appeared, e.appeared)) + off.map((k) => { const [v, of] = apart(k); return `${k} ${v > 0 ? '+' : ''}${Math.round(v)} px${of}`; }).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };
   /** Listed here and not used: a fault, but where the time ran out or an open panel lay over it nobody knows (`time`: neither a fault nor a pass). A panel that stays open here only is a fault of its own (does not close). */
   const unusable = (b, say, goes = null) => (b.unused === UNUSED.form && goes ? say('cannot be used', `on the live page it leads to ${goes.slice(0, 160)}: make it a link or button that goes there. A form is never sent here, so it can't pass`) : b.unused === UNUSED.under ? say('not judged', `under "${b.under}", which stays open here`, { time: true, under: true }) : say('cannot be used', b.unused, b.unused === UNUSED.time ? { time: true } : b.unused === UNUSED.left ? { time: true, left: true } : {}));
