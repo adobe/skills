@@ -57,6 +57,7 @@ export const LIBRARIES = {
   'replica/scripts/run-queue.mjs': 'library: one queue for every browser of a run + the machine log, imported by check-once; no CLI',
   'replica/scripts/first-picture.mjs': 'library: whether the largest picture of the first screen comes with the first step, imported by check-once and close-run; no CLI',
   'replica/scripts/menu-mark.mjs': 'library: whether the menu marks the entry of the page itself, on the live page and on ours, imported by check-once and close-run; no CLI',
+  'replica/scripts/served-from.mjs': 'library: the delivery point a live page was answered from, kept with its picture, imported by stitch-shot and check-once; no CLI',
   'replica/scripts/search-data.mjs': 'library: the kinds of JSON-LD on the live page and on ours, imported by check-once and close-run; no CLI',
   'rollout/scripts/lib.mjs': 'library: shared IO + roll-up helpers for the rollout scripts; no CLI',
   'spec/scripts/lib.mjs': 'library: shared args, config, HTML tree reader and pool for the spec stages; no CLI',

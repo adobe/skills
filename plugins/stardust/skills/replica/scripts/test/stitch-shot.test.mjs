@@ -267,7 +267,7 @@ await check('a copy without the master scripts stops with the copy instruction',
   const copy = mkdtempSync(join(tmpdir(), 'stitch-nomaster-'));
   try {
     copyFileSync(SCRIPT, join(copy, 'stitch-shot.mjs'));
-    for (const f of ['png-fast.mjs', 'live-sheets.mjs', 'capture-clock.mjs', 'capture-follow.mjs', 'capture-broken.mjs', 'capture-moves.mjs']) copyFileSync(join(HERE, '..', f), join(copy, f));
+    for (const f of ['png-fast.mjs', 'live-sheets.mjs', 'capture-clock.mjs', 'capture-follow.mjs', 'capture-broken.mjs', 'capture-moves.mjs', 'served-from.mjs']) copyFileSync(join(HERE, '..', f), join(copy, f));
     const r = spawnSync(process.execPath, [join(copy, 'stitch-shot.mjs'), '--help'], { encoding: 'utf8', timeout: 15000 });
     assert.equal(r.status, 1, r.stderr);
     assert.ok(r.stderr.includes('browser.mjs not found') && r.stderr.includes('stardust/scripts/stardust/'), r.stderr);
@@ -753,6 +753,7 @@ await check('installTimerHold: with the delays of known turns every timeout of t
   a = clockWindow(); a.win.requestAnimationFrame = (cb) => a.win.setTimeout(cb, 16); state = installTimerHold(a.win, 2000, [5000]);
   a.win.requestAnimationFrame(() => a.win.requestAnimationFrame(() => {})); a.advance(1000); assert.equal(state.other, 0);
   const loop = () => a.win.requestAnimationFrame(loop); loop(); a.advance(2000); assert.equal(state.other > 0, true);
+  a = clockWindow(); a.win.requestAnimationFrame = (cb) => a.win.setTimeout(cb, 200); state = installTimerHold(a.win, 2000, [5000]); const real = Date.now; let t = 0; Date.now = () => t; const slow = () => { t += 200; a.win.requestAnimationFrame(slow); }; try { slow(); a.advance(3000); } finally { Date.now = real; } assert.equal(state.other, 1, 'five frames a second: a loop all the same');
   a = clockWindow(); state = installTimerHold(a.win, 2000, [5000]); a.win.setInterval(() => {}, 100); assert.equal(state.other, 1);
 });
 await check('installTimerHold: intervals that are held can be run by hand once they were running at the mark; one that was cleared before is none, one that is cleared after it stays', () => {
@@ -984,7 +985,7 @@ if (pwProbe.status !== 0) {
       assert.equal(ok.status, 0, ok.stderr);
       assert.ok(existsSync(ok.out), 'the PNG');
       assert.ok(ok.cap, 'the sidecar');
-      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'films', 'entrances', 'closedNotes', 'overlays', 'clock', 'at']);
+      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'drawn', 'servedFrom', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'films', 'entrances', 'closedNotes', 'overlays', 'clock', 'at']);
       assert.equal(ok.cap.freeze, 'applied');
       assert.deepEqual(ok.cap.fontsFailed, [], 'a page with no @font-face: every declared face loaded');
       assert.deepEqual(ok.cap.fixedLayers, { capture: 'once', count: 0, late: 0 });
