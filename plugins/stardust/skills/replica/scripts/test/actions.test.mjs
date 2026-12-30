@@ -286,6 +286,12 @@ await check('what works with a timer of two seconds or more after a click is jud
   for (const x of [r, own]) assert.deepEqual(x.controls.filter((c) => ['Save', 'Copy'].includes(c.text)).map((c) => [!!(c.went || c.closed), c.did.box.y]), Array(2).fill([true, r.controls.find((c) => c.text === 'Save').did.box.y]));
   assert.equal(say(r, r), ''); assert.equal(say(r, own), ''); assert.equal(say(own, r), ''); assert.match(say(r, silent), /^action "Copy" (does nothing: on the live page it shows|words missing:)[^\n]*copied/i);
 });
+await check('a message that goes just after Escape counts as one that goes by itself; a menu that Escape closes does not', () => {
+  const [, , own] = slow; const gone = structuredClone(own); const c = gone.controls.find((x) => x.text === 'Copy'); delete c.went; c.closed = true; c.atOnce = true; // as it is recorded when its time is over within half a second after Escape
+  const r = compareActions(gone, own, { place }); assert.deepEqual(r.problems, []); assert.ok(r.notes.some((n) => /Copy/.test(JSON.stringify(n)) && /goes by itself here/.test(JSON.stringify(n))), JSON.stringify(r.notes));
+  const menu = structuredClone(own); const m = menu.controls.find((x) => x.text === 'Tools'); delete m.went; m.closed = true; m.atOnce = true; assert.match(say(menu, own), /^action "Tools" does not close$/);
+  const answer = structuredClone(gone); answer.controls.find((x) => x.text === 'Copy').after.open = true; assert.match(say(answer, own), /^action "Copy" does not close$/); // a question whose answer goes away by itself here
+});
 await check('choices with no form around them are used, eight of a long list; a form\'s own list is not, also where it stands outside the form', () => {
   const [, , , a, b, dead] = more; const of = (r, n) => r.controls.find((x) => x.text === n).inside; assert.ok(of(a, 'Choose a time').every((x) => x.did && x.did.gone.length >= 4), JSON.stringify(of(a, 'Choose a time').map((x) => x.unused || x.did.gone.length)));
   assert.deepEqual(of(a, 'Choose a number').map((x) => x.unused || 'used'), [...Array(8).fill('used'), ...Array(4).fill(UNUSED.like)]); assert.deepEqual(of(a, 'Country').map((x) => x.unused), Array(3).fill(UNUSED.form)); assert.equal(say(a, b), ''); assert.match(say(a, dead), /^action "Choose a time › Night" [^\n]+$/); assert.ok(a.ms < 45000, `${a.ms} ms`);

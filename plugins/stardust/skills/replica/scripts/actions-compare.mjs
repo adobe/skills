@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 20; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 21; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -278,8 +278,10 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
     // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
     if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
-    // gone by itself is as good as closed only where the live page's goes by itself too. Which it was is known where it was gone at once
-    if (l.closed && b.closed === false && b.went && !l.atOnce) note(ALONE);
+    // gone by itself is as good as closed only where the live page's goes by itself too. Which it was is known where it was gone at once, but for a message: words that go after a while, with
+    // nothing in them to follow or to press, under a control that does not say it is open, can do so in the half second after Escape or after the control was pressed again
+    const message = !l.after?.open && (l.inside || []).every((x) => x.kind === 'hover' && x.did?.none) && d.appeared.length > 0 && d.appeared.every((x) => x.k === 'text' && !x.href);
+    if (l.closed && b.closed === false && b.went && (!l.atOnce || message)) note(ALONE);
     else if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close', b.did?.by === 'hover' ? `it still stands ${SHUT_MS / 1000} s after the mouse has left it` : ''); }
     const right = pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from; const other = right && eyes && d.appeared.length && !isFeed(d) ? wordsApart(l, b, eyes) : [];
     if (other.length) note(DRAWN, sayApart(other, [l, b].map((c) => `${c.dir || ''}/${c.did.picture.f}`))); else if (right && pct > LOOKS_MAX) note('looks different', `${pct} % of the opened area`);
