@@ -6,8 +6,11 @@
  *   node test/consent.test.mjs
  */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { launchLiveBrowser, acceptConsent, beingDrawn, dismissOverlays } from '../live-session.mjs';
 import { loadPlaywright } from '../browser.mjs';
+import { clockScript } from '../../../replica/scripts/capture-clock.mjs';
+import { timerHoldScript } from '../../../replica/scripts/stitch-shot.mjs';
 
 const pw = await loadPlaywright().catch(() => null);
 if (!pw) { console.log('skip  consent (playwright is not installed)'); process.exit(0); }
@@ -60,14 +63,29 @@ await check('a banner that comes back is answered again; one that is only half f
   for (const body of ['<div class="bar"><p>We use cookies.</p><button data-stays="1" onclick="this.style.opacity = .4">Accept</button></div>', '<div id="cookies"><button data-stays="1" onclick="scrollTo(0, 2000)">Accept</button></div><div style="height:5000px"></div>']) assert.equal((await pressed(body, 1)).says.length, 1, body);
 });
 await check('a browser that is slow to draw its first picture: the step waits for it, and the click is not given up', async () => {
-  const slow = (ms) => `<script>const draw = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => setTimeout(() => { window.drawn = 1; draw(f); }, ${ms});</script>`;
-  const r = await pressed(`${slow(1200)}${bar('Accept all')}<script>document.addEventListener('click', () => { window.early = !window.drawn; }, true);</script>`, 1); assert.deepEqual(r.hit, ['Accept all']); assert.equal(await page.evaluate(() => window.early), false);
-  await pressed(`${slow(1e6)}${bar('Accept all')}`, 0); const error = console.error; const says = []; console.error = (l) => says.push(l);
-  try { await assert.rejects(beingDrawn(page, 60), (e) => e.notDrawn === true && /Timeout 60ms exceeded/.test(e.message)); } finally { console.error = error; } // the words of a lost picture
-  assert.match(says.join(), /drawn nothing of the page/); assert.deepEqual(await page.evaluate(() => window.hit), []);
-  const q = { evaluate: () => new Promise(() => {}), locator: () => { throw new Error('looked'); } }; console.error = () => {}; const real = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...x) => real(f, ms === 15000 ? 30 : ms, ...x);
-  try { await assert.rejects(dismissOverlays(q), { notDrawn: true }); } finally { globalThis.setTimeout = real; console.error = error; } // nothing looked for on it, and not "no question there"
+  const frames = (how) => `<script>const draw = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = ${how};</script>`; const from = Date.now();
+  const r = await pressed(`${frames('(f) => setTimeout(() => { window.drawn = 1; draw(f); }, 600)')}${bar('Accept all')}<script>document.addEventListener('click', () => { window.early = !window.drawn; }, true);</script>`, 1); assert.deepEqual(r.hit, ['Accept all']); assert.equal(await page.evaluate(() => window.early), false); assert.ok(Date.now() - from >= 1200);
+  await page.goto('about:blank'); await pressed(`${frames('() => 0')}<p>Its own frames never come.</p>`, 0); await beingDrawn(page, 3000); // drawn all the same: a picture tells
   await page.goto('about:blank'); // a window whose frames come again
+});
+await check('nothing is drawn in time: nothing is looked for or pressed, and it is said in the words of a lost picture', async () => {
+  const says = []; const error = console.error; console.error = (l) => says.push(l); const real = globalThis.setTimeout; const never = () => new Promise(() => {});
+  const q = { evaluate: never, screenshot: never, locator: () => { throw new Error('looked'); } };
+  try {
+    await assert.rejects(beingDrawn(q, 60), (e) => e.notDrawn === true && /Timeout 60ms exceeded/.test(e.message)); await assert.rejects(beingDrawn({ ...q, screenshot: async () => { throw new Error('no picture'); } }, 60), { notDrawn: true });
+    globalThis.setTimeout = (f, ms, ...x) => real(f, ms / 300, ...x); await assert.rejects(dismissOverlays(q), { notDrawn: true });
+  } finally { globalThis.setTimeout = real; console.error = error; }
+  assert.equal(says.length, 3); assert.match(says[0], /drawn nothing of the page/);
+});
+await check('a page is drawn, and its question answered, with its clock set back or standing still, with its timers held, and behind another page', async () => {
+  const body = `<style>${LOOK}</style><h1>x</h1>${bar('Accept all').replace('<button', '<button onclick="this.parentElement.remove()"')}`; const last = { at: '2026-05-04T03:00:00.000Z', zone: 'UTC' }; const srv = createServer((q, a) => { a.setHeader('content-type', 'text/html'); a.end(body); }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const url = `http://127.0.0.1:${srv.address().port}/`;
+  const ways = { 'set back': (p) => p.addInitScript(clockScript(last, url)), 'standing still': (p) => p.clock.setFixedTime(last.at), 'timers held': (p) => p.addInitScript(timerHoldScript(2500, [4000])), 'behind another': async (p) => { const c = p.context(); await (await c.newPage()).bringToFront(); } };
+  try {
+    for (const [name, way] of Object.entries(ways)) {
+      const c = await browser.newContext(); const p = await c.newPage(); await way(p); await p.goto(url); if (name === 'set back' || name === 'standing still') assert.equal(await p.evaluate(() => new Date().getUTCHours()), 3, name);
+      const t = Date.now(); await beingDrawn(p, 9000); assert.ok(Date.now() - t < 3000, `${name}: by its own frames, not by the picture (${Date.now() - t} ms)`); assert.ok(await acceptConsent(p, undefined, { settleMs: 0, saveState: false }), name); assert.equal(await p.locator('.bar').count(), 0, name); await c.close();
+    }
+  } finally { srv.closeAllConnections(); srv.close(); }
 });
 await check('pressed and still there: said with its label, no answer credited', async () => {
   const r = await pressed('<div><button data-stays="1">Accept</button></div>', 1); assert.ok(r.hit.length > 0); assert.equal(r.says.length, 1); assert.match(r.says[0], /cookie step: pressed "Accept" and it did not go away/);

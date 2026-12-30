@@ -342,7 +342,7 @@ crawl ran without the flag (redesign-only work).
     "answered": true, "remembered": false,  // `after` = after the cookie question was answered (null: not answered here); `remembered`: cookies of an earlier page were there
     "answer": { "label": "Accept all", "in": "#cookie-bar" },               // the button that answered it, only when it was on something that speaks of cookies and went away
     "asks": [{ "kind": "label", "text": "Cookie settings", "seen": true, "in": ".footer" }],  // all that speaks of cookies or consent (label, name, box, frame), read before the capture takes it out
-    "looked": true,                                                        // false: that look failed, so an empty list says nothing
+    "looked": true,                                                        // false: that look failed, or the browser drew nothing of the page (then `consentNotDrawn: true` stands at the top of the record as well), so an empty list says nothing
     "layer": "dataLayer", "defaults": [{ "ad_storage": "denied" }],  // the container's data layer, and what the page told it before it started: consent defaults,
     "configs": [["G-XXXX", null]], "data": ["pageType"],            // the ids it starts in Google's own tag, the names of what else it told
     "list": [{ "src": "https://www.googletagmanager.com/gtm.js?id=GTM-XXXX", "by": ["www.example.com"], "after": false }]

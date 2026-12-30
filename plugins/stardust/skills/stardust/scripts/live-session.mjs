@@ -2010,12 +2010,16 @@ export function consentGoneInPage(el, before = false) {
 /**
  * Waits until the page is being drawn, at most `ms`: a browser that draws in software (DRAW_ARGS) needs 3 to 4 s for its first picture on some machines, and a click
  * waits for one. On a page that came quickly the click on a cookie box gave up first, and the box stayed in the picture. Where the page is drawn already it is 2 frames.
+ * The page's own script may have replaced what tells of a frame: after a third of the time a picture of one pixel is asked for as well, from outside the page.
  * Nothing drawn by then: it throws (`notDrawn`). Nobody can say what is on such a page, and a picture without the question would be a wrong one. Its words are those of a lost picture (check-once.mjs): taken once more.
  */
 export async function beingDrawn(page, ms = 15000) {
-  let timer; const late = new Promise((ok) => { timer = setTimeout(() => ok('late'), ms); });
-  const came = await Promise.race([Promise.resolve(page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); }))).catch(() => {}), late]); clearTimeout(timer);
-  if (came === 'late') { const why = `Timeout ${ms}ms exceeded: the browser has drawn nothing of the page, so nothing was looked for or pressed on it. The machine is too busy, or a script of the page never ends`; console.error(`[live-session] ${why}`); throw Object.assign(new Error(why), { notDrawn: true }); }
+  const timers = []; const after = (t) => new Promise((ok) => { timers.push(setTimeout(() => ok(false), t)); }); const end = after(ms);
+  const frame = Promise.resolve(page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); }))).then(() => true, () => true); // a page that left meanwhile is its caller's to judge
+  let came = await Promise.race([frame, after(ms / 3)]);
+  if (!came) came = await Promise.race([frame, end, (async () => page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 }, timeout: ms }))().then(() => true, () => end)]);
+  for (const t of timers) clearTimeout(t); if (came) return;
+  const why = `Timeout ${ms}ms exceeded: the browser has drawn nothing of the page, so nothing was looked for or pressed on it. The machine is too busy, or a script of the page never ends`; console.error(`[live-session] ${why}`); throw Object.assign(new Error(why), { notDrawn: true });
 }
 
 /**

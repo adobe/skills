@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dismissConsent } from '../crawl.mjs';
 
 try { createRequire(import.meta.url).resolve('playwright/package.json'); } catch { console.log('skip  crawl-scripts (playwright not importable from the scripts dir)'); process.exit(0); }
 let failed = 0; const check = (n, f) => { try { f(); console.log(`✓ ${n}`); } catch (e) { failed += 1; console.log(`✗ ${n}\n  ${String(e.message).slice(0, 4000)}`); } };
@@ -40,4 +41,11 @@ check('a look that fails is told apart from a page without a question', () => { 
 check('a press that only closed a newsletter is no answer', () => { const { s, html, said } = LONE['/note']; assert.doesNotMatch(html, /Our newsletter/, said); assert.equal(s.answered, false, JSON.stringify(s)); assert.ok(s.asks.some((x) => x.kind === 'label' && x.text === 'Cookie-Einstellungen')); });
 check('a no is kept as what it was', () => { const { s } = LONE['/no']; assert.equal(s.answered, true, JSON.stringify(s)); assert.equal(s.answer.label, 'Decline'); });
 check('two presses, the first one on something else that stays: the time of the answer counts, not of the first press', () => { const { s, said } = LONE['/late']; assert.equal(s.answered, true, `${said}${JSON.stringify(s)}`); assert.equal(s.answer.label, 'Accept', JSON.stringify(s)); assert.deepEqual(s.list.map((x) => [x.src.replace(vendor(''), ''), x.after]), [['early.js', false], ['late.js', true]]); });
+{ // a browser that draws nothing: the page's stand-in tells of no frame and gives no picture
+  const real = globalThis.setTimeout; const never = () => new Promise(() => {}); const box = { locator: () => box, count: async () => 1, first: () => box }; const error = console.error; console.error = () => {}; globalThis.setTimeout = (f, ms, ...x) => real(f, ms / 100, ...x);
+  const p = { evaluate: (f) => (/requestAnimationFrame/.test(String(f)) ? never() : Promise.resolve([])), screenshot: never, locator: () => box, $: async () => null, waitForTimeout: async () => {}, url: () => 'http://localhost/' };
+  const got = await dismissConsent(p, { watch: true }).catch((e) => e); globalThis.setTimeout = real; console.error = error;
+  check('nothing of the page was drawn: the record says that nobody looked, not that there is no question', () => { assert.equal(got.notDrawn, true, String(got)); assert.equal(got.looked, false); });
+}
+check('a page that was drawn has no such word', () => assert.equal('consentNotDrawn' in JSON.parse(readFileSync(join(out, 'pages/index.json'), 'utf8')), false));
 server.close(); server.closeAllConnections(); rmSync(root, { recursive: true, force: true }); process.exitCode = failed ? 1 : 0;

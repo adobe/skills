@@ -1103,11 +1103,11 @@ async function recordSharedSuccess(url) {
 // gate instrument uses) runs first (liveSession above); the passes below stay the fallback when it misses.
 // `watch` (--dynamics): → { asks, answer, looked }, what on the page speaks of cookies or consent before anything of it is taken out, the press that answered, and whether the look right
 // before that ran.
-async function dismissConsent(page, { overlays = false, watch = false } = {}) {
+export async function dismissConsent(page, { overlays = false, watch = false } = {}) {
   const { acceptConsent } = await liveSession();
   const asks = watch ? await page.evaluate(consentTracesInPage).catch(() => []) : [];
   if (watch) await page.evaluate(watchPresses).catch(() => {});
-  const shared = await acceptConsent(page).catch(() => null);
+  let notDrawn = false; const shared = await acceptConsent(page).catch((e) => { notDrawn = e.notDrawn === true; return null; });
   if (shared) console.error(`[crawl] consent dismissed via ${shared}`);
   const sels = ['#onetrust-accept-btn-handler', '.truste-button2', '[aria-label*="Accept" i]',
     'button[id*="accept" i]', 'button[class*="accept" i]'];
@@ -1187,7 +1187,7 @@ async function dismissConsent(page, { overlays = false, watch = false } = {}) {
       }
     }
   }, overlays);
-  return { asks, answer, looked: last !== null };
+  return { asks, answer, looked: last !== null && !notDrawn, notDrawn };
 }
 
 /**
@@ -2072,6 +2072,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   if (outcome) return { _redirect: outcome.redirect };
 
   const rec = await page.evaluate(capture);
+  if (consent?.notDrawn) rec.consentNotDrawn = true; // nobody could look whether this page asks a cookie question
   // dynamic surface (opt-in): network recorder + DOM-side evidence → one `dynamic` section
   if (!recorder) delete rec.dynamicDom;
   else {
