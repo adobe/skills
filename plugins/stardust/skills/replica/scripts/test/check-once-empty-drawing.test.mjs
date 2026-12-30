@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { emptyItems, measureDrawings } from '../capture-moves.mjs';
 import { forClose, judged, newSince } from '../not-seen.mjs';
@@ -35,7 +36,11 @@ await t.check('the pages with an empty place do not pass, the other one does, an
 await t.check('an answer needs words that stand in the script, a thing the check named, and a block that is here', async () => {
   t.put('wave.txt', 'const scene = new Scene(); renderer.render(scene, camera);'); for (const [args, why] of [[[...PRESS, '--words', 'draws nothing at all'], /do not stand in/], [[...PRESS, '--words', 'click'], /12 characters/], [['--page', 'full', ...PRESS.slice(2), '--words', 'addEventListener("click"'], /does not name/], [[...WAVE, 'blocks/foam'], /blocks\/foam is not here/]]) { const r = await enter(...args); assert.equal(r.code, 1, r.out); assert.match(r.out, why); }
   const loads = () => { try { return t.get('stardust/replica/live-loads.jsonl').split('\n').filter((l) => /never\.example/.test(l)).length; } catch { return 0; } };
-  t.put('stardust/replica/live-stopped/never.example.json', JSON.stringify({ at: 'x', url: 'https://never.example/', marker: 'a block page', final: true })); const r = await enter(...PRESS.slice(0, 5), 'https://www.never.example/a.js', ...PRESS.slice(6), '--words', 'addEventListener("click"'); assert.equal(r.code, 1); assert.match(r.out, /STOPPED: never\.example/); assert.equal(loads(), 0, 'a site that refused us is not asked');
+  const from = (script, words = 'addEventListener("click"') => enter(...PRESS.slice(0, 5), script, ...PRESS.slice(6), '--words', words);
+  for (const final of [true, false]) { t.put('stardust/replica/live-stopped/never.example.json', JSON.stringify({ at: 'x', url: 'https://never.example/', marker: 'a block page', final })); const r = await from('https://www.never.example/a.js'); assert.equal(r.code, 1); assert.match(r.out, /STOPPED: never\.example/); assert.equal(loads(), 0, 'a site that refused us is not asked'); }
+  const guard = createServer((q, r) => { r.statusCode = q.url === '/no.js' ? 403 : q.url === '/gone.js' ? 404 : 200; r.setHeader('content-type', 'text/html'); r.end('Access denied addEventListener("click"'); }); await new Promise((ok) => { guard.listen(0, '127.0.0.1', ok); }); const at = `http://127.0.0.1:${guard.address().port}`;
+  for (const f of ['no.js', 'page.js']) { const r = await from(`${at}/${f}`); assert.equal(r.code, 1, f); assert.match(r.out, /is refused .*do not try another way in, tell the owner/); assert.doesNotMatch(r.out, /save/); } assert.match((await from(`${at}/gone.js`)).out, /answers 404: is it the address/); guard.close();
+  const own = JSON.parse(t.get('stardust/state.json')).pages.find((x) => x.slug === 'party').url; t.put('stardust/current/pages/party.html', '<script>const inside = "a script in the page";</script>'); const before = t.loads.live; assert.match((await from(`${own}/`, 'no such words here')).out, /do not stand in/); assert.equal(t.loads.live, before, 'the saved page is read, the live one is not asked');
   assert.throws(() => t.get('stardust/replica/not-seen.json'));
 });
 await t.check('with their answers both pass: one is for the report, the other for a person', async () => {

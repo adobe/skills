@@ -7,7 +7,7 @@
  *        node not-seen.mjs --page <slug,…> --name "<name>" --script <address|file> --words "<words in it>" --why "<one sentence>" [--built <blocks/name>]
  *   --page    several where the same script makes the same thing on each: every page gets its own answer
  *   --name    as the check says it: canvas.wave, div.slide (2), or a place with several designs that stood still while it was watched
- *   --script  the live page's script that makes it: its address, or a file you saved (the page's own HTML for a script inside it)
+ *   --script  the live page's script that makes it: its address (for a script inside the page the page's own: its saved copy is read), or a file you saved
  *   --words   words that stand in that script, at the place you mean: 12 characters or more. The place is kept, a wrong one is refused
  *   --why     what the script does there, for the report
  *   --built   it does show something: you built it, here. Build it with the same means as the live page (a canvas for a canvas), so that both pictures show the
@@ -58,12 +58,21 @@ export function forClose(rows) {
 }
 
 const pageFiles = (slug) => PAGES.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.json') && (!slug || f === `${slug}.json`)).map((f) => readJson(join(d, f))) : [])).filter(Boolean);
-async function read(script) {
+/** The page's own HTML as the crawl saved it, where --script names the page itself: its scripts stand in it, and the live site is not asked. */
+function savedPage(script, pages) {
+  const same = (u) => String(u || '').replace(/[?#].*$/, '').replace(/\/+$/, ''); const p = (readJson('stardust/state.json')?.pages || []).find((x) => pages.includes(x.slug) && same(x.url) === same(script)); const f = p && `stardust/current/pages/${p.slug}.html`; return f && existsSync(f) ? readFileSync(f, 'utf8') : null;
+}
+async function read(script, pages) {
   if (!/^https?:/.test(script)) { if (!existsSync(script)) throw new Error(`${script} is not here`); return readFileSync(script, 'utf8'); }
+  const saved = savedPage(script, pages); if (saved !== null) return saved;
   // the way of every live load: one at a time at the site's pace, counted, and none to a site that answered with a block page
-  const { logLiveNavigation, runLiveNavigation } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
-  const r = await runLiveNavigation(null, script, async () => { logLiveNavigation(script); const x = await fetch(script, { signal: AbortSignal.timeout(20000) }); return { status: () => x.status, headers: () => Object.fromEntries(x.headers), url: () => x.url, text: () => x.text() }; });
-  if (r.status() >= 300) throw new Error(`${script} answers ${r.status()}: it is not asked again, give the copy you read it in`); return r.text();
+  const { challengeMarker, liveStopped, logLiveNavigation, runLiveNavigation, stoppedLine } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  const stop = liveStopped(script); if (stop) throw new Error(stoppedLine(stop)); // also one that a browser with a window may still ask
+  const load = async () => { logLiveNavigation(script); const x = await fetch(script, { signal: AbortSignal.timeout(20000) }); const text = await x.text(); return { status: () => x.status, headers: () => Object.fromEntries(x.headers), url: () => x.url, text: () => text }; };
+  const r = await runLiveNavigation(null, script, load).catch((e) => { throw e.name === 'TimeoutError' ? new Error(`${script} did not answer in 20 s: save the script yourself and give the file`) : e; });
+  const page = /\.m?js$/.test(new URL(script).pathname) && /^text\/html/.test(r.headers()['content-type'] || ''); // a page where a script was asked for
+  if ([401, 403, 429].includes(r.status()) || challengeMarker(r) || (page && r.status() < 300)) throw new Error(`${script} is refused (${r.status()}${page ? ', a page instead of the script' : ''}): do not try another way in, tell the owner`);
+  if (r.status() >= 300) throw new Error(`${script} answers ${r.status()}: is it the address the live page loads?`); return r.text();
 }
 function list() {
   const lines = pageFiles().flatMap((p) => { const by = new Map(); for (const [w, r] of Object.entries(p.widths || {})) for (const u of r.unseen || []) { const k = `${u.name}: ${u.answer ? `${u.answer.built ? `built in ${u.answer.built}` : says(u).nothing}, ${u.answer.why}` : 'NO ANSWER'}`; by.set(k, [...(by.get(k) || []), w]); } return [...by].map(([k, ws]) => `${p.slug} at ${ws.join(', ')}: ${k}`); });
@@ -82,8 +91,8 @@ async function main(argv) {
   const o = {}; for (let i = 0; i < argv.length; i += 2) { const k = argv[i]; if (!['--page', '--name', '--script', '--words', '--why', '--built'].includes(k) || !argv[i + 1]?.trim() || argv[i + 1].startsWith('--')) throw new Error(`${k}: see --help`); o[k.slice(2)] = argv[i + 1].trim(); }
   for (const k of ['page', 'name', 'script', 'words', 'why']) if (!o[k]) throw new Error(`--${k} is missing, see --help`);
   if (o.words.length < WORDS_MIN) throw new Error(`--words needs ${WORDS_MIN} characters or more`); const code = codeNow(); const built = o.built?.replace(/\/+$/, ''); if (built && !code[built]) throw new Error(`${built} is not here: name the block (blocks/<name>) or the file (scripts/<file>) that draws it`);
-  const text = await read(o.script); const at = text.indexOf(o.words); if (at < 0) throw new Error(`these words do not stand in ${o.script}`); const when = new Date().toISOString();
-  const entries = [...new Set(o.page.split(',').map((x) => x.trim()).filter(Boolean))].map((page) => entryOf(page, o, { code, built, text, at, when })); const same = (a) => entries.some((e) => a.page === e.page && a.kind === e.kind && a.name === e.name);
+  const asked = [...new Set(o.page.split(',').map((x) => x.trim()).filter(Boolean))]; const text = await read(o.script, asked); const at = text.indexOf(o.words); if (at < 0) throw new Error(`these words do not stand in ${o.script}`); const when = new Date().toISOString();
+  const entries = asked.map((page) => entryOf(page, o, { code, built, text, at, when })); const same = (a) => entries.some((e) => a.page === e.page && a.kind === e.kind && a.name === e.name);
   mkdirSync(dirname(FILE), { recursive: true }); const tmp = `${FILE}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify({ answers: [...answersNow().filter((a) => !same(a)), ...entries] }, null, 1)}\n`); renameSync(tmp, FILE);
   for (const e of entries) console.log(`entered: ${e.page} at ${Object.keys(e.live).join(', ')}: ${e.name} ${built ? `built in ${built}, a person looks at it once` : says(e).nothing} (${e.place})`); console.log('Check again');
 }
