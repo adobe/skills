@@ -190,6 +190,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { brokenIn, leaveArg } from './capture-broken.mjs';
+import { sayDrawings } from './drawings.mjs';
 import { clockArg } from './capture-clock.mjs';
 import { endAll, familyOf } from './run-capped.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
@@ -786,6 +787,7 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
   if (compared && !pixelPass) reasons.push(pctPass && ro.over ? `${pv.reason} — ${ro.over}` : pv.reason);
   const spots = pixel.spots || []; // --spots: one side empty where the other shows something
   if (compared && spots.length) reasons.push(`${spots.slice(0, 3).map((s) => `${s.kind === 'missing' ? 'nothing where the live page shows something' : 'something the live page does not show'} at x ${s.x}, y ${s.y} (${s.w}×${s.h} px)`).join('; ')}${(pixel.spotCount || spots.length) > 3 ? `; ${(pixel.spotCount || spots.length) - 3} more such spots` : ''}`);
+  const drawings = compared ? pixel.drawings || [] : []; if (drawings.length) reasons.push(sayDrawings(drawings));
   if (compared && !heightPass) reasons.push(`Δh ${pixel.heightDelta}px > ${Math.round(heightTol * 100)}% of ${originH}`);
   if (clipPass === false) reasons.push(`clipped ${clipped}${allowance ? ` > allowance ${allowance}` : ''}${clip.counts ? ` (text ${clip.counts.textClipped + clip.counts.textHidden}, controls ${clip.counts.controlHidden + clip.counts.controlClipped})` : ''}`);
   if (contentPass === false) reasons.push(`content MISSING ${cTot.missing} / HIDDEN ${cTot.hidden}${cTot.controlState ? ` (+${cTot.controlState} control state)` : ''}`);
@@ -801,12 +803,12 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
   reasons.push(...fontReasons);
   const notes = fonts.filter((f) => !fontFails(f)).map((f) => `font-dead-on-${f.side === 'both' ? 'both' : 'source'}:${f.family}`);
   if (offsetsWithinTolerance) notes.push(`offsets within the roster tolerance: ${pv.totalShift}px total, largest step ${ro.largest}px (strict bound ${pv.bound}px, tolerance ${ro.tolerance}px)`);
-  const pixelOnlyPass = !!(pixelPass && heightPass && !spots.length);
+  const pixelOnlyPass = !!(pixelPass && heightPass && !spots.length && !drawings.length);
   const pass = pixelOnlyPass && clipPass !== false && contentPass !== false && unitPass !== false && !fontReasons.length && !probeErrors.length;
   const contentNA = contentOn && !cTot && !(content && content.probeError) ? (content && content.error) || 'not probed' : null;
   const aligned = { alignedPct: pv ? pv.alignedPct : null, alignedUsed: !!pv && pv.used, totalShift: pv ? pv.totalShift : null, steps: pv ? pv.steps : [], offsetBound: pv ? pv.bound : null, offsetTolerance: ro.tolerance, offsetJudge: ro.judge, offsetsWithinTolerance };
   // an errored probe is a failing criterion no override waives ('probe' is not in WAIVABLE)
-  const failing = [[!compared, 'capture'], [compared && (!pixelPass || spots.length > 0), 'pixel'], [compared && !heightPass, 'height'], [clipPass === false, 'clip'], [contentPass === false, 'content'], [unitPass === false, 'units'], [fontReasons.length > 0, 'fonts'], [probeErrors.length > 0, 'probe']].filter(([f]) => f).map(([, c]) => c);
+  const failing = [[!compared, 'capture'], [compared && (!pixelPass || spots.length > 0 || drawings.length > 0), 'pixel'], [compared && !heightPass, 'height'], [clipPass === false, 'clip'], [contentPass === false, 'content'], [unitPass === false, 'units'], [fontReasons.length > 0, 'fonts'], [probeErrors.length > 0, 'probe']].filter(([f]) => f).map(([, c]) => c);
   const { waives } = overrideScope(override);
   const unwaived = override ? failing.filter((c) => !waives.includes(c)) : failing;
   return { originH, edsH, ...aligned, pixelPass: !!pixelPass, heightPass: !!heightPass, clipped, clipPass, clipAllowance: allowance, contentPass, contentNA, unitPass, pixelOnlyPass, pass, failing, unwaived, passWithOverride: pass || (!!override && !unwaived.length), fontsNotLoaded: fonts, fontChecksSkipped: skipped, probeErrors, reasons, notes };
@@ -1568,7 +1570,7 @@ async function main() {
     const known = new Set(brokenIn(refFor(p, 'broken') || '').map((b) => b.src)); const leaves = ((readJsonSafe(captureRecordOf(join(d, 'eds.png'))) || {}).leaves || []).filter((l) => known.has(l.src)); if (leaves.length) args.push('--leave', leaveArg(leaves));
     if (opts.tint) args.push('--tint', String(opts.tint));
     if (opts.spots) args.push('--spots');
-    if (opts.compareQueue && !opts.clip && !opts.content) { args.push('--no-pass-picture', '--failing-rows'); const record = opts.liveOrigin ? null : [join('stardust/replica/gates', `${p.slug}-${opts.width}`), d].map((x) => join(x, SNAPSHOT_FILE)).find((x) => existsSync(x)); if (record) args.push('--pictures', record); } // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)
+    if (opts.compareQueue && !opts.clip && !opts.content) { args.push('--no-pass-picture', '--failing-rows'); const record = opts.liveOrigin ? null : [join('stardust/replica/gates', `${p.slug}-${opts.width}`), d].map((x) => join(x, SNAPSHOT_FILE)).find((x) => existsSync(x)); if (record) args.push('--pictures', record); const said = readOf(join(d, 'eds.png')); if (record && existsSync(said)) args.push('--drawings', record, said); } // settle deletes the picture with the page's pass; the failing rows stay (failing-rows.mjs)
     if (existsSync(join(d, 'text-boxes.json'))) args.push('--text-boxes', join(d, 'text-boxes.json'));
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }

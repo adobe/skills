@@ -55,6 +55,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `replica/crop-compare.mjs stardust/replica/gates/all-<width>/<slug>/baseline.png <file> --box <x,y,w,h> --threshold 1`.
   Above 1 % it is another state or place: take it again. What stays above goes in the report, with the reason. A drawing
   that answers a press or the pointer is code of your own. Never the source's markup: `blocks-check.mjs` finds it.
+  A logo that stands in several places is often several files: take the one the page file names at that place, not the
+  one you already have.
 
 ## Platform facts
 

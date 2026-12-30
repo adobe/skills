@@ -76,6 +76,10 @@ check('a clean page passes every criterion', () => {
   const v = verdict({ pixel: px(1.77, -1, 3415), clip: clip(0), content: content(0, 0) });
   assert.equal(v.pass, true); assert.deepEqual(v.reasons, []); assert.equal(v.originH, 3415); assert.equal(v.edsH, 3416);
 });
+check('a wrong logo on a page whose picture is the same: no pass, a pixel failure, and the line says where, which file and what', () => {
+  const drawings = [{ x: 228, y: 4787, w: 195, h: 26, live: 'logo-dark.svg', ours: 'svg', block: 'promo', what: 'another colour: #ff642d there, #000000 here' }]; const v = verdict({ pixel: { ...px(0.2, 0, 3415), drawings }, clip: clip(0), content: content(0, 0) });
+  assert.deepEqual([v.pass, v.pixelOnlyPass, v.failing], [false, false, ['pixel']]); assert.match(v.reasons[0], /^logo-dark\.svg at x 228, y 4787 \(195×26 px\): ours, svg in block promo, has another colour/);
+});
 check('height guard: pixel % inside the bar but 6900 px too tall fails (the rejected union metric case)', () => {
   const v = verdict({ pixel: px(4, -6900, 10000), clip: clip(0), content: content(0, 0) });
   assert.equal(v.pixelPass, true); assert.equal(v.heightPass, false); assert.equal(v.pixelOnlyPass, false); assert.match(v.reasons[0], /Δh -6900px > 5% of 10000/);
@@ -286,7 +290,7 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const replica = join(root, 'stardust/scripts/replica');
   mkdirSync(replica, { recursive: true });
-  cpSync(SCRIPT, join(replica, 'gate-all.mjs')); cpSync(join(HERE, '..', 'png-fast.mjs'), join(replica, 'png-fast.mjs')); cpSync(join(HERE, '..', 'run-capped.mjs'), join(replica, 'run-capped.mjs')); cpSync(join(HERE, '..', 'capture-broken.mjs'), join(replica, 'capture-broken.mjs')); chmodSync(join(replica, 'gate-all.mjs'), 0o755); cpSync(join(HERE, '..', 'foundation-freeze.mjs'), join(replica, 'foundation-freeze.mjs')); cpSync(join(HERE, '..', 'reference-url.mjs'), join(replica, 'reference-url.mjs')); cpSync(join(HERE, '..', 'capture-clock.mjs'), join(replica, 'capture-clock.mjs')); cpSync(join(HERE, '..', 'capture-follow.mjs'), join(replica, 'capture-follow.mjs'));
+  cpSync(SCRIPT, join(replica, 'gate-all.mjs')); cpSync(join(HERE, '..', 'png-fast.mjs'), join(replica, 'png-fast.mjs')); for (const f of ['drawings.mjs', 'picture-size.mjs']) cpSync(join(HERE, '..', f), join(replica, f)); cpSync(join(HERE, '..', 'run-capped.mjs'), join(replica, 'run-capped.mjs')); cpSync(join(HERE, '..', 'capture-broken.mjs'), join(replica, 'capture-broken.mjs')); chmodSync(join(replica, 'gate-all.mjs'), 0o755); cpSync(join(HERE, '..', 'foundation-freeze.mjs'), join(replica, 'foundation-freeze.mjs')); cpSync(join(HERE, '..', 'reference-url.mjs'), join(replica, 'reference-url.mjs')); cpSync(join(HERE, '..', 'capture-clock.mjs'), join(replica, 'capture-clock.mjs')); cpSync(join(HERE, '..', 'capture-follow.mjs'), join(replica, 'capture-follow.mjs'));
   cpSync(join(HERE, '../../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: the shared contracts
   const stub = (name, body) => writeFileSync(join(replica, name), `#!/usr/bin/env node\n${body}\n`);
   stub('stitch-shot.mjs', `
@@ -493,7 +497,7 @@ function sandbox(slugs, { probes = false, units = false, inputs = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const rep = join(root, 'stardust/scripts/replica');
   mkdirSync(rep, { recursive: true });
-  copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'png-fast.mjs'), join(rep, 'png-fast.mjs')); copyFileSync(join(HERE, '..', 'run-capped.mjs'), join(rep, 'run-capped.mjs')); copyFileSync(join(HERE, '..', 'capture-broken.mjs'), join(rep, 'capture-broken.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs')); copyFileSync(join(HERE, '..', 'capture-clock.mjs'), join(rep, 'capture-clock.mjs')); copyFileSync(join(HERE, '..', 'capture-follow.mjs'), join(rep, 'capture-follow.mjs'));
+  copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'png-fast.mjs'), join(rep, 'png-fast.mjs')); for (const f of ['drawings.mjs', 'picture-size.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f)); copyFileSync(join(HERE, '..', 'run-capped.mjs'), join(rep, 'run-capped.mjs')); copyFileSync(join(HERE, '..', 'capture-broken.mjs'), join(rep, 'capture-broken.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs')); copyFileSync(join(HERE, '..', 'capture-clock.mjs'), join(rep, 'capture-clock.mjs')); copyFileSync(join(HERE, '..', 'capture-follow.mjs'), join(rep, 'capture-follow.mjs'));
   // the project a page is built from (its local build inputs): a content file per page (`a` and `good` use the cards
   // block, every page the teaser block), two more blocks, the shared code and the header fragment
   const put = (f, body) => {
