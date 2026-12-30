@@ -9,7 +9,8 @@
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
  *          → what sits elsewhere, looks different, is missing or too much, or is another copy or part of its picture, in the order of the page, one line for all widths; of
- *          more than LINES the largest (--all: every one). Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
+ *          more than LINES the largest (--all: every one). Not said: what needs no repair, as another line height that moves nothing, a map's own words, a smaller file that is
+ *          large enough, a file of another shape at a width whose picture passed the last check. Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
  *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
  *          → the same of several pages in one browser: what is off alike on two or more of them comes first, once, with its pages
  *        node page-file.mjs styles <slug> <part> [--up <n>] [--nth <n>] [--widths …]
@@ -255,6 +256,11 @@ export function cssIconsInPage(most) {
     }
   } }; walk(document); return out;
 }
+/** The boxes of a map: its tiles, pins and words are the service's own, and others at every load. */
+const MAP = /\.(gm-style|mapboxgl-map|maplibregl-map|leaflet-container|ol-viewport|esri-view)(?![\w-])/;
+const inMaps = (els) => { const m = new Set(); for (const e of els) if (e && (m.has(e.parent) || MAP.test(e.sel || ''))) m.add(e.i); return m; };
+/** Widths of a page whose pixels passed its last check. */
+const passedAt = (slug) => { try { return Object.entries(JSON.parse(readFileSync(`${GATES}/check/pages/${slug}.json`, 'utf8')).widths).filter(([, x]) => x.pixelPass).map(([w]) => Number(w)); } catch { return []; } };
 /** The drawn texts and pictures of one side, with the place of their words (not of their box: a padding on another element moves nothing). icons = cssIconsInPage. */
 function partsOf(side, textBoxes, icons = [], pictures = []) {
   // a picture larger than its frame is cut off for the element table: what the frame leaves of it is on the page. A neighbour that looks in from the side is not meant
@@ -262,16 +268,17 @@ function partsOf(side, textBoxes, icons = [], pictures = []) {
   const parts = elementParts(side, textBoxes).map((p) => (p.pic && kept.has(p.e.i) ? { ...p, shown: kept.get(p.e.i).shown } : p)); return drawn.length ? [...parts.map((p) => ({ ...p, at: p.e.i })), ...drawn].sort((a, b) => a.at - b.at) : parts; // eslint-disable-line no-use-before-define
 }
 function elementParts(side, textBoxes) {
-  const { els } = side; const say = (node) => kidsOf(node).map((c) => (typeof c === 'string' ? c : c[0] === 'br' ? ' ' : c[2] >= 0 && els[c[2]].on && els[c[2]].within !== undefined ? say(c) : ' ')).join('');
-  return els.filter((e) => e.on && e.said && !e.state && e.within === undefined && (e.own || (isPicture(e) && e.tag !== 'picture' && e.box[2] > 2 && e.box[3] > 2))).map((e) => {
+  const { els } = side; const mapped = inMaps(els); const say = (node, all) => kidsOf(node).map((c) => (typeof c === 'string' ? c : c[0] === 'br' ? ' ' : c[2] >= 0 && els[c[2]].on && (all || els[c[2]].within !== undefined) ? say(c, all) : ' ')).join('');
+  return els.filter((e) => e.on && e.said && !e.state && !mapped.has(e.i) && e.within === undefined && (e.own || (isPicture(e) && e.tag !== 'picture' && e.box[2] > 2 && e.box[3] > 2))).map((e) => {
     const [x, y, w, h] = e.box; const pic = isPicture(e); if (pic) return { e, pic, key: `picture|${flat(e.attrs.alt || e.attrs['aria-label']).toLowerCase()}`, name: `picture ${file(sourceOf(e)) || e.sel}`, l: x, t: y, r: x + w, b: y + h };
     const words = flat(e.node ? say(e.node) : e.own); const lines = textBoxes.filter((b) => b.x + b.w / 2 >= x && b.x + b.w / 2 <= x + w && b.y + b.h / 2 >= y && b.y + b.h / 2 <= y + h); const rows = []; for (const b of lines) if (!rows.some((r) => Math.abs(r - (b.y + b.h / 2)) < b.h / 2)) rows.push(b.y + b.h / 2);
     const ink = lines.length ? { l: Math.min(...lines.map((b) => b.x)), t: Math.min(...lines.map((b) => b.y)), r: Math.max(...lines.map((b) => b.x + b.w)), b: Math.max(...lines.map((b) => b.y + b.h)) } : { l: x, t: y, r: x + w, b: y + h };
     const flow = new Map(); for (let n = e.i + 1; n <= e.end; n += 1) if (els[n].on && els[n].said && els[n].within === e.i && els[n].own) flow.set(els[n].own, els[n].said);
-    return { e, flow, key: words.toLowerCase(), name: `"${cut(words, 50)}"`, rows: rows.length, ...ink };
+    return { e, flow, key: words.toLowerCase(), whole: e.node ? flat(say(e.node, true)).toLowerCase().replace(/\s/g, '') : '', name: `"${cut(words, 50)}"`, rows: rows.length, ...ink };
   });
 }
-const small = (p) => p.r - p.l <= ICON && p.b - p.t <= ICON; const iconLike = (p) => p.pic && (p.css || small(p) || (p.e.tag === 'svg' && p.key === 'picture|')); // a drawing without a name is known by its place too, however large
+const small = (p) => p.r - p.l <= ICON && p.b - p.t <= ICON; const isDrawing = (p) => p.e.tag === 'svg' || /\.svg([?#]|$)/i.test(sourceOf(p.e) || '');
+const iconLike = (p) => p.pic && (p.css || small(p) || (isDrawing(p) && (p.key === 'picture|' || p.e.tag !== 'svg'))); // a drawing without a name, and one from a file, is known by its place too, however large: the other side may draw it in the page
 /** Can they be the same: a drawing larger than an icon only at about its size; of an icon nobody asks that, a wrong size is named. */
 const alikeIn = (l, o) => { const [w, h] = [l.r - l.l, l.b - l.t]; const [v, k] = o.css && !o.boxed ? [o.w, o.h] : [o.r - o.l, o.b - o.t]; const near = (a, b) => b === null || (small(l) ? Math.max(a, b) <= 3 * Math.min(a, b) + 8 : Math.abs(a - b) <= Math.max(8, 0.1 * a)); return near(w, v) && near(h, k) && (small(l) || v !== null); };
 /**
@@ -293,11 +300,16 @@ function sameIcons(L, O, pairs) {
   return out;
 }
 const signed = (v) => `${v > 0 ? '+' : ''}${num(v)}`;
-/** One width: → { facts: [{ e, kind, value }], extra: [names], pairs }. e = the source's element. A move that everything below shares is said once, where it starts. Pure. */
+/** One width: → { facts: [{ e, kind, value }], extra: [names], pairs }. e = the source's element. live.passed = the last check compared this width and found it alike: another shape of a file is then no fault. A move that everything below shares is said once, where it starts. Pure. */
 export function offAt(live, ours) {
   const L = partsOf(live.side, live.textBoxes); const O = partsOf(ours.side, ours.textBoxes, ours.icons, ours.pictures); const known = (p) => !p.css && !(p.key === 'picture|' && iconLike(p)); const [A, B] = [L.filter(known), O.filter(known)]; const pairs = align(A.map((p) => p.key), B.map((p) => p.key)).map(([i, j]) => [A[i], B[j]]);
   const usedL = new Set(pairs.map(([l]) => l)); const usedO = new Set(pairs.map(([, o]) => o));
   for (const l of A) if (!usedL.has(l)) { const o = B.find((x) => !usedO.has(x) && x.key === l.key); if (o) { pairs.push([l, o]); usedL.add(l); usedO.add(o); } }
+  // a link or bold words in a text are part of its line on one side and a box of their own on the other: the same text all the same
+  for (const l of A) if (!usedL.has(l) && l.whole) { const o = B.find((x) => !usedO.has(x) && x.whole === l.whole); if (o) { pairs.push([l, o]); usedL.add(l); usedO.add(o); } }
+  // the same words several times on a page ("Read more"): each goes with the one in its place, in whatever order the two pages list them
+  const apart = (l, o) => Math.abs(l.l - o.l) + Math.abs(l.t - o.t); const alikes = new Map(); for (const p of pairs) if (p[0].key === p[1].key && p[0].key !== 'picture|') alikes.set(p[0].key, [...(alikes.get(p[0].key) || []), p]);
+  for (const list of alikes.values()) for (let i = 0; i < list.length; i += 1) for (let k = i + 1; k < list.length; k += 1) { const [p, q] = [list[i], list[k]]; if (apart(p[0], q[1]) + apart(q[0], p[1]) + NEARBY < apart(...p) + apart(...q)) [p[1], q[1]] = [q[1], p[1]]; }
   const facts = []; const say = (e, kind, value, size) => facts.push({ e, kind, value, size }); const area = (p) => (p.r - p.l) * (p.b - p.t); const moves = (p, v) => area(p) * Math.min(1, Math.abs(v) / 10);
   for (const [l, o] of sameIcons(L, O, pairs)) { usedL.add(l); usedO.add(o); if (!o.css || o.boxed) pairs.push([l, o]); else for (const [kind, v] of [['width', o.w && o.w - (l.r - l.l)], ['height', o.h && o.h - (l.b - l.t)]]) if (Math.abs(v || 0) > NEAR.picture) say(l.e, kind, `${signed(v)} px`, moves(l, v)); }
   const all = (list) => ` ${list.filter((p) => !p.pic).map((p) => p.key).join(' ')} `; const [inL, inO] = [all(L), all(O)]; let split = 0;
@@ -305,15 +317,17 @@ export function offAt(live, ours) {
   const extra = O.filter((o) => !usedO.has(o) && !o.css && (o.pic || !inL.includes(o.key))).map((o) => ({ name: o.name, size: area(o) }));
   // ours in its frame, where that is what stands there on the source: the source's record does not say what a frame leaves of its pictures
   for (const pair of pairs) { const [l, o] = pair; if (o.shown) { const far = (w, h) => Math.abs(w - (l.r - l.l)) + Math.abs(h - (l.b - l.t)); const [x, y, w, h] = o.shown; if (far(w, h) < far(o.r - o.l, o.b - o.t)) pair[1] = { ...o, framed: true, l: x, t: y, r: x + w, b: y + h }; } }
-  pairs.sort(([a], [b]) => a.t - b.t || a.l - b.l); let moved = 0; const dy = pairs.map(([l, o]) => o.t - l.t);
+  pairs.sort(([a], [b]) => a.t - b.t || a.l - b.l); let moved = 0; let from = 0; const dy = pairs.map(([l, o]) => o.t - l.t);
+  // another line height, and the lines stand as far apart, and neither this text nor what follows stands elsewhere for it: nothing to repair
+  const still = (l, o, i) => { const by = [i - 1, i, i + 1].filter((k) => dy[k] !== undefined).map((k) => dy[k]); return l.rows === o.rows && Math.abs((o.b - o.t) - (l.b - l.t)) <= NEAR.text && Math.max(...by) - Math.min(...by) <= NEAR.text && [i, i + 1].every((k) => dy[k] === undefined || Math.abs(dy[k] - from) <= NEAR.text); };
   pairs.forEach(([l, o], i) => {
-    const near = l.pic ? (iconLike(l) ? NEAR.icon : NEAR.picture) : NEAR.text; const d = dy[i] - moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`, 4 * Math.abs(d) * live.side.width); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`, moves(l, d)); }
+    const near = l.pic ? (small(l) || l.key === 'picture|' ? NEAR.icon : NEAR.picture) : NEAR.text; const d = dy[i] - moved; from = moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`, 4 * Math.abs(d) * live.side.width); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`, moves(l, d)); }
     if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`, moves(l, v));
       const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q);
-      if (shape && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l)); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
+      if (shape && !live.passed && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l) / 10); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy && !(copy.here < copy.there && copy.here >= 2 * (o.r - o.l))) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
     const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`, moves(l, x));
-    if (l.rows !== o.rows) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
-    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b)) say(l.e, kind, `${f(b)}, source ${f(a)}`, area(l) / 2);
+    if (l.rows !== o.rows && l.whole === o.whole) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
+    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b) && !(kind === 'size' && a.fs === b.fs && still(l, o, i))) say(l.e, kind, `${f(b)}, source ${f(a)}`, area(l) / 2);
     for (const [words, s] of l.flow) { const t = o.flow.get(words); if (t && hex(t.color) !== hex(s.color)) say(l.e, `colour of "${cut(words, 30)}"`, `${hex(t.color)}, source ${hex(s.color)}`, area(l) / 10); }
   });
   return { facts, extra, split, pairs: pairs.length };
@@ -466,7 +480,7 @@ async function main(argv) {
     const slugs = names.slice(1, -1); const to = names.length > 2 ? names.at(-1) : ''; if (!slugs.length || !/^https?:/.test(to)) return usage('off needs <slug> <url of our page>, or several slugs and our host'); const several = slugs.length > 1; if (several && new URL(to).pathname !== '/') return usage(`off of several pages needs our host alone, not ${to}: each page's path is the source's`);
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
     const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); const results = [];
-    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const live = load(slugs[n], asks[n].widths).map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
+    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
     const { alike, pages } = several ? offAlike(results) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
     if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
