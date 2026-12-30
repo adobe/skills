@@ -967,8 +967,9 @@ export async function meetFilms(page) {
 export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.autoplay ? v.muted || v.defaultMuted : !v.paused || v.played.length > 0 || (window.__sdPlays || []).includes(v)) && (v.currentSrc || v.src || v.querySelector('source'))); });
 /** A film of these whose address answered with something else, or with nothing that can be played, is asked for once more, a second later. What follows waits for it (its first frame), 8 s at most. → how many. */
 export async function askFilms(page) {
-  const failed = () => page.evaluate(() => (window.__sdFilms || []).filter((v) => v.error || v.networkState === 3).length); if (!await failed()) return 0; await new Promise((r) => { setTimeout(r, 1000); });
-  return page.evaluate(() => (window.__sdFilms || []).filter((v) => v.error || v.networkState === 3).map((v) => v.load()).length);
+  const failed = (again) => page.evaluate((load) => { // not one without an address: its page gives it one later
+    const l = (window.__sdFilms || []).filter((v) => (v.error || v.networkState === 3) && (v.getAttribute('src') || v.querySelector('source')?.getAttribute('src'))); if (load) l.forEach((v) => v.load()); return l.length;
+  }, again); if (!await failed(false)) return 0; await new Promise((r) => { setTimeout(r, 1000); }); return failed(true);
 }
 export async function coverFilms(page, bytes = new Map()) {
   const films = await page.evaluate(() => (window.__sdFilms || []).flatMap((v) => {
