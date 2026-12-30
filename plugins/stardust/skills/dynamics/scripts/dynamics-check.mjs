@@ -91,7 +91,8 @@
  *                  When the player says that it takes this machine for a robot, the same player is started on the source's page at once
  *                  (sourceTrigger: what has to be pressed there first, a selector or a list). The same refusal there = LOOK ONCE: a person presses play once, no
  *                  further try is of use, and the exit code does not count it. It plays there = tried once more here, then FAIL. A film that played in an earlier
- *                  check of the same documents and code, or in this one, stays passed.
+ *                  check of the same documents and code, or in this one, stays passed; also after changes elsewhere, while the film, its player, its block and the
+ *                  scripts are the same (`filmCode`).
  *   consent-gate   { path*, forbiddenHosts*[] }                    no request to those hosts before consent
  *   martech        { path*, mode*: gate|accept, forbiddenHosts?[], expect?[{ id, hosts[] }], productionHosts?[] }
  *                  gate: no forbiddenHosts host is requested; accept: each expected id requests one of its hosts.
@@ -107,7 +108,7 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax, max-len */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { onSource, refusedPlayer } from './refusal.mjs';
+import { onSource, playersOf, refusedPlayer } from './refusal.mjs';
 import { byOwner, deliveredCode, errorsProved, judgeOutside, lookAtPages, measuringInCode, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
@@ -415,11 +416,11 @@ async function filmLook(c, ctx, origin, f) {
     await settle(2000);
     reduced = await sampleVideo(page, videoSel);
   }
-  const refused = iframe ? await refusedPlayer(page, frames) : null; await page.close();
+  const refused = iframe ? await refusedPlayer(page, frames) : null; const at = iframe ? await playersOf(page, frames, c.trigger) : null; await page.close();
   const playback = c.playbackHost ? thirdParty.filter((t) => new RegExp(c.playbackHost, 'i').test(t.host)) : [];
   const ok = playback.some((t) => t.status < 400); const failed = playback.filter((t) => t.status >= 400);
   const v = judgeVideoPlayback({ iframe, video, reduced, vendorOk: ok, vendorRequests: playback.length }, c);
-  return { pass: v.pass && !refused, refused, detail: `${v.detail}${!v.pass && iframe && !c.trigger && !playback.length ? ' · nothing was pressed: does the film wait for a press on the source? Then the entry lacks "trigger", what a visitor presses (the frame itself, or the button on it)' : ''}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
+  return { pass: v.pass && !refused, refused, at, detail: `${v.detail}${!v.pass && iframe && !c.trigger && !playback.length ? ' · nothing was pressed: does the film wait for a press on the source? Then the entry lacks "trigger", what a visitor presses (the frame itself, or the button on it)' : ''}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
 }
 
 const RUNNERS = {
@@ -562,13 +563,14 @@ const RUNNERS = {
     } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
   async 'video-plays'(c, { ctx, origin, films, feature }) {
-    const first = await filmLook(c, ctx, origin, feature); const key = JSON.stringify(c); if (!first.refused) { if (first.pass) films.played.set(key, new Date().toISOString()); return first; }
+    const first = await filmLook(c, ctx, origin, feature); const key = JSON.stringify(c); const plays = ({ at }) => films.played.set(key, { at: new Date().toISOString(), ...(at?.block && { block: at.block, code: filmCode(at.block), players: at.players }) });
+    if (!first.refused) { if (first.pass) plays(first); return first; }
     const { player, words } = first.refused; const says = `${player.split('/')[0]} takes this machine for a robot ("${words}")`; const played = films.played.get(key);
-    if (played) return { ...first, pass: true, robot: true, played, detail: `played at ${played} with the same documents and code; now ${says}` };
+    if (played && (!played.changed || (played.block === first.at.block && played.players.includes(player)))) return { ...first, pass: true, robot: true, detail: `played at ${played.at} with the same ${played.changed ? `film, player and block (${played.block}): what changed since is elsewhere` : 'documents and code'}; now ${says}` };
     const s = await films.source(c, player);
     if (s.words) return { ...first, pass: false, robot: true, person: true, detail: `${says}, on the source's page too, asked in the same session ("${s.words}"). Open ${c.path} in an ordinary browser and press play once` };
     if (!s.plays) return { ...first, pass: false, detail: `${says}. Nobody knows yet whether the source is refused too: ${s.why}` };
-    const again = await filmLook(c, ctx, origin, feature); if (again.pass) { films.played.set(key, new Date().toISOString()); return again; }
+    const again = await filmLook(c, ctx, origin, feature); if (again.pass) { plays(again); return again; }
     return { ...again, pass: false, ...(again.refused && { onlyHere: c.path }), detail: `${says}, twice, and plays on the source's page: ${again.detail}` };
   },
   async 'consent-gate'(c, { ctx, origin }) {
@@ -615,9 +617,17 @@ const homeBusy = (file) => { const x = file && readJSON(file, null); if (!x || !
 const homeJudged = async (file) => { while (homeBusy(file)) await settle(2000); };
 const word = (r) => (r.repair ? 'REPAIR' : r.pass ? 'PASS' : r.owner ? 'OWNER' : r.person ? 'LOOK ONCE' : 'FAIL');
 /** What the film checks of one command share: when a film played with this build, the source's page of a path, and what its player said there. */
-export function filmsOf({ report = null, code = null, origin = null, urlOf = () => null } = {}) {
-  const same = !!code && report?._provenance?.code === code && report._provenance.origin === origin;
-  return { played: new Map((same ? report.results : []).filter((r) => r.pass && r.film && r.played).map((r) => [r.film, r.played])), looks: new Map(), urlOf };
+export function filmsOf({ report = null, code = null, origin = null, urlOf = () => null, codeOf = filmCode } = {}) {
+  const same = !!code && report?._provenance?.code === code; const rows = report?._provenance?.origin === origin ? report.results : [];
+  return { played: new Map(rows.filter((r) => r.pass && r.film && r.played && (same || (r.playedIn?.block && codeOf(r.playedIn.block) === r.playedIn.code))).map((r) => [r.film, { at: r.played, ...r.playedIn, changed: !same }])), looks: new Map(), urlOf };
+}
+const playedAt = (p) => p && { played: p.at, ...(p.block && { playedIn: { block: p.block, code: p.code, players: p.players } }) };
+/** The code a film in this block plays with: the block, every block that it or a script names, the scripts. Other blocks and the shared styles are not in it. */
+export function filmCode(block) {
+  const js = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).filter((f) => /\.m?js$/.test(f)).map((f) => readFileSync(join(d, f), 'utf8')) : []); const names = new Set([block]);
+  const add = (texts) => texts.forEach((t) => { for (const [, n] of t.matchAll(/(?:\.\.|\/blocks)\/([\w-]+)\//g)) if (existsSync(join('blocks', n))) names.add(n); }); add(js('scripts'));
+  for (const n of names) add(js(join('blocks', n))); // a Set goes on with what is added on the way
+  return buildDigest('', ['head.html', 'scripts', ...[...names].sort().map((n) => join('blocks', n))]);
 }
 
 /** One check takes this long at most, twice what a slow one needs. A page that is busy for ever answers nothing, and most questions to it have no end of their own. */
@@ -649,7 +659,7 @@ export async function replay({ enough = () => false, session = {}, origin, parit
       } }
       if (wasAnswered(c)) r.detail = `${r.detail} · cookie question answered first`;
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.onlyHere && { onlyHere: r.onlyHere }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.onlyHere && { onlyHere: r.onlyHere }), ...(r.robot && { robot: true }), ...(r.told !== undefined && { told: r.told }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), ...playedAt(films.played.get(JSON.stringify(c))) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }

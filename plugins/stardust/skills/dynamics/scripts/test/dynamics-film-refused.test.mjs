@@ -26,7 +26,7 @@ check('one player: its other names and its settings are no difference, another f
 });
 check('a film that played stays passed for the same code and host only; the report names what a person has to open', () => {
   const report = { _provenance: { code: 'c1', origin: 'https://a.test' }, results: [{ pass: true, film: 'k', played: 't1' }, { pass: false, film: 'l', played: 't1' }] };
-  assert.deepEqual([...filmsOf({ report, code: 'c1', origin: 'https://a.test' }).played], [['k', 't1']]); assert.equal(filmsOf({ report, code: 'c2', origin: 'https://a.test' }).played.size, 0); assert.equal(filmsOf({ report, code: 'c1', origin: 'https://b.test' }).played.size, 0);
+  assert.deepEqual([...filmsOf({ report, code: 'c1', origin: 'https://a.test' }).played].map(([k, v]) => [k, v.at]), [['k', 't1']]); assert.equal(filmsOf({ report, code: 'c2', origin: 'https://a.test' }).played.size, 0); assert.equal(filmsOf({ report, code: 'c1', origin: 'https://b.test' }).played.size, 0);
   assert.deepEqual(personPart([{ pass: true }]), []); assert.match(personPart([{ feature: 'film', pass: false, person: true, detail: 'open /a' }]).join('\n'), /A person has to look once[\s\S]*film\*\*: open \/a/);
 });
 const need = createRequire(import.meta.url); try { need.resolve('playwright'); } catch { console.log('skip  the command (playwright not importable from the scripts dir)'); process.exit(failed ? 1 : 0); }
@@ -36,13 +36,14 @@ const loads = {}; let round = 1; const ports = {};
 const PLAYS = "<script>const v = document.createElement('video'); Object.defineProperty(v, 'paused', { value: false }); Object.defineProperty(v, 'currentTime', { get: () => performance.now() / 1000 }); document.body.append(v); fetch('/playback');</script>";
 const player = await serve((q, r) => {
   const film = q.url.split('/').pop().split('?')[0]; if (film === 'playback') { r.end('x'); return; } const here = String(q.headers.referer).includes(`:${ports.ours}`); loads[`${film} ${here ? 'here' : 'source'} ${round}`] = (loads[`${film} ${here ? 'here' : 'source'} ${round}`] || 0) + 1;
-  html(r, (film === 'onlyhere' && !here) || (film === 'before' && round === 1) ? `<body>${PLAYS}` : '<body><p>Sign in to confirm you’re not a bot</p>');
+  html(r, (film === 'onlyhere' && !here) || (['before', 'inblock', 'swapped'].includes(film) && round === 1) ? `<body>${PLAYS}` : '<body><p>Sign in to confirm you’re not a bot</p>');
 });
 const embed = (film) => `<iframe width="640" height="360" src="http://localhost:${player.port}/embed/${film}"></iframe>`;
-const FILMS = ['both', 'onlyhere', 'hidden', 'opened', 'before', 'basket'];
-const ours = await serve((q, r) => html(r, embed(q.url.slice(1)))); ports.ours = ours.port;
+const FILMS = ['both', 'onlyhere', 'hidden', 'opened', 'before', 'inblock', 'swapped', 'basket'];
+const ours = await serve((q, r) => { const film = q.url.slice(1); const e = embed(film === 'swapped' && round > 1 ? 'another' : film); html(r, ['inblock', 'swapped'].includes(film) ? `<div class="video" data-block-name="video">${e}</div>` : e); }); ports.ours = ours.port;
 const source = await serve((q, r) => { const film = q.url.slice(1).replace('.html', ''); html(r, film === 'basket' ? '<button id="buy">Add to basket</button>' : ['hidden', 'opened'].includes(film) ? `<button id="cookies">No</button><button id="film">Film</button><script>let ok; cookies.onclick = () => { ok = 1; }; film.onclick = () => { if (ok) document.body.insertAdjacentHTML('beforeend', '${embed(film)}'); };</script>` : embed(film)); });
-const cwd = mkdtempSync(join(tmpdir(), 'film-refused-')); mkdirSync(join(cwd, 'stardust/dynamics'), { recursive: true }); mkdirSync(join(cwd, 'blocks')); writeFileSync(join(cwd, 'blocks/a.js'), '1');
+const cwd = mkdtempSync(join(tmpdir(), 'film-refused-')); mkdirSync(join(cwd, 'stardust/dynamics'), { recursive: true }); for (const d of ['blocks/video', 'blocks/modal', 'styles', 'scripts']) mkdirSync(join(cwd, d), { recursive: true });
+writeFileSync(join(cwd, 'blocks/a.js'), '1'); writeFileSync(join(cwd, 'blocks/video/video.js'), "import open from '../modal/modal.js';"); writeFileSync(join(cwd, 'blocks/modal/modal.js'), '1');
 writeFileSync(join(cwd, 'stardust/state.json'), JSON.stringify({ site: { originUrl: `http://127.0.0.1:${source.port}` }, pages: FILMS.map((f) => ({ slug: f, url: `http://127.0.0.1:${source.port}/${f}.html` })) }));
 writeFileSync(join(cwd, 'stardust/dynamics/parity.json'), JSON.stringify({ features: FILMS.map((f) => ({ id: f, feature: f, class: 'media', status: 'done', checks: [{ type: 'video-plays', path: `/${f}`, iframeSelector: 'iframe', playbackHost: 'localhost', ...(f === 'opened' && { sourceTrigger: ['#cookies', '#film'] }), ...(f === 'basket' && { sourceTrigger: '#buy' }) }] })) }));
 const command = () => new Promise((ok) => { const p = spawn(process.execPath, [fileURLToPath(new URL('../dynamics-check.mjs', import.meta.url)), '--origin', `http://127.0.0.1:${ours.port}`], { cwd }); let out = ''; p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => { const f = join(cwd, 'stardust/qa/dynamics-report.json'); let rows = {}; try { rows = Object.fromEntries(JSON.parse(readFileSync(f, 'utf8')).results.map((r) => [r.id, r])); } catch { /* shown by the first check */ } ok({ code, out, rows }); }); });
@@ -53,10 +54,13 @@ try {
   check('the player is not on the source\'s page as it loads: failed, until sourceTrigger says how to get there', () => { assert.ok(!a.rows.hidden.person); assert.match(a.rows.hidden.detail, /name what opens it there in sourceTrigger/); assert.equal(a.rows.opened.person, true, a.rows.opened.detail); });
   check('what would change something is not pressed on the source, and the row says why', () => { assert.ok(!a.rows.basket.person); assert.match(a.rows.basket.detail, /#buy is not pressed on .*: "Add to basket" would change something/); });
   check('a film that plays passes, and the failed ones fail the command', () => { assert.equal(a.rows.before.pass, true, a.rows.before.detail); assert.equal(a.code, 1); });
-  const parity = join(cwd, 'stardust/dynamics/parity.json'); writeFileSync(parity, JSON.stringify({ features: JSON.parse(readFileSync(parity, 'utf8')).features.filter((f) => f.id === 'before') }));
+  const parity = join(cwd, 'stardust/dynamics/parity.json'); writeFileSync(parity, JSON.stringify({ features: JSON.parse(readFileSync(parity, 'utf8')).features.filter((f) => ['before', 'inblock', 'swapped'].includes(f.id)) }));
   round = 2; const b = await command();
   check('refused after it had played with the same code: still passed, and says when', () => { assert.equal(b.rows.before.pass, true, b.rows.before.detail); assert.match(b.rows.before.detail, /^played at \d{4}-.* with the same documents and code; now localhost/); assert.equal(b.rows.before.played, a.rows.before.played); });
-  round = 3; writeFileSync(join(cwd, 'blocks/a.js'), '2'); const c = await command();
-  check('other code: looked at anew; with nothing else left the command does not fail', () => { assert.equal(c.rows.before.person, true, c.rows.before.detail); assert.equal(c.code, 0, c.out); });
+  round = 3; writeFileSync(join(cwd, 'blocks/a.js'), '2'); writeFileSync(join(cwd, 'styles/styles.css'), 'a{}'); const c = await command();
+  check('changed elsewhere only: the film of an unchanged block stays passed; another film in that block does not', () => { assert.equal(c.rows.inblock.pass, true, c.rows.inblock.detail); assert.match(c.rows.inblock.detail, /same film, player and block \(video\): what changed since is elsewhere; now/); assert.equal(c.rows.inblock.played, a.rows.inblock.played); assert.equal(c.rows.swapped.pass, false, c.rows.swapped.detail); });
+  check('other code: looked at anew; that is no failure', () => { assert.equal(c.rows.before.person, true, c.rows.before.detail); assert.ok(!/FAIL before/.test(c.out), c.out); });
+  writeFileSync(join(cwd, 'blocks/modal/modal.js'), '2'); const d = await command();
+  check('a block that the film\'s block uses changed: looked at anew', () => { assert.equal(d.rows.inblock.person, true, d.rows.inblock.detail); });
 } finally { for (const x of [player, ours, source]) { x.s.closeAllConnections(); x.s.close(); } rmSync(cwd, { recursive: true, force: true }); }
 console.log(failed ? `\ndynamics-film-refused: ${failed} check(s) failed` : '\ndynamics-film-refused: all checks passed'); process.exit(failed ? 1 : 0);

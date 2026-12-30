@@ -24,6 +24,12 @@ export async function refusedPlayer(page, selector) {
   }
   return null;
 }
+/** The players of `selector`, and the block they stand in: the frame's own, or that of what was pressed when they open elsewhere → { block, players }. */
+export async function playersOf(page, selector, trigger = null) {
+  const players = (await Promise.all((await page.locator(selector).elementHandles()).map(async (el) => playerOf((await el.contentFrame().catch(() => null))?.url())))).filter(Boolean);
+  const blockAt = async (s) => page.locator(s).first().evaluate((el) => el.closest('[data-block-name]')?.dataset.blockName || null, null, { timeout: 1000 }).catch(() => null);
+  return { players, block: await blockAt(selector) || (trigger && await blockAt(trigger)) || null };
+}
 /** Starts `player` on the source's page. open = what has to be pressed there first, in order. → { words } refused too, { plays: true }, or { why } it could not be said. */
 export async function onSource(ctx, url, player, open = []) {
   const page = await ctx.newPage();
