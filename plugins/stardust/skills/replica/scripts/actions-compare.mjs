@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 20; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 21; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -250,7 +250,9 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     }
     if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (l.unsure) note('not checked', 'whether it opens something here before it leads away');
-    if (d.none) return; if ([UNUSED.changes, UNUSED.stopped].includes(b.unused) || (b.unused === UNUSED.form && wouldChange(nameOf(l)))) { note('not compared', `not used here: ${b.unused === UNUSED.form ? UNUSED.changes : b.unused}${b.stopped ? ` (${b.stopped.join(', ')})` : ''}`); return; }
+    if (d.none) return; if (b.unused === UNUSED.stopped || (b.unused === UNUSED.form && wouldChange(nameOf(l)))) { note('not compared', `not used here: ${b.unused === UNUSED.form ? UNUSED.changes : b.unused}${b.stopped ? ` (${b.stopped.join(', ')})` : ''}`); return; }
+    // the live page's was used, so it opens something. That ours is not pressed is no reason to pass it
+    if (b.unused === UNUSED.changes) { say('cannot be used', 'on the live page it opens something and says so (aria-expanded). Here it only has a name that would change something, and is not pressed: say it on ours too'); return; }
     compared += 1; const e = b.did;
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { if (!e) { if (b.unused === UNUSED.time) slider.open += 1; else unusable(b, say); return; } const dots = slider.of.filter(isDot); if (e.sure || (l !== dots[0] && l !== dots.at(-1))) slider.dead += 1; return; } // the first or last dot may already be the current one, unless it was pressed again after another one (`sure`)
     const only = Math.abs(d.scroll) > 40 && !d.appeared.length; // all it does on the live page is to bring the visitor to another place
