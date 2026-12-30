@@ -520,5 +520,20 @@ await check('--status verified is refused while a width fails, and accepted once
   assert.equal(ok.code, 0, ok.err); assert.equal(read().status, 'verified');
 });
 
+await check('--new --status verified is refused while a width fails, and writes nothing', async () => {
+  const { proj, out } = fixture();
+  const add = (...args) => run(['--new', 'search', '--path', '/search', '--template', 'search', '--origin', 'dynamics', ...args], proj);
+  assert.equal((await add('--status', 'deployed')).code, 0);
+  const table = join(proj, 'all-1440.json');
+  writeFileSync(table, JSON.stringify({ rows: [{ slug: 'search', ...FAIL }] }));
+  assert.equal((await run(['--gate', table], proj)).code, 0);
+  const files = () => ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'].map((f) => readFileSync(join(out, f), 'utf8'));
+  const before = files();
+  const r = await add('--title', 'New title', '--status', 'verified');
+  assert.equal(r.code, 1); assert.match(r.err, /"search" fails the gate \(1440: pixel 20%\)/);
+  assert.deepEqual(files(), before);
+  assert.equal((await add('--title', 'New title')).code, 0, 'the row can still be updated');
+});
+
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');
 process.exit(failed ? 1 : 0);

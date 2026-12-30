@@ -96,6 +96,14 @@ const PAGE_STATUSES = ['pending', 'converting', 'deployed', 'verified', 'content
 // ends in process.exit or falls off the end). The reads that follow therefore see the latest write.
 try { acquireLock(join(OUT, '.coverage')); } catch (e) { console.error(`rollout: ${e.message}`); process.exit(1); }
 
+/** `--status verified` never overrules a failing gate width, on either page form. */
+function refuseFailing(row) {
+  const gate = row && row.delivery && row.delivery.gate;
+  if (status !== 'verified' || !gate || gate.pass !== false) return;
+  console.error(`rollout: "${row.slug}" fails the gate (${(gate.reasons || []).join('; ') || 'FAIL'}) — not verified. Fix it, or document the difference in the table's overrides.json; then run gate-all.mjs and --gate again.`);
+  process.exit(1);
+}
+
 function reRoll() {
   const pagesDoc = readCoverage(pagesPath);
   const blocksDoc = readJSON(blocksPath);
@@ -140,6 +148,7 @@ if (newSlug) {
     console.error(`rollout: "${newSlug}" is a captured page (source ${row.source && row.source.migratedHtml}) — record its status with \`${newSlug} --status <s>\` instead.`);
     process.exit(1);
   }
+  refuseFailing(row);
   const source = {
     migratedHtml: `${origin}:${newSlug}`,
     metaJson: null,
@@ -282,10 +291,7 @@ if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exi
 
 const url = arg('url', null);
 page.delivery = page.delivery || {};
-if (status === 'verified' && page.delivery.gate && page.delivery.gate.pass === false) {
-  console.error(`rollout: "${slug}" fails the gate (${(page.delivery.gate.reasons || []).join('; ') || 'FAIL'}) — not verified. Fix it, or document the difference in the table's overrides.json; then run gate-all.mjs and --gate again.`);
-  process.exit(1);
-}
+refuseFailing(page);
 page.delivery.status = status;
 if (status === 'deployed') { page.delivery.deployedAt = now; if (url) page.delivery.deployedUrl = url; }
 if (status === 'verified') { page.delivery.verifiedAt = now; if (url) page.delivery.deployedUrl = url; }
