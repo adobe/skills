@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getEventListeners } from 'node:events';
+import { createServer } from 'node:http';
 import { abortableSleep, edsFetcher, RATE_LIMITED, EDS_RPS } from '../lib/eds-fetch.mjs';
 
 // A fake clock: sleep(ms) waits for the clock, drive(promise) moves time to the next timer until the promise settles.
@@ -112,7 +113,8 @@ test('a 429 that persists is RATE_LIMITED after 4 retries (2, 5, 15, 30 s); the 
   assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
   assert.deepEqual(h.sent.map((s) => s.at), [0, 2000, 7000, 22000, 52000]);
   assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/b')), RATE_LIMITED);
-  assert.equal(h.sent.length, 5, 'nothing more is sent to a host that keeps refusing');
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/c')), RATE_LIMITED);
+  assert.equal(h.sent.length, 10, 'the first refused path may be alone: /b is retried too, then nothing more is sent');
   assert.equal((await h.run(() => h.request('https://main--site--org.aem.page/b'))).status, 200);
 });
 
@@ -133,7 +135,7 @@ test('timers that fire late never release a burst: every request starts at least
 
 test('a blocked host answers RATE_LIMITED at once: no pacing slot, no clock time, no request (#1016 F2)', async () => {
   const h = harness(() => tooMany());
-  await h.run(() => h.request('https://main--site--org.aem.live/a'));
+  for (const p of ['a', 'b']) await h.run(() => h.request(`https://main--site--org.aem.live/${p}`));
   const [at, count] = [h.now(), h.sent.length];
   const results = await h.run(() => Promise.all(Array.from({ length: 1000 }, (_, i) => h.request(`https://main--site--org.aem.live/p${i}`))));
   assert.ok(results.every((r) => r === RATE_LIMITED));
@@ -277,5 +279,156 @@ test('STARDUST_EDS_RPS sets the rate; a value that is not a number above 0 is an
     assert.deepEqual(h.sent.map((s) => s.at), [0, 50, 100], '20 per second is one request per 50 ms');
   } finally {
     if (saved === undefined) delete process.env.STARDUST_EDS_RPS; else process.env.STARDUST_EDS_RPS = saved;
+  }
+});
+
+test('a 429 whose body stream is in error is RATE_LIMITED, not an exception (#1055 item 5)', async () => {
+  const h = harness(() => new Response(new ReadableStream({ start(c) { c.error(new Error('stream broke')); } }), { status: 429 }));
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
+  assert.equal(h.sent.length, 5);
+});
+
+// A real server: fetch follows a redirect inside one call, which a stub fetch cannot show.
+async function serve(t, answer) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push({ path: req.url, at: performance.now(), headers: req.headers });
+    const [status, headers = {}] = answer(req.url);
+    res.writeHead(status, headers); res.end();
+  });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { seen, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+test('a redirect to the same host is paced as a request of its own (#1055 item 2)', async (t) => {
+  const a = await serve(t, (url) => (url === '/old' ? [301, { location: '/new' }] : [200]));
+  const res = await edsFetcher({ rps: 5 })(`${a.base}/old`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(a.seen.map((s) => s.path), ['/old', '/new']);
+  const gap = a.seen[1].at - a.seen[0].at;
+  assert.ok(gap >= 150, `at 5 per second the two requests are 200 ms apart (were ${gap.toFixed(1)} ms)`);
+});
+
+test('a 429 from the host a redirect leads to blocks that host, never the one that redirected (#1055 item 2)', async (t) => {
+  const b = await serve(t, () => [429, { 'retry-after': '120' }]);
+  const a = await serve(t, (url) => (url === '/old' ? [302, { location: `${b.base}/new` }] : [200]));
+  const request = edsFetcher({ rps: 1000 });
+  assert.equal(await request(`${a.base}/old`), RATE_LIMITED);
+  assert.deepEqual([a, b].map((s) => request.blocked(`${s.base}/old`)), [false, true], 'blocked() is about the host of the URL it gets');
+  const healthy = await request(`${a.base}/healthy`);
+  assert.equal(healthy.status, 200, `the redirecting host still answers (sent to it: ${a.seen.map((s) => s.path)})`);
+  assert.equal(await request(`${b.base}/other`), RATE_LIMITED);
+  assert.deepEqual(b.seen.map((s) => s.path), ['/new'], 'the refusing host gets nothing more');
+});
+
+test('a redirect to another origin loses the credentials for good, in every form of headers, as with fetch; the same origin keeps them (#1055 item 2)', async (t) => {
+  const plain = { Authorization: 'Bearer x', cookie: 'a=1', 'Proxy-Authorization': 'Basic y', 'x-kept': 'yes' };
+  const other = await serve(t, (url) => (url === '/new' ? [302, { location: '/newer' }] : [200]));
+  const first = await serve(t, (url) => (url === '/old' ? [301, { location: '/moved' }] : [302, { location: `${other.base}/new` }]));
+  const held = (s) => ['authorization', 'cookie', 'proxy-authorization', 'x-kept'].filter((n) => s.headers[n]);
+  for (const send of [fetch, edsFetcher({ rps: 1000 })]) {
+    for (const headers of [plain, new Headers(plain), Object.entries(plain)]) {
+      first.seen.length = 0; other.seen.length = 0;
+      assert.equal((await send(`${first.base}/old`, { headers })).status, 200);
+      assert.deepEqual(first.seen.map(held), Array(2).fill(['authorization', 'cookie', 'proxy-authorization', 'x-kept']));
+      assert.deepEqual(other.seen.map(held), [['x-kept'], ['x-kept']], `${send.name}, ${headers.constructor.name}`);
+    }
+  }
+});
+
+test('redirects without end throw after 20, as with fetch; a redirect the caller handles itself is returned (#1055 item 2)', async (t) => {
+  const a = await serve(t, () => [302, { location: '/again' }]);
+  const request = edsFetcher({ rps: 1000 });
+  for (const send of [fetch, request]) {
+    a.seen.length = 0;
+    await assert.rejects(send(`${a.base}/again`));
+    assert.equal(a.seen.length, 21, send.name);
+  }
+  assert.equal((await request(`${a.base}/again`, { method: 'HEAD', redirect: 'manual' })).status, 302);
+  assert.equal(a.seen.length, 22);
+});
+
+test('a redirect to something that is not http or https throws, as with fetch (#1055 item 2)', async (t) => {
+  const a = await serve(t, () => [302, { location: 'data:text/plain,hello' }]);
+  for (const send of [fetch, edsFetcher({ rps: 1000 })]) await assert.rejects(send(`${a.base}/a`), send.name);
+});
+
+test('one refused path asked on its own, nothing else in flight, does not block the host (#1055 item 1)', async () => {
+  const h = harness((url) => (url.endsWith('/bad') ? tooMany() : ok()));
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/bad')), RATE_LIMITED);
+  assert.equal(h.request.blocked('https://main--site--org.aem.live/good'), false);
+  assert.equal((await h.run(() => h.request('https://main--site--org.aem.live/good'))).status, 200);
+  assert.deepEqual(h.sent.slice(-2).map((s) => s.at), [52000, 52020], 'the healthy page waits for its pacing slot only');
+});
+
+test('a refused path asked again backs off again: every retry waits (#1055 item 1)', async () => {
+  const h = harness(() => tooMany());
+  for (const _ of [1, 2]) assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/bad')), RATE_LIMITED);
+  assert.deepEqual(h.sent.map((s) => s.at), [0, 2000, 7000, 22000, 52000, 52020, 54020, 59020, 74020, 104020]);
+  assert.equal(h.request.blocked('https://main--site--org.aem.live/bad'), false, 'the same path twice is still one path');
+});
+
+test('a refused path asked again after an answer in between: its first retry waits too (#1055 item 1)', async () => {
+  // /ok answers at 2000, so the first request for /bad gives up at the host's fourth 429 in a row, and the second one starts at the fifth
+  const h = harness((url) => (url.endsWith('/bad') ? tooMany() : ok()));
+  await h.run(() => Promise.all(['bad', 'ok'].map((p) => h.request(`https://main--site--org.aem.live/${p}`))));
+  await h.run(() => h.request('https://main--site--org.aem.live/bad'));
+  assert.deepEqual(h.sent.filter((s) => s.path === '/bad').map((s) => s.at), [0, 2020, 4020, 9020, 24020, 54020, 56020, 58020, 63020, 78020]);
+});
+
+test('blocked(url) says whether the host is blocked: a second refused path right after the first one blocks it, another host is not (#1055 item 1)', async () => {
+  const h = harness((url) => (url.endsWith('/c') ? ok() : tooMany()));
+  const at = (p) => `https://main--site--org.aem.live/${p}`;
+  await h.run(() => h.request(at('a')));
+  assert.equal(h.request.blocked(at('a')), false);
+  await h.run(() => h.request(at('b')));
+  assert.equal(h.request.blocked(at('a')), true);
+  assert.equal(h.request.blocked('https://main--site--org.aem.page/a'), false);
+  assert.equal(await h.run(() => h.request(at('c'))), RATE_LIMITED);
+  assert.equal(h.sent.length, 10);
+});
+
+test('a refused path, then one 429 for the next one: the next one gets its own retries and its 200 (#1070 review)', async () => {
+  let b = 0;
+  const h = harness((url) => (url.endsWith('/a') || (url.endsWith('/b') && (b += 1) === 1) ? tooMany() : ok()));
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
+  assert.equal((await h.run(() => h.request('https://main--site--org.aem.live/b'))).status, 200);
+  assert.deepEqual(h.sent.slice(-2).map((s) => s.at), [52020, 54020]);
+});
+
+test('an answer that is not a 429 between two refused paths: neither blocks the host (#1070 review)', async () => {
+  for (const status of [200, 404]) {
+    const h = harness((url) => (/\/(a|b)$/.test(url) ? tooMany() : { status }));
+    const got = [];
+    for (const p of ['a', 'ok', 'b', 'ok']) got.push(await h.run(() => h.request(`https://main--site--org.aem.live/${p}`)));
+    assert.deepEqual(got.map((r) => (r === RATE_LIMITED ? 429 : r.status)), [429, status, 429, status]);
+  }
+});
+
+// 100 paths asked by 8 workers, as done-check does, each answer taking `ms`
+async function eightWorkers(refused, ms) {
+  const count = 100;
+  const h = harness(async (url, n, clock) => { await clock.sleep(ms); return refused(new URL(url).pathname) ? tooMany() : ok(); });
+  const results = new Map(); let next = 0;
+  const worker = async () => { while (next < count) { const p = `/p${next}`; next += 1; results.set(p, await h.request(`https://main--site--org.aem.live${p}`)); } };
+  await h.run(() => Promise.all(Array.from({ length: 8 }, worker)));
+  return { ...h, limited: [...results].filter(([, r]) => r === RATE_LIMITED).map(([p]) => p) };
+}
+
+test('8 requests at a time: a host that refuses everything is blocked before 100 paths are asked (#1070 review)', async () => {
+  for (const ms of [5, 50]) {
+    const h = await eightWorkers(() => true, ms);
+    assert.equal(h.limited.length, 100);
+    assert.equal(h.request.blocked('https://main--site--org.aem.live/'), true);
+    assert.ok(h.sent.length <= 20, `${h.sent.length} requests`);
+  }
+});
+
+test('8 requests at a time: refused paths among healthy ones do not block the host, next to each other or not (#1070 review)', async () => {
+  for (const [ms, refused] of [5, 50].flatMap((x) => [[x, ['/p20']], [x, ['/p20', '/p21']], [x, ['/p20', '/p21', '/p22', '/p23']]])) {
+    const h = await eightWorkers((p) => refused.includes(p), ms);
+    assert.deepEqual(h.limited.sort(), refused);
+    assert.equal(h.request.blocked('https://main--site--org.aem.live/'), false);
   }
 });

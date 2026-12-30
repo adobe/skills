@@ -132,6 +132,8 @@ if (!CONTRACTS) stopOnSetupError(Object.assign(new Error('dynamics/lib.mjs: cont
 export const { TAXONOMY, CLASS_NAMES } = await import(CONTRACTS.href);
 /** Where sync-sheets finds its DA token (lib/da-token.mjs, the rule deploy and rollout use). */
 export const { daTokenSource, readDaToken } = await import(CONTRACTS.href);
+/** The address of a page of ours (lib/paths.mjs, lib/resolve.mjs). */
+export const { deliveredUrl, documentUrl } = await import(CONTRACTS.href);
 
 /* ----------------------------------------------------------- vendors ---- */
 let VENDORS = null;

@@ -75,14 +75,15 @@ function fromSource(rel, re, scope = {}) {
 }
 const pin = (rel, snippet) => assert.ok(src(rel).includes(snippet), `${rel} no longer contains the pinned source:\n  ${snippet}`);
 
-// rollout/scripts/inventory.mjs — its four path rules are lib/paths.mjs variants (pinned import names)
-pin('rollout/scripts/inventory.mjs', "import { pageWidgets, scopeOf, scopeLine, sidecarName as sidecarFor, treePath as deliveredPath, rosterPath as urlToDeliveredPath, pathSlug as pathToSlug } from './lib.mjs';");
+// Inventory keeps the source spelling for slugs and files, not delivery paths.
+pin('rollout/scripts/inventory.mjs', 'path: coveragePath(sourcePath),');
+pin('rollout/scripts/inventory.mjs', 'const path = coveragePath(sourcePath);');
 const invSidecarFor = (rel) => libPaths.sidecarName(rel);
-const invDeliveredPath = libPaths.treePath;
-const invUrlToDeliveredPath = libPaths.rosterPath;
+const invDeliveredPath = (file) => libPaths.coveragePath(libPaths.treePath(file));
+const invUrlToDeliveredPath = (url) => libPaths.coveragePath(libPaths.rosterPath(url));
 const invPathToSlug = libPaths.pathSlug;
 // rollout/scripts/assemble.mjs — normPath is lib/paths.mjs sitemapKey
-pin('rollout/scripts/assemble.mjs', "import { readJSON, writeJSON, publicUrl, sitemapKey as normPath } from './lib.mjs';");
+pin('rollout/scripts/assemble.mjs', 'sitemapKey as normPath');
 const assembleNormPath = libPaths.sitemapKey;
 // diff/scripts/chrome-compare.mjs — hrefKey is lib/paths.mjs chromeHrefKey (pinned import)
 pin('diff/scripts/chrome-compare.mjs', 'const { chromeHrefKey: hrefKey } = CONTRACTS ? await import(CONTRACTS.href) : { chromeHrefKey: missing };');
@@ -115,11 +116,11 @@ pin('rollout/scripts/da-library.mjs', "pages.push({ path: servedPath(treePath(`$
 pin('rollout/scripts/da-library.mjs', "const chrome = new Set(['nav', 'footer']);");
 const daLibraryPagePath = (rel) => libPaths.servedPath(libPaths.treePath(`${rel}.html`), { folderIndex: libPaths.isFolderIndexFile(`${rel}.html`) });
 const daLibraryRootChrome = ['nav', 'footer'];
-// rollout/scripts/update-coverage.mjs --pin — the served URL of a first-page-first row is the eds host + the gate-all row's
-// path, which is the source page's pathname verbatim (replica gate-all.mjs: deployedPath || new URL(liveUrl).pathname)
-pin('rollout/scripts/update-coverage.mjs', 'p.delivery.deployedUrl = `${eds.replace(/\\/$/, \'\')}${r.path || p.path}`;');
+// A pinned page takes the lowercase path from the gate table.
+pin('rollout/scripts/update-coverage.mjs', 'coveragePath(r.path)');
 pin('replica/scripts/gate-all.mjs', 'path: p.deployedPath || new URL(p.liveUrl).pathname');
-const updateCoveragePinPath = (p) => new URL(/^https?:/i.test(p) ? p : `https://site.example${p}`).pathname;
+const updateCoveragePinPath = (p) =>
+  libPaths.coveragePath(new URL(p, 'https://site.example').pathname);
 
 // ------------------------------------------------------------------------------------------- fixtures + spawns --
 const root = mkdtempSync(join(tmpdir(), 'contracts-characterize-'));
@@ -195,7 +196,10 @@ const lintLinks = new Map(); for (const h of [...new Set([...PATHS, ...WIDGETS])
 const lintChrome = new Map(); for (const id of CHROME) lintChrome.set(id, lint('', `/${id}`).type);
 const abs = (p) => (/^https?:/i.test(p) ? p : `https://site.example${p}`);
 const outputPath = (p) => migrate.outputPathFor(p).outputPath;
-const inventoryRow = (p) => { const op = outputPath(p); return { path: invDeliveredPath(op), slug: invPathToSlug(invDeliveredPath(op)), source: { migratedHtml: op } }; };
+const inventoryRow = (p) => {
+  const op = outputPath(p);
+  return { path: invDeliveredPath(op), source: { migratedHtml: op } };
+};
 
 const OBSERVED = {};
 
@@ -242,7 +246,11 @@ OBSERVED.tree = family('tree-path', PATHS, {
   gateDaPath: { label: 'replica/scripts/gate-evidence.mjs#daPath', fn: (p) => gate.daPath(outputPath(p)) },
   pathKeyOfFile: { label: 'deploy/scripts/eds-path.mjs#pathKey (of /<file>)', fn: (p) => edsPath.pathKey(`/${outputPath(p)}`) },
   migrateFoldPath: { label: "migrate/scripts/migrate.mjs#foldPath ('/'-prefixed)", fn: (p) => `/${migrate.foldPath(outputPath(p))}`, compare: false },
-  inventorySlug: { label: 'rollout/scripts/inventory.mjs#pathToSlug', fn: (p) => invPathToSlug(invDeliveredPath(outputPath(p))), compare: false },
+  inventorySlug: {
+    label: 'rollout/scripts/inventory.mjs#pathToSlug',
+    fn: (p) => invPathToSlug(libPaths.treePath(outputPath(p))),
+    compare: false,
+  },
 }, 'inventoryDeliveredPath');
 // 1e. the DA document path of a file in the tree (`/a/` → `/a/index`) — reference: eds-path daPath of deliveredUrl
 OBSERVED.daDocument = family('da-document-path', PATHS, {
@@ -386,7 +394,12 @@ const EXPECTED = {
     "/a/b.html": {"pathKey": "/a/b", "canonicalPath": "/a/b", "specKnowledgeKey": "/a/b", "assembleNormPath": "/a/b.html", "inventoryUrlToDeliveredPath": "/a/b", "chromeCompareHrefKey": "/a/b", "qaInventoryPath": "/a/b.html", "specTemplateSection": "/a/b", "seedPathOf": "/a/b.html", "migratePathnameOf": "/a/b.html", "sheetMatchable": true},
     "/a?x=1": {"pathKey": "/a", "canonicalPath": "/a", "specKnowledgeKey": "/a?x=1", "assembleNormPath": "/a", "inventoryUrlToDeliveredPath": "/a?x=1", "chromeCompareHrefKey": "/a?x=1", "qaInventoryPath": "/a?x=1", "specTemplateSection": "/a", "seedPathOf": "/a?x=1", "migratePathnameOf": "/a", "sheetMatchable": false},
     "/a#f": {"pathKey": "/a", "canonicalPath": "/a", "specKnowledgeKey": "/a#f", "assembleNormPath": "/a", "inventoryUrlToDeliveredPath": "/a#f", "chromeCompareHrefKey": "/a", "qaInventoryPath": "/a#f", "specTemplateSection": "/a", "seedPathOf": "/a#f", "migratePathnameOf": "/a", "sheetMatchable": false},
-    "/A/B": {"pathKey": "/a/b", "canonicalPath": "/a/b", "specKnowledgeKey": "/A/B", "assembleNormPath": "/A/B", "inventoryUrlToDeliveredPath": "/A/B", "chromeCompareHrefKey": "/a/b", "qaInventoryPath": "/A/B", "specTemplateSection": "/A/B", "seedPathOf": "/A/B", "migratePathnameOf": "/A/B", "sheetMatchable": true},
+    "/A/B": {
+      "pathKey": "/a/b", "canonicalPath": "/a/b", "specKnowledgeKey": "/A/B",
+      "assembleNormPath": "/A/B", "inventoryUrlToDeliveredPath": "/a/b",
+      "chromeCompareHrefKey": "/a/b", "qaInventoryPath": "/A/B", "specTemplateSection": "/A/B",
+      "seedPathOf": "/A/B", "migratePathnameOf": "/A/B", "sheetMatchable": true
+    },
     "https://HOST.example/a/b.html?q": {"pathKey": "/https:/host.example/a/b", "canonicalPath": "/https:/host.example/a/b", "specKnowledgeKey": "https://HOST.example/a/b.html?q", "assembleNormPath": "/https://HOST.example/a/b.html", "inventoryUrlToDeliveredPath": "/a/b", "chromeCompareHrefKey": "/a/b?q", "qaInventoryPath": "/https://HOST.example/a/b.html?q", "specTemplateSection": "/a/b", "seedPathOf": "/a/b.html", "migratePathnameOf": "/a/b.html", "sheetMatchable": false},
     "/widgets/search/site-search.html?q=docs": {"pathKey": "/widgets/search/site-search", "canonicalPath": "/widgets/search/site-search", "specKnowledgeKey": "/widgets/search/site-search.html?q=docs", "assembleNormPath": "/widgets/search/site-search.html", "inventoryUrlToDeliveredPath": "/widgets/search/site-search.html?q=docs", "chromeCompareHrefKey": "/widgets/search/site-search?q=docs", "qaInventoryPath": "/widgets/search/site-search.html?q=docs", "specTemplateSection": "/widgets/search/site-search", "seedPathOf": "/widgets/search/site-search.html?q=docs", "migratePathnameOf": "/widgets/search/site-search.html", "sheetMatchable": false},
     "/widgets/search/site-search.htm": {"pathKey": "/widgets/search/site-search", "canonicalPath": "/widgets/search/site-search", "specKnowledgeKey": "/widgets/search/site-search.htm", "assembleNormPath": "/widgets/search/site-search.htm", "inventoryUrlToDeliveredPath": "/widgets/search/site-search.htm", "chromeCompareHrefKey": "/widgets/search/site-search", "qaInventoryPath": "/widgets/search/site-search.htm", "specTemplateSection": "/widgets/search/site-search", "seedPathOf": "/widgets/search/site-search.htm", "migratePathnameOf": "/widgets/search/site-search.htm", "sheetMatchable": true},
@@ -404,7 +417,11 @@ const EXPECTED = {
     "/a/b.html": {"deliveredUrl": "/a/b", "qaInventoryUrl": "/a/b.html", "daPath": "/a/b", "qaPlainUrl": "https://site.example/a/b.html.plain.html", "qaPageUrl": "https://site.example/a/b.html", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/a/b.html"},
     "/a?x=1": {"deliveredUrl": "/a", "qaInventoryUrl": "/a?x=1", "daPath": "/a", "qaPlainUrl": "https://site.example/a?x=1.plain.html", "qaPageUrl": "https://site.example/a?x=1", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/a"},
     "/a#f": {"deliveredUrl": "/a", "qaInventoryUrl": "/a#f", "daPath": "/a", "qaPlainUrl": "https://site.example/a#f.plain.html", "qaPageUrl": "https://site.example/a#f", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/a"},
-    "/A/B": {"deliveredUrl": "/a/b", "qaInventoryUrl": "/A/B", "daPath": "/a/b", "qaPlainUrl": "https://site.example/A/B.plain.html", "qaPageUrl": "https://site.example/A/B", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/A/B"},
+    "/A/B": {
+      "deliveredUrl": "/a/b", "qaInventoryUrl": "/A/B", "daPath": "/a/b",
+      "qaPlainUrl": "https://site.example/A/B.plain.html", "qaPageUrl": "https://site.example/A/B",
+      "qaRoutingSamplesSlash": false, "updateCoveragePin": "/a/b"
+    },
     "https://HOST.example/a/b.html?q": {"deliveredUrl": "/https/host-example/a/b", "qaInventoryUrl": "/https://HOST.example/a/b.html?q", "daPath": "/https/host-example/a/b", "qaPlainUrl": "https://site.example/https://HOST.example/a/b.html?q.plain.html", "qaPageUrl": "https://site.example/https://HOST.example/a/b.html?q", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/a/b.html"},
     "/widgets/search/site-search.html?q=docs": {"deliveredUrl": "/widgets/search/site-search", "qaInventoryUrl": "/widgets/search/site-search.html?q=docs", "daPath": "/widgets/search/site-search", "qaPlainUrl": "https://site.example/widgets/search/site-search.html?q=docs.plain.html", "qaPageUrl": "https://site.example/widgets/search/site-search.html?q=docs", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/widgets/search/site-search.html"},
     "/widgets/search/site-search.htm": {"deliveredUrl": "/widgets/search/site-search", "qaInventoryUrl": "/widgets/search/site-search.htm", "daPath": "/widgets/search/site-search", "qaPlainUrl": "https://site.example/widgets/search/site-search.htm.plain.html", "qaPageUrl": "https://site.example/widgets/search/site-search.htm", "qaRoutingSamplesSlash": false, "updateCoveragePin": "/widgets/search/site-search.htm"},
@@ -422,7 +439,10 @@ const EXPECTED = {
     "/a/b.html": {"outputPath": "a/b.html", "deliveredUrl": "/a/b", "publicUrl": "/a/b", "doneCheckDeliveredPaths": "/a/b", "migrateUrlForm": "/a/b.html", "daLibraryPagePath": "/a/b"},
     "/a?x=1": {"outputPath": "a?x=1/index.html", "deliveredUrl": "/a", "publicUrl": "/a?x=1/", "doneCheckDeliveredPaths": "/a?x=1/", "migrateUrlForm": "/a?x=1/", "daLibraryPagePath": "/a?x=1/"},
     "/a#f": {"outputPath": "a#f/index.html", "deliveredUrl": "/a", "publicUrl": "/a#f/", "doneCheckDeliveredPaths": "/a#f/", "migrateUrlForm": "/a#f/", "daLibraryPagePath": "/a#f/"},
-    "/A/B": {"outputPath": "A/B/index.html", "deliveredUrl": "/a/b/", "publicUrl": "/A/B/", "doneCheckDeliveredPaths": "/A/B/", "migrateUrlForm": "/A/B/", "daLibraryPagePath": "/A/B/"},
+    "/A/B": {
+      "outputPath": "A/B/index.html", "deliveredUrl": "/a/b/", "publicUrl": "/a/b/",
+      "doneCheckDeliveredPaths": "/a/b/", "migrateUrlForm": "/A/B/", "daLibraryPagePath": "/A/B/"
+    },
     "https://HOST.example/a/b.html?q": {"outputPath": "a/b.html", "deliveredUrl": "/a/b", "publicUrl": "/a/b", "doneCheckDeliveredPaths": "/a/b", "migrateUrlForm": "/a/b.html", "daLibraryPagePath": "/a/b"},
     "/widgets/search/site-search.html?q=docs": {"outputPath": "widgets/search/site-search.html?q=docs/index.html", "deliveredUrl": "/widgets/search/site-search", "publicUrl": "/widgets/search/site-search.html?q=docs/", "doneCheckDeliveredPaths": "/widgets/search/site-search.html?q=docs/", "migrateUrlForm": "/widgets/search/site-search.html?q=docs/", "daLibraryPagePath": "/widgets/search/site-search.html?q=docs/"},
     "/widgets/search/site-search.htm": {"outputPath": "widgets/search/site-search.htm", "deliveredUrl": "/widgets/search/site-search", "publicUrl": "/widgets/search/site-search.htm", "doneCheckDeliveredPaths": "/widgets/search/site-search.htm", "migrateUrlForm": "/widgets/search/site-search.htm", "daLibraryPagePath": "/widgets/search/site-search.htm"},
@@ -440,7 +460,10 @@ const EXPECTED = {
     "/a/b.html": {"inventoryDeliveredPath": "/a/b", "gateDaPath": "/a/b", "pathKeyOfFile": "/a/b", "migrateFoldPath": "/a/b.html", "inventorySlug": "a-b"},
     "/a?x=1": {"inventoryDeliveredPath": "/a?x=1", "gateDaPath": "/a?x=1", "pathKeyOfFile": "/a", "migrateFoldPath": "/a-x-1/index.html", "inventorySlug": "a?x=1"},
     "/a#f": {"inventoryDeliveredPath": "/a#f", "gateDaPath": "/a#f", "pathKeyOfFile": "/a", "migrateFoldPath": "/a-f/index.html", "inventorySlug": "a#f"},
-    "/A/B": {"inventoryDeliveredPath": "/A/B", "gateDaPath": "/A/B", "pathKeyOfFile": "/a/b", "migrateFoldPath": "/a/b/index.html", "inventorySlug": "A-B"},
+    "/A/B": {
+      "inventoryDeliveredPath": "/a/b", "gateDaPath": "/A/B", "pathKeyOfFile": "/a/b",
+      "migrateFoldPath": "/a/b/index.html", "inventorySlug": "A-B"
+    },
     "https://HOST.example/a/b.html?q": {"inventoryDeliveredPath": "/a/b", "gateDaPath": "/a/b", "pathKeyOfFile": "/a/b", "migrateFoldPath": "/a/b.html", "inventorySlug": "a-b"},
     "/widgets/search/site-search.html?q=docs": {"inventoryDeliveredPath": "/widgets/search/site-search.html?q=docs", "gateDaPath": "/widgets/search/site-search.html?q=docs", "pathKeyOfFile": "/widgets/search/site-search", "migrateFoldPath": "/widgets/search/site-search.html-q-docs/index.html", "inventorySlug": "widgets-search-site-search.html?q=docs"},
     "/widgets/search/site-search.htm": {"inventoryDeliveredPath": "/widgets/search/site-search.htm", "gateDaPath": "/widgets/search/site-search.htm", "pathKeyOfFile": "/widgets/search/site-search", "migrateFoldPath": "/widgets/search/site-search.htm", "inventorySlug": "widgets-search-site-search.htm"},
@@ -565,7 +588,6 @@ const KNOWN_DIVERGENCE = [
   {"concept": "path-key", "input": "/a#f", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a\"", "b": "qa/scripts/lib.mjs#buildInventory.path → \"/a#f\""},
   {"concept": "path-key", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a/b\"", "b": "spec/scripts/spec-knowledge.mjs#needsEntry.k → \"/A/B\""},
   {"concept": "path-key", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a/b\"", "b": "rollout/scripts/assemble.mjs#normPath → \"/A/B\""},
-  {"concept": "path-key", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a/b\"", "b": "rollout/scripts/inventory.mjs#urlToDeliveredPath → \"/A/B\""},
   {"concept": "path-key", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a/b\"", "b": "qa/scripts/lib.mjs#buildInventory.path → \"/A/B\""},
   {"concept": "path-key", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/a/b\"", "b": "spec/scripts/lib.mjs#templateOf (section, '/'-prefixed) → \"/A/B\""},
   {"concept": "path-key", "input": "https://HOST.example/a/b.html?q", "a": "deploy/scripts/eds-path.mjs#pathKey → \"/https:/host.example/a/b\"", "b": "spec/scripts/spec-knowledge.mjs#needsEntry.k → \"https://HOST.example/a/b.html?q\""},
@@ -590,7 +612,6 @@ const KNOWN_DIVERGENCE = [
   {"concept": "served-url-listing", "input": "/a?x=1", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/a\"", "b": "qa/scripts/lib.mjs#buildInventory.url → \"/a?x=1\""},
   {"concept": "served-url-listing", "input": "/a#f", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/a\"", "b": "qa/scripts/lib.mjs#buildInventory.url → \"/a#f\""},
   {"concept": "served-url-listing", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/a/b\"", "b": "qa/scripts/lib.mjs#buildInventory.url → \"/A/B\""},
-  {"concept": "served-url-listing", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/a/b\"", "b": "rollout/scripts/update-coverage.mjs#--pin deployedUrl path → \"/A/B\""},
   {"concept": "served-url-listing", "input": "https://HOST.example/a/b.html?q", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/https/host-example/a/b\"", "b": "qa/scripts/lib.mjs#buildInventory.url → \"/https://HOST.example/a/b.html?q\""},
   {"concept": "served-url-listing", "input": "https://HOST.example/a/b.html?q", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/https/host-example/a/b\"", "b": "rollout/scripts/update-coverage.mjs#--pin deployedUrl path → \"/a/b.html\""},
   {"concept": "served-url-listing", "input": "/widgets/search/site-search.html?q=docs", "a": "deploy/scripts/eds-path.mjs#deliveredUrl → \"/widgets/search/site-search\"", "b": "qa/scripts/lib.mjs#buildInventory.url → \"/widgets/search/site-search.html?q=docs\""},
@@ -606,8 +627,6 @@ const KNOWN_DIVERGENCE = [
   {"concept": "served-url-tree", "input": "/a#f", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a\"", "b": "rollout/scripts/done-check.mjs#deliveredPaths → \"/a#f/\""},
   {"concept": "served-url-tree", "input": "/a#f", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a\"", "b": "migrate/scripts/migrate.mjs#urlFormOf ('/'-prefixed) → \"/a#f/\""},
   {"concept": "served-url-tree", "input": "/a#f", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a\"", "b": "rollout/scripts/da-library.mjs#page path (of the content file) → \"/a#f/\""},
-  {"concept": "served-url-tree", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a/b/\"", "b": "rollout/scripts/lib.mjs#publicUrl (inventory row of the file) → \"/A/B/\""},
-  {"concept": "served-url-tree", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a/b/\"", "b": "rollout/scripts/done-check.mjs#deliveredPaths → \"/A/B/\""},
   {"concept": "served-url-tree", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a/b/\"", "b": "migrate/scripts/migrate.mjs#urlFormOf ('/'-prefixed) → \"/A/B/\""},
   {"concept": "served-url-tree", "input": "/A/B", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a/b/\"", "b": "rollout/scripts/da-library.mjs#page path (of the content file) → \"/A/B/\""},
   {"concept": "served-url-tree", "input": "https://HOST.example/a/b.html?q", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/a/b\"", "b": "migrate/scripts/migrate.mjs#urlFormOf ('/'-prefixed) → \"/a/b.html\""},
@@ -621,7 +640,11 @@ const KNOWN_DIVERGENCE = [
   {"concept": "served-url-tree", "input": "/widgets/search/site-search.htm", "a": "deploy/scripts/eds-path.mjs#deliveredUrl (of /<file>) → \"/widgets/search/site-search\"", "b": "rollout/scripts/da-library.mjs#page path (of the content file) → \"/widgets/search/site-search.htm\""},
   {"concept": "tree-path", "input": "/a?x=1", "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/a?x=1\"", "b": "deploy/scripts/eds-path.mjs#pathKey (of /<file>) → \"/a\""},
   {"concept": "tree-path", "input": "/a#f", "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/a#f\"", "b": "deploy/scripts/eds-path.mjs#pathKey (of /<file>) → \"/a\""},
-  {"concept": "tree-path", "input": "/A/B", "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/A/B\"", "b": "deploy/scripts/eds-path.mjs#pathKey (of /<file>) → \"/a/b\""},
+  {
+    "concept": "tree-path", "input": "/A/B",
+    "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/a/b\"",
+    "b": "replica/scripts/gate-evidence.mjs#daPath → \"/A/B\""
+  },
   {"concept": "tree-path", "input": "/widgets/search/site-search.html?q=docs", "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/widgets/search/site-search.html?q=docs\"", "b": "deploy/scripts/eds-path.mjs#pathKey (of /<file>) → \"/widgets/search/site-search\""},
   {"concept": "tree-path", "input": "/widgets/search/site-search.htm", "a": "rollout/scripts/inventory.mjs#deliveredPath → \"/widgets/search/site-search.htm\"", "b": "deploy/scripts/eds-path.mjs#pathKey (of /<file>) → \"/widgets/search/site-search\""},
   {"concept": "da-document-path", "input": "/a?x=1", "a": "deploy/scripts/eds-path.mjs#daPath (of deliveredUrl of /<file>) → \"/a\"", "b": "deploy/scripts/deploy-batch.mjs#walkHtml.webPath → \"/a?x=1/index\""},

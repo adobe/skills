@@ -1,3 +1,10 @@
+## [1.1.2](https://github.com/adobe/skills/compare/personalize-v1.1.1...personalize-v1.1.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.66.1 ([#1111](https://github.com/adobe/skills/issues/1111)) ([68bf2f9](https://github.com/adobe/skills/commit/68bf2f9e6d94dd31ed50a2ee4bafe94388cc048c))
+
 ## [1.1.1](https://github.com/adobe/skills/compare/personalize-v1.1.0...personalize-v1.1.1) (2026-12-17)
 
 

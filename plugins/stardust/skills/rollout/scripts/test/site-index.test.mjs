@@ -45,8 +45,10 @@ const FULL = {
   'stardust/rollout/rollout.json': { site: { liveHost: 'main--site--org.aem.live' } },
   'stardust/rollout/coverage/pages.json': { pages: [
     { slug: 'home', path: '/', templateId: 'home', blocks: ['hero', 'cards', 'event-calendar'], delivery: { status: 'verified' }, source: { sourceUrl: 'https://www.example.com/' } },
-    { slug: 'about', path: '/about', templateId: 'home', blocks: ['hero'], delivery: { status: 'verified' } },
-    { slug: 'later', path: '/later', templateId: 'home', blocks: [], delivery: { status: 'pending' } },
+    { slug: 'about', path: '/About', templateId: 'home', blocks: ['hero'],
+      delivery: { status: 'verified' } },
+    { slug: 'later', path: '/Later', templateId: 'home', blocks: [],
+      delivery: { status: 'pending' } },
   ] },
   'stardust/rollout/report.md': '# Report\n\n## Owner actions\n- Wire the form endpoint.\n- Fonts licensing (register R-01).\n\n## Other\n- not an action\n',
   'stardust/dynamic-features.md': '# Dynamic\n\n## Features\n| # | id | feature | status | disposition | decision / owner |\n|---|---|---|---|---|---|\n| 1 | f1 | lead form | `interim` | rebuild-native | OWNER: endpoint |\n| 2 | f2 | lead form 2 | interim | rebuild-native | OWNER: endpoint |\n| 3 | x | sign-in | interim | decided-out | OWNER: stays on source |\n| 4 | m | menu | done | rebuild-native | none |\n',
@@ -65,6 +67,19 @@ check('contentPath: leaves, the root and folder indexes', () => {
   assert.equal(contentPath('about.html'), '/about');
   assert.equal(contentPath(join('a', 'index.html')), '/a/');
   assert.equal(contentPath(join('a', 'b.html')), '/a/b');
+});
+
+check('a mixed-case content filename keeps its spelling, not its URL case', () => {
+  const root = project({
+    'content/News/Story.html': '<h1>Story</h1>',
+    'stardust/rollout/coverage/pages.json': { pages: [{ slug: 'Story', path: '/news/story' }] },
+  });
+  try {
+    const { pages, undelivered } = collect(root);
+    assert.deepEqual(undelivered, []);
+    assert.equal(pages[0].file, 'content/News/Story.html');
+    assert.equal(pages[0].path, '/news/story');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 check('blocksIn: only known block names, in order, with their variants', () => {
@@ -92,6 +107,9 @@ check('collect: blocks per page come from content, not the coverage plan; undeli
   try {
     const m = collect(root);
     const home = m.pages.find((p) => p.path === '/');
+    assert.equal(m.pages.find((p) => p.slug === 'about')?.path, '/about');
+    const file = 'stardust/rollout/coverage/pages.json';
+    assert.equal(readFileSync(join(root, file), 'utf8'), JSON.stringify(FULL[file]));
     assert.deepEqual(home.blocks.map((b) => b.name), ['hero', 'cards']); // not the plan's event-calendar
     assert.equal(home.source, 'https://www.example.com/');
     assert.equal(home.slug, 'home');

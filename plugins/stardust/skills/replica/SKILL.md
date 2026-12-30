@@ -4,7 +4,7 @@ description: Same-design migration — re-platform a site to AEM Edge Delivery (
 license: Apache-2.0
 compatibility: Requires Node 22+ and Playwright with Chromium resolvable from the project.
 metadata:
-  version: "1.16.1"
+  version: "1.17.1"
 ---
 
 # stardust:replica — same-design migration

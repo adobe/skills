@@ -23,9 +23,12 @@
  * (a new history snapshot). The per-finding outcome table goes to stdout. Exit 2 without --project,
  * 1 when findings.json is missing.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { readJSON, writeJSON, computeScorecard, resolveLocalFile } from './lib.mjs';
+import {
+  computeScorecard, coveragePath, readCoverage, readJSON, resolveLocalFile, rosterPath, treePath,
+  writeJSON,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -46,7 +49,7 @@ if (!PROJECT) { console.error('autofix-aem: --project <eds-root> required (the A
 const findingsPath = join(OUT, 'optimize', 'findings.json');
 const scorecardPath = join(OUT, 'optimize', 'scorecard.json');
 const doc = readJSON(findingsPath);
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 if (!doc) { console.error('autofix-aem: no findings.json — run optimize first.'); process.exit(1); }
 const pageBySlug = new Map(((pagesDoc && pagesDoc.pages) || []).map((p) => [p.slug, p]));
 const contentRoot = join(PROJECT, 'content');
@@ -75,6 +78,15 @@ function ensureMetaRow(html, label, value) {
 function deriveAlt(src) {
   const base = basename(src || 'image').replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').trim();
   return base ? base.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Image';
+}
+
+/** The last path segment in the source's spelling: coverage has only the lowercase one. */
+function pageName({ path, source }) {
+  const last = (p) => p.split(/[/\\]/).filter(Boolean).pop();
+  const name = last(path || '/');
+  if (!name) return 'Home';
+  const originals = [treePath(source?.migratedHtml ?? ''), rosterPath(source?.sourceUrl ?? '')];
+  return originals.map(last).find((s) => s && coveragePath(s) === name) || name;
 }
 
 // --- Fixers: strategy id -> (html, page, finding) -> {html?, detail, manual?} ----
@@ -106,10 +118,11 @@ const FIXERS = {
     return n ? { html: out, detail: `added draft alt to ${n} <img> (review)` } : { skip: true, detail: 'no alt-less <img>' };
   },
   'eds-disambiguate-title': (html, page) => {
-    const seg = (page.path || '/').split('/').filter(Boolean).slice(-1)[0] || 'Home';
-    const q = ` — ${seg.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`;
+    const words = pageName(page).replace(/[-_]+/g, ' ');
+    const q = ` — ${words.replace(/\b\w/g, (c) => c.toUpperCase())}`;
+    const has = (title) => title.toLowerCase().includes(q.toLowerCase());
     const re = rowRe('Title');
-    if (re.test(html)) return { html: html.replace(re, (m, a, v, c) => (v.includes(q) ? m : `${a}${v.trim()}${q}${c}`)), detail: `disambiguated Title with "${q.trim()}"` };
+    if (re.test(html)) return { html: html.replace(re, (m, a, v, c) => (has(v) ? m : `${a}${v.trim()}${q}${c}`)), detail: `disambiguated Title with "${q.trim()}"` };
     return { manual: true, detail: 'no metadata Title row to disambiguate; add a metadata block first' };
   },
   'eds-jsonld': () => ({ manual: true, detail: 'JSON-LD must be placed via head.html / metadata pipeline (run the marketing:schema skill for the payload).' }),
@@ -139,7 +152,7 @@ for (const f of candidates) {
   let file = null; let html = null;
   if (isPage) {
     if (!page) { results.push({ f, outcome: 'no-page' }); continue; }
-    file = resolveLocalFile(contentRoot, page.path);
+    file = resolveLocalFile(contentRoot, page.path, page.source?.migratedHtml);
     if (!file) { f.autofix = { ...f.autofix, status: 'failed', appliedBy: 'autofix-aem', at: now, detail: `content page not found under ${contentRoot}` }; results.push({ f, outcome: 'no-file' }); continue; }
     html = fileCache.has(file) ? fileCache.get(file) : readFileSync(file, 'utf8');
   }

@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -43,8 +43,13 @@ const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
+const throttledOnce = new Set(); // … and once to these
 const missingPaths = new Set(); // the delivered origin answers 404 to these paths' .plain.html while they are listed
+const movedPaths = new Map(); // path → where the delivered origin redirects its .plain.html while it is listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
+const putGates = new Map(); // path → a promise the PUT's answer waits for
+const duringPut = new Map(); // path → an async function that runs before the PUT is answered
+let hookError; // the first error a duringPut function threw: the PUT is answered all the same, and the run fails with it when its child exits
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -89,6 +94,8 @@ const server = createServer((req, res) => {
       if (!valid) return reply(401, 'bad token');
       const created = () => { putOk.add(p); reply(201, '{}', { 'content-type': 'application/json' }); };
       if (/slow$/.test(p)) { setTimeout(created, 800); return undefined; }
+      if (putGates.has(p)) { putGates.get(p).then(created); return undefined; }
+      if (duringPut.has(p)) { duringPut.get(p)().catch((e) => { hookError ??= e; }).then(created); return undefined; }
       return created();
     }
     if (req.method === 'POST' && url.startsWith(`${PREVIEW}/`)) {
@@ -113,7 +120,8 @@ const server = createServer((req, res) => {
       const p = url.slice(0, -'.plain.html'.length);
       const n = bump('verify', p);
       if (missingPaths.has(p)) return reply(404, 'not found');
-      if (throttled || throttledPaths.has(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
+      if (movedPaths.has(p)) return reply(302, '', { location: movedPaths.get(p) });
+      if (throttled || throttledPaths.has(p) || throttledOnce.delete(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
     }
@@ -133,14 +141,14 @@ const site = (dir, names) => {
     writeFileSync(f, FRAG[`/${n}`]);
   }
 };
-const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile } = {}) => new Promise((resolve) => {
-  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1' };
+const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile, env: extra = {} } = {}) => new Promise((resolve, reject) => {
+  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1', ...extra };
   delete env.DA_TOKEN; delete env.ADOBE_IMS_TOKEN_FILE; if (token) env[tokenEnv] = token;
   if (imsTokenFile) env.ADOBE_IMS_TOKEN_FILE = imsTokenFile;
   const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--branch', BRANCH, '--backoff-ms', '1', ...args], { cwd: proj, env });
   let out = ''; let err = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
-  p.on('close', (code) => { allOutput.push(out, err); resolve({ code, out, err }); });
+  p.on('close', (code) => { allOutput.push(out, err); const e = hookError; hookError = undefined; if (e) reject(e); else resolve({ code, out, err }); });
 });
 const ledgerOf = (dir) => JSON.parse(readFileSync(join(proj, dir, '.deploy-ledger.json'), 'utf8'));
 const logOf = (dir) => readFileSync(join(proj, dir, '.deploy-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -696,6 +704,8 @@ await check('a page owed a new send stays owed when another page halts the batch
   throttledPaths.add('/x1-held');
   assert.equal((await run(['--content', 'site-x', '--concurrency', '1'])).code, 4);
   throttledPaths.delete('/x1-held');
+  const owed = ledgerOf('site-x')['/x2'];
+  assert.deepEqual([owed.sendPending, owed.verifyPending], [true, undefined], 'the ledger says so');
   const from = requests.length;
   const r = await run(['--content', 'site-x', '--concurrency', '1']);
   assert.equal(r.code, 0, r.out + r.err);
@@ -812,7 +822,7 @@ await check('the already-live check on a re-run that gets a persisting 429 halts
   const r = await run(['--content', 'site-v', '--concurrency', '1']);
   throttled = false;
   assert.equal(r.code, 4, r.out + r.err);
-  assert.match(haltLines(r.err)[0] || '', /^HALT \/v1 429 — /);
+  assert.match(haltLines(r.err)[0] || '', /^HALT \/v2 429 — /, '/v1 may be refused alone; the 429 for /v2 blocks the host');
   assert.equal(since(from).filter((q) => q.method !== 'GET').length, 0, 'nothing sent to the admin API');
   assert.deepEqual(Object.values(ledgerOf('site-v')).map((x) => x.status), ['live', 'live']);
 });
@@ -826,6 +836,358 @@ await check('a STARDUST_EDS_RPS that is not a number above 0 is a usage error (e
   assert.equal(r.code, 2, r.out + r.err);
   assert.match(r.err, /STARDUST_EDS_RPS/);
   assert.equal(since(from).length, 0);
+});
+
+// ---- #1087: an unreadable file is its page's failure; any other error ends the run, its rows saved first -------------------
+// Runs `args` with `p` held at its PUT until `until` (given the requests so far) is true or the run has ended.
+const holding = async (p, args, until) => {
+  let release; putGates.set(p, new Promise((r) => { release = r; }));
+  const from = requests.length;
+  const going = run(args);
+  let ended = false; going.then(() => { ended = true; });
+  const deadline = Date.now() + 20000;
+  try {
+    while (!ended && !until(since(from))) { assert.ok(Date.now() < deadline, `${p} held for 20 s`); await new Promise((r) => { setTimeout(r, 5); }); }
+  } finally { release(); putGates.delete(p); }
+  return going;
+};
+// Runs `fn` with `file` (or a folder) deleted when the server gets a request that ends with `url`.
+const dropping = async (file, url, fn) => {
+  const drop = (req) => { if (req.url.endsWith(url)) rmSync(file, { recursive: true, force: true }); };
+  server.on('request', drop);
+  try { return await fn(); } finally { server.off('request', drop); }
+};
+const putsOf = (reqs) => reqs.filter((q) => q.method === 'PUT').map((q) => q.url.slice(SRC.length, -'.html'.length));
+const bodyOf = (reqs, p) => reqs.filter((q) => q.method === 'PUT' && q.url === `${SRC}${p}.html`).at(-1)?.parts[0].data.toString();
+
+await check('a page file deleted during the run fails that page only: the pages before and after it are saved as live, exit 1, and the next run sends none of them again (#1087)', async () => {
+  site('site-1087a', ['o1', 'o2', 'o3', 'o4']);
+  const file = join(proj, 'site-1087a', 'o3.html');
+  const r = await dropping(file, '/o2.html', () => run(['--content', 'site-1087a', '--concurrency', '1']));
+  assert.equal(r.code, 1, r.err);
+  const l = ledgerOf('site-1087a');
+  assert.deepEqual(['/o1', '/o2', '/o3', '/o4'].map((p) => l[p]?.status), ['live', 'live', 'put-fail', 'live']);
+  assert.match(l['/o3'].lastError, /^read ENOENT/);
+  assert.match(r.err, /^\[deploy-batch\] done\. 3 ok, 1 failed\.$/m);
+  assert.match(r.err, /^ {2}\/o3 {2}put-fail {2}read ENOENT/m);
+  site('site-1087a', ['o3']);
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087a', '--concurrency', '1'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/o3'], 'only the page that failed');
+});
+await check('an edited live page that --force sends while another page\'s file is gone is delivered; the page whose file is gone stays owed a send (#1087)', async () => {
+  site('site-1087b', ['q1', 'q2', 'q3']);
+  assert.equal((await run(['--content', 'site-1087b'])).code, 0);
+  const edited = '<div><h1>q1</h1><p>edited</p></div>\n';
+  writeFileSync(join(proj, 'site-1087b', 'q1.html'), edited);
+  const from = requests.length;
+  // /q1 is held until /q2 is delivered: the worker that sent /q2 then takes /q3
+  const r = await dropping(join(proj, 'site-1087b', 'q3.html'), '/q2.html', () => holding('/q1', ['--content', 'site-1087b', '--concurrency', '2', '--force'], (reqs) => touching(reqs, '/q2.plain.html').length > 0));
+  assert.equal(r.code, 1, r.err);
+  const l = ledgerOf('site-1087b');
+  assert.equal(bodyOf(since(from), '/q1'), edited);
+  assert.equal(touching(since(from), `${LIVE}/q1`).length, 1, 'the edited page is published');
+  assert.deepEqual([l['/q1'].status, l['/q1'].sendPending], ['live', undefined]);
+  assert.deepEqual([l['/q3'].status, l['/q3'].sendPending], ['put-fail', true]);
+});
+await check('a log that cannot be written ends the run with exit 2, its rows saved first: a page that finished is live and not sent again, a page in flight stays owed a send (#1087)', async () => {
+  site('site-1087c', ['s1']);
+  assert.equal((await run(['--content', 'site-1087c'])).code, 0);
+  site('site-1087c', ['s1', 's2', 's3']); // /s1 is live and edited, /s2 and /s3 are new
+  const logDir = join(proj, 'site-1087c-log'); mkdirSync(logDir);
+  // /s1 is held; the other worker finishes /s2, then the log's folder goes while it sends /s3, whose log line throws
+  const r = await dropping(logDir, '/s3.html', () => holding('/s1', ['--content', 'site-1087c', '--concurrency', '2', '--force', '--log', 'site-1087c-log/log.jsonl'], () => false));
+  assert.equal(r.code, 2, r.err);
+  assert.match(r.err, /^\[1\/3\] OK {3}\/s2 \(live\)$/m);
+  assert.match(r.err, /fatal: ENOENT.*log\.jsonl/);
+  assert.doesNotMatch(r.err, /done\./);
+  const l = ledgerOf('site-1087c');
+  assert.equal(l['/s2']?.status, 'live', 'finished before the log broke');
+  assert.deepEqual([l['/s1'].status, l['/s1'].sendPending], ['live', true], 'in flight when the run ended');
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087c'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/s1'], 'only the page in flight: /s2 and /s3 had landed');
+});
+await check('a file that cannot be read at the verifyPending check fails its page only: the pages checked before it are saved, the others are sent (#1087)', async () => {
+  site('site-1087d', ['t1-held', 't2-held']);
+  for (const p of ['/t1-held', '/t2-held']) {
+    throttledPaths.add(p);
+    writeFileSync(join(proj, 'site-1087d-p.txt'), `${p}\n`);
+    assert.equal((await run(['--content', 'site-1087d', '--paths', 'site-1087d-p.txt'])).code, 4);
+    throttledPaths.delete(p);
+  }
+  site('site-1087d', ['t3']);
+  const file = join(proj, 'site-1087d', 't2-held.html');
+  const text = readFileSync(file);
+  const r = await dropping(file, '/t1-held.plain.html', () => run(['--content', 'site-1087d', '--concurrency', '1']));
+  const l = ledgerOf('site-1087d');
+  assert.equal(r.code, 1, r.err);
+  assert.deepEqual(['/t1-held', '/t2-held', '/t3'].map((p) => l[p]?.status), ['live', 'put-fail', 'live']);
+  assert.match(l['/t2-held'].lastError, /^read ENOENT/);
+  writeFileSync(file, text);
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087d'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/t2-held']);
+});
+
+// ---- (g) #1055 --------------------------------------------------------------------------------------------
+await check('--no-publish checks a page already live on aem.page, never on aem.live (#1055 item 3)', async () => {
+  site('site-1055c', ['n1']);
+  assert.equal((await run(['--content', 'site-1055c'])).code, 0);
+  // the two delivery hosts apart: a preloaded fetch answers for both and logs the host; no request leaves the machine
+  const hostsLog = join(proj, 'hosts.log');
+  const preload = join(proj, 'two-hosts.mjs');
+  writeFileSync(hostsLog, '');
+  writeFileSync(preload, `import { appendFileSync } from 'node:fs';
+const real = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  const { hostname } = new URL(url);
+  if (hostname === '127.0.0.1') return real(url, init);
+  appendFileSync(${JSON.stringify(hostsLog)}, hostname + '\\n');
+  return Promise.resolve(hostname.endsWith('.aem.live') ? new Response('', { status: 429 }) : new Response('<div>delivered</div>'));
+};
+`);
+  const from = requests.length;
+  const r = await run(['--content', 'site-1055c', '--no-publish'], { env: { DEPLOY_VERIFY_ORIGIN: '', NODE_OPTIONS: `--import=${preload}` } });
+  assert.deepEqual([...new Set(readFileSync(hostsLog, 'utf8').trim().split('\n'))], [`${BRANCH}--${REPO}--${ORG}.aem.page`], `exit ${r.code}\n${r.err}`);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(since(from), [], 'no admin call');
+});
+// Two runs on one ledger: the --paths /a run reads it, then waits on its PUT while the --paths /b run ends; then it ends.
+const overlap = async (dir, a, runB) => {
+  writeFileSync(join(proj, `${dir}-a.txt`), `${a}\n`);
+  let release; putGates.set(a, new Promise((r) => { release = r; }));
+  const from = requests.length;
+  const slow = run(['--content', dir, '--paths', `${dir}-a.txt`]);
+  let ended = false; slow.then(() => { ended = true; });
+  const deadline = Date.now() + 20000;
+  let b; let between;
+  try {
+    while (!since(from).some((q) => q.method === 'PUT' && q.url.endsWith(`${a}.html`))) {
+      assert.ok(!ended && Date.now() < deadline, `the ${a} run never sent its PUT`);
+      await new Promise((r) => { setTimeout(r, 5); });
+    }
+    b = await runB();
+    between = ledgerOf(dir);
+  } finally { release(); putGates.delete(a); }
+  assert.equal((await slow).code, 0);
+  return { b, between };
+};
+await check('two runs on one ledger, disjoint --paths: the slower one keeps the other\'s verifyPending, and the page is only checked again (#1055 item 4)', async () => {
+  site('site-1055d', ['da', 'db']);
+  writeFileSync(join(proj, 'site-1055d-b.txt'), '/db\n');
+  const B = ['--content', 'site-1055d', '--paths', 'site-1055d-b.txt'];
+  missingPaths.add('/db');
+  assert.equal((await run(B)).code, 1, '/db has a row before both runs start: verify-fail');
+  missingPaths.delete('/db');
+  throttledPaths.add('/db');
+  const { b, between } = await overlap('site-1055d', '/da', () => run(B));
+  throttledPaths.delete('/db');
+  assert.equal(b.code, 4, b.err);
+  assert.ok(between['/db'].verifyPending, 'the /db run saved it');
+  const kept = ledgerOf('site-1055d')['/db'];
+  const from = requests.length;
+  assert.equal((await run(B)).code, 0);
+  assert.deepEqual(since(from).map((q) => q.method), ['GET'], `the page is only checked (its row after the /da run: ${JSON.stringify(kept)})`);
+});
+await check('… and keeps the other\'s sendPending: an edited page a 401 halted is sent by the next run, never skipped as live (#1055 item 4)', async () => {
+  site('site-1055e', ['ea', 'eb-dead']);
+  writeFileSync(join(proj, 'site-1055e-b.txt'), '/eb-dead\n');
+  const B = ['--content', 'site-1055e', '--paths', 'site-1055e-b.txt'];
+  const fresh = { token: FRESH_TOKEN };
+  assert.equal((await run(B, fresh)).code, 0);
+  writeFileSync(join(proj, 'site-1055e', 'eb-dead.html'), '<div><h1>eb</h1><p>edited</p></div>\n');
+  const { b, between } = await overlap('site-1055e', '/ea', () => run([...B, '--force', '--retries', '1']));
+  assert.equal(b.code, 3, b.err);
+  assert.equal(between['/eb-dead'].sendPending, true);
+  const from = requests.length;
+  const r = await run(B, fresh);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], `the edited page is sent\n${r.err}`);
+});
+await check('one page the host keeps refusing does not stop the re-run: the other pages are sent, it stays pending, exit 4 (#1055 item 1)', async () => {
+  site('site-1055a', ['r1', 'r2-refused', 'r3', 'r4']);
+  throttledPaths.add('/r2-refused');
+  try {
+    await run(['--content', 'site-1055a', '--concurrency', '1']);
+    const before = ledgerOf('site-1055a')['/r2-refused'];
+    const r = await run(['--content', 'site-1055a', '--concurrency', '1']);
+    const l = ledgerOf('site-1055a');
+    assert.deepEqual([l['/r3']?.status, l['/r4']?.status], ['live', 'live'], `the other pages are sent\n${r.err}`);
+    assert.deepEqual(l['/r2-refused'], before, 'the refused page keeps its row');
+    assert.equal(r.code, 4, r.err);
+    assert.match(r.err, /1 page\(s\) not checked.*: \/r2-refused$/m);
+    assert.match(r.err, /done\. 2 ok, 0 failed\./, 'and is not a failure');
+  } finally { throttledPaths.delete('/r2-refused'); }
+});
+await check('the same for a page already live: the pages after it are sent, its row stays, exit 4 (#1055 item 1)', async () => {
+  site('site-1055b', ['l1-refused']);
+  assert.equal((await run(['--content', 'site-1055b'])).code, 0);
+  const before = ledgerOf('site-1055b')['/l1-refused'];
+  site('site-1055b', ['l2']);
+  throttledPaths.add('/l1-refused');
+  try {
+    const r = await run(['--content', 'site-1055b', '--concurrency', '1']);
+    const l = ledgerOf('site-1055b');
+    assert.equal(l['/l2']?.status, 'live', `the new page is sent\n${r.err}`);
+    assert.deepEqual(l['/l1-refused'], before);
+    assert.equal(r.code, 4, r.err);
+  } finally { throttledPaths.delete('/l1-refused'); }
+});
+await check('a refused page and a page that fails in one run: both are named, and the refused one decides the exit, 4 (#1055 item 1)', async () => {
+  site('site-1055f', ['f1-refused']);
+  assert.equal((await run(['--content', 'site-1055f'])).code, 0);
+  site('site-1055f', ['f2-flaky']);
+  throttledPaths.add('/f1-refused');
+  const r = await run(['--content', 'site-1055f', '--retries', '1']);
+  throttledPaths.delete('/f1-refused');
+  assert.equal(r.code, 4, r.err);
+  assert.match(r.err, /done\. 0 ok, 1 failed\./);
+  assert.match(r.err, /^ {2}\/f2-flaky {2}put-fail/m);
+  assert.match(r.err, /1 page\(s\) not checked.*: \/f1-refused$/m);
+  assert.equal(haltLines(r.err).length, 0, 'the batch was not halted');
+  assert.match(r.err, /Wait 10 minutes, then re-run: node .*--content site-1055f --retries 1$/m);
+});
+
+await check('live pages that redirect to another host, which is blocked: the other pages are sent, exit 4, and the blocked host gets one request per run (#1055 items 1 and 2)', async () => {
+  let asked = 0;
+  const other = createServer((req, res) => { asked += 1; res.writeHead(429, { 'retry-after': '120' }); res.end(); });
+  await new Promise((r) => { other.listen(0, '127.0.0.1', r); });
+  const moved = ['/g1-moved', '/g2-moved'];
+  try {
+    site('site-1055g', ['g1-moved', 'g2-moved']);
+    assert.equal((await run(['--content', 'site-1055g'])).code, 0);
+    const before = ledgerOf('site-1055g');
+    site('site-1055g', ['g3', 'g4']);
+    for (const p of moved) movedPaths.set(p, `http://127.0.0.1:${other.address().port}${p}`);
+    for (const sent of [['/g3', '/g4'], []]) {
+      asked = 0;
+      const from = requests.length;
+      const r = await run(['--content', 'site-1055g', '--concurrency', '1']);
+      const l = ledgerOf('site-1055g');
+      assert.deepEqual(since(from).filter((q) => q.method === 'PUT').map((q) => q.url), sent.map((p) => `${SRC}${p}.html`), r.err);
+      assert.deepEqual([l['/g3']?.status, l['/g4']?.status], ['live', 'live']);
+      for (const p of moved) assert.deepEqual(l[p], before[p]);
+      assert.equal(r.code, 4, r.err);
+      assert.equal(asked, 1, 'one request to the blocked host');
+      assert.match(r.err, /2 page\(s\) not checked after a 429, kept as they were: \/g1-moved, \/g2-moved$/m);
+    }
+  } finally { for (const p of moved) movedPaths.delete(p); other.close(); }
+});
+
+await check('a page refused before another one blocks the host is named too, at both halts before sending: verifyPending and already live (#1055 item 1)', async () => {
+  site('site-1055h', ['h1']);
+  assert.equal((await run(['--content', 'site-1055h'])).code, 0);
+  site('site-1055h', ['h2']);
+  throttledPaths.add('/h2');
+  assert.equal((await run(['--content', 'site-1055h'])).code, 4, '/h2 is sent and gets a verifyPending');
+  for (const state of ['verifyPending', 'live']) {
+    assert.equal(Boolean(ledgerOf('site-1055h')['/h2'].verifyPending), state === 'verifyPending');
+    throttledPaths.add('/h1').add('/h2');
+    const r = await run(['--content', 'site-1055h']);
+    throttledPaths.delete('/h1'); throttledPaths.delete('/h2');
+    assert.equal(r.code, 4, r.err);
+    assert.match(r.err, /1 page\(s\) not checked after a 429, kept as they were: \/h1\nHALT \/h2 429 — /, state);
+    assert.equal((await run(['--content', 'site-1055h'])).code, 0, 'the host answers again: /h2 is live');
+  }
+});
+
+await check('a ledger damaged on disk during a run is written again with every row the run read, --force too (#1055 item 4)', async () => {
+  site('site-1055i', ['i1', 'i2', 'i3']);
+  assert.equal((await run(['--content', 'site-1055i'])).code, 0);
+  writeFileSync(join(proj, 'site-1055i-1.txt'), '/i1\n');
+  const file = join(proj, 'site-1055i', '.deploy-ledger.json');
+  for (const force of [[], ['--force']]) {
+    const before = ledgerOf('site-1055i');
+    if (!force.length) { before['/i1'].status = 'verify-fail'; writeFileSync(file, JSON.stringify(before)); }
+    let release; putGates.set('/i1', new Promise((r) => { release = r; }));
+    const from = requests.length;
+    const going = run(['--content', 'site-1055i', '--paths', 'site-1055i-1.txt', ...force]);
+    const deadline = Date.now() + 20000;
+    try {
+      while (!since(from).some((q) => q.method === 'PUT')) { assert.ok(Date.now() < deadline, 'no PUT'); await new Promise((r) => { setTimeout(r, 5); }); }
+      writeFileSync(file, '{"/i1": {"sta');
+    } finally { release(); putGates.delete('/i1'); }
+    const r = await going;
+    assert.equal(r.code, 0, r.err);
+    const l = ledgerOf('site-1055i');
+    assert.deepEqual([l['/i1']?.status, l['/i2'], l['/i3']], ['live', before['/i2'], before['/i3']], `${force}\n${r.err}`);
+    assert.match(r.err, /unreadable .* — every row this run read or changed is written over it/);
+  }
+});
+
+await check('a refused page, then one 429 for the next one: the batch goes on, the next page is retried and the new one is sent (#1070 review)', async () => {
+  site('site-1055j', ['a', 'b']);
+  assert.equal((await run(['--content', 'site-1055j'])).code, 0);
+  site('site-1055j', ['c']);
+  throttledPaths.add('/a'); throttledOnce.add('/b');
+  const r = await run(['--content', 'site-1055j']);
+  throttledPaths.delete('/a');
+  assert.equal(haltLines(r.err).length, 0, r.err);
+  assert.match(r.err, /3 pages, 1 already live, 1 to drive/);
+  assert.match(r.err, /1 page\(s\) not checked after a 429, kept as they were: \/a$/m);
+  assert.equal(ledgerOf('site-1055j')['/c'].status, 'live');
+  assert.equal(r.code, 4);
+});
+
+// ---- (h) #1076: a run saves after every fifth page and at the end -------------------------------------------
+await check('a page this run saved as failed, then deployed by another run, stays live: a later save does not put the old row back (#1076)', async () => {
+  site('site-1076a', ['k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+  writeFileSync(join(proj, 'site-1076a-1.txt'), '/k1\n');
+  const B = ['--content', 'site-1076a', '--paths', 'site-1076a-1.txt'];
+  missingPaths.add('/k1');
+  let saved; let b; let between;
+  duringPut.set('/k6', async () => { saved = ledgerOf('site-1076a'); missingPaths.delete('/k1'); b = await run(B); between = ledgerOf('site-1076a'); });
+  const r = await run(['--content', 'site-1076a', '--concurrency', '1']);
+  duringPut.clear(); missingPaths.delete('/k1');
+  assert.equal(saved?.['/k1'].status, 'verify-fail', r.err);
+  assert.equal(b.code, 0, b.err);
+  assert.deepEqual(ledgerOf('site-1076a')['/k1'], between['/k1'], 'the other run\'s row');
+  assert.equal(ledgerOf('site-1076a')['/k6'].status, 'live');
+  const from = requests.length;
+  assert.equal((await run(B)).code, 0);
+  assert.deepEqual(since(from).map((q) => q.method), ['GET'], 'the next run only checks the page');
+});
+await check('a page in flight while other pages trigger a save: its result is saved after it, with --force and at a 429 halt too (#1076)', async () => {
+  const names = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
+  site('site-1076b', names);
+  const m1 = () => (existsSync(join(proj, 'site-1076b', '.deploy-ledger.json')) ? ledgerOf('site-1076b')['/m1'] : undefined);
+  const inFlight = (row) => row?.status === 'pending' || row?.sendPending === true;
+  for (const [how, force, code] of [['new page', [], 0], ['--force', ['--force'], 0], ['429 halt', ['--force'], 4]]) {
+    let saved;
+    duringPut.set('/m1', async () => {
+      const deadline = Date.now() + 20000;
+      while (!inFlight(saved) && Date.now() < deadline) { await new Promise((r) => { setTimeout(r, 5); }); saved = m1(); }
+    });
+    if (code === 4) throttledPaths.add('/m1');
+    const r = await run(['--content', 'site-1076b', '--concurrency', '2', ...force]);
+    duringPut.clear(); throttledPaths.delete('/m1');
+    assert.equal(r.code, code, `${how}\n${r.err}`);
+    assert.ok(inFlight(saved), `${how}: saved while in flight`);
+    const l = ledgerOf('site-1076b');
+    assert.deepEqual(names.map((n) => l[`/${n}`].status), names.map(() => 'live'), how);
+    assert.equal(l['/m1'].sendPending, undefined, `${how}: nothing is owed`);
+    assert.equal(Boolean(l['/m1'].verifyPending), code === 4, `${how}: the check is owed only after the halt`);
+  }
+});
+await check('rows whose save failed are saved by the next one; rows saved before the ledger was damaged are written again (#1076)', async () => {
+  const names = ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'];
+  site('site-1076c', names);
+  const dir = join(proj, 'led-1076');
+  for (const [how, hooks, message] of [
+    // a file where the ledger's folder was: the lock cannot be taken
+    ['failed save', { '/n5': async () => { renameSync(dir, `${dir}-aside`); writeFileSync(dir, ''); }, '/n6': async () => { rmSync(dir); renameSync(`${dir}-aside`, dir); } }, /^\[deploy-batch\] E[A-Z]+: /m],
+    ['damaged after a save', { '/n6': async () => writeFileSync(join(dir, 'l.json'), '{"/n1') }, /^\[deploy-batch\] ledger on disk unreadable /m],
+  ]) {
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir);
+    for (const [p, during] of Object.entries(hooks)) duringPut.set(p, during);
+    const r = await run(['--content', 'site-1076c', '--ledger', 'led-1076/l.json', '--concurrency', '1', '--force']);
+    duringPut.clear();
+    assert.equal(r.code, 0, `${how}\n${r.err}`);
+    assert.match(r.err, message, how);
+    const l = JSON.parse(readFileSync(join(dir, 'l.json'), 'utf8'));
+    assert.deepEqual(names.map((n) => l[`/${n}`]?.status), names.map(() => 'live'), how);
+  }
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {

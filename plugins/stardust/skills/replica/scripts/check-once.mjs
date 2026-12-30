@@ -564,9 +564,9 @@ const browseLive = (o, what, fn, over = null) => { // over() = it needs no place
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
+const { contentCandidates, findFile, siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
-  const { siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const diff = siblingPath('diff', 'measure-live.mjs');
   if (!diff) throw new Error('the diff scripts are not beside this directory (replica SKILL.md § Setup, step 3)');
   return { diffDir: dirname(diff) };
@@ -1154,7 +1154,10 @@ export async function lateCode(ctx, origin, waitMs = Number(process.env.STARDUST
   return lateFiles(files, { ask, clear, waitMs });
 }
 /** The document a delivered address is made from. */
-const docFile = (url) => join('content', `${decodeURIComponent(new URL(url).pathname).replace(/^\/|\/$/g, '') || 'index'}.html`);
+export const docFile = (url) => { // the slash decides first where both forms are there
+  const path = decodeURIComponent(new URL(url).pathname); const files = contentCandidates(path); const [leaf] = files; if (path.endsWith('/')) files.reverse();
+  return join('content', findFile('content', files) || leaf);
+};
 /** Is the recorded pass of this page × width for the code, content and host of now? → { same } or what is needed to move the record, null without a pass. */
 function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the page's own document. The delivery records copy it, and a copy is no change
   const isInput = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
@@ -1208,7 +1211,7 @@ async function standing(o, { due, late, front, load }) {
  * document here. → { pages, unrecorded: [slug], left: [{ slug, why }], none: why nothing is left to check, or null }. Pure.
  */
 export function pagesToCheck(o, { state, coverage, gateAll, has, protoExists = () => false }) {
-  const pick = (only) => gateAll.selectPages({ state, coverage: o.stage === 'prototype' ? null : coverage, stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only, protoExists });
+  const pick = (only) => gateAll.selectPages({ state, coverage: o.stage === 'prototype' ? null : coverage, stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only, protoExists, served: gateAll.servedIn?.() });
   const first = pick(o.only); const taken = new Set(first.pages.map((p) => p.slug)); const left = [...first.skipped]; const pages = [...first.pages]; let unrecorded = [];
   const rows = [...((state || {}).pages || []), ...((Array.isArray(coverage) ? coverage : (coverage || {}).pages) || [])].filter((p) => p && p.slug && !p.duplicateOf);
   const known = [...new Set(rows.map((p) => p.slug))];

@@ -27,7 +27,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { edsFetcher, pictureFault, RATE_LIMITED } from './lib.mjs';
+import { contentCandidates, edsFetcher, findFile, pictureFault, publicUrl, RATE_LIMITED, readCoverage } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -88,11 +88,11 @@ export function socialFault(named, doc) {
 export function socialPictures(pages, { content = 'content', captured = 'stardust/current/pages' } = {}) {
   const wrong = new Map(); const unread = [];
   for (const p of pages) {
-    const file = [`${p.path.replace(/\/$/, '')}.html`, join(p.path, 'index.html')].map((f) => join(content, f)).find((f) => existsSync(f)); if (!file) continue; // 'no document' names it
+    const found = findFile(content, contentCandidates(p.path)); if (!found) continue; // 'no document' names it
     const live = readJson(join(captured, `${p.slug}.json`)); if (!live || !live.og) { unread.push(p.path); continue; }
     const html = existsSync(join(captured, `${p.slug}.html`)) ? readFileSync(join(captured, `${p.slug}.html`), 'utf8') : '';
     const twitter = (html.match(/<meta\s[^>]*>/gi) || []).some((t) => /["']twitter:image(:src)?["']/i.test(t) && /\scontent\s*=\s*["']?[^"'\s>]/i.test(t));
-    const why = socialFault(!!live.og.image || twitter, readFileSync(file, 'utf8')); if (why) wrong.set(why, [...(wrong.get(why) || []), p.path]);
+    const why = socialFault(!!live.og.image || twitter, readFileSync(join(content, found), 'utf8')); if (why) wrong.set(why, [...(wrong.get(why) || []), p.path]);
   }
   const some = (l) => `${l.length} — ${l.slice(0, 12).join(', ')}${l.length > 12 ? ', …' : ''}`;
   return { gaps: [...wrong].map(([why, l]) => `social picture (${why}): ${some(l)}`),
@@ -170,14 +170,15 @@ async function main() {
   cfg.site = { ...cfg.site, liveHost: live, ...(da ? { da } : {}) }; writeFileSync(cfgFile, `${JSON.stringify(cfg, null, 2)}\n`);
   run('blocks.mjs', []);
   for (const b of (readJson(join(OUT, 'coverage/blocks.json'), {}).blocks || [])) if (existsSync(join('blocks', b.id)) && b.status !== 'converted') run('update-coverage.mjs', ['--block', b.id, '--status', 'converted', '--eds-name', b.id]);
-  const coverage = () => readJson(join(OUT, 'coverage/pages.json'), { pages: [] }).pages;
+  const coverage = () => (readCoverage(join(OUT, 'coverage/pages.json')) || { pages: [] }).pages;
+  const at = (p) => publicUrl(p, arg('content') || 'content'); // where the platform serves the page's document
   // a failed page is tried again: the check and verify below fail it again if nothing changed
   const queue = coverage().filter((p) => ['pending', 'stale', 'converting', 'failed'].includes(p.delivery.status));
   const up = [];
   await Promise.all(Array.from({ length: 6 }, async () => {
-    while (queue.length) { const p = queue.shift(); const r = await fetch(live + p.path, { method: 'HEAD', signal: AbortSignal.timeout(20000) }).catch(() => null); if (r && r.ok) up.push(p); }
+    while (queue.length) { const p = queue.shift(); const r = await fetch(live + at(p), { method: 'HEAD', signal: AbortSignal.timeout(20000) }).catch(() => null); if (r && r.ok) up.push(p); }
   }));
-  for (const p of up) run('update-coverage.mjs', [p.slug, '--status', 'deployed', '--url', live + p.path]);
+  for (const p of up) run('update-coverage.mjs', [p.slug, '--status', 'deployed', '--url', live + at(p)]);
   if (existsSync(CHECK)) run('update-coverage.mjs', ['--gate', CHECK]);
   const v = run('verify.mjs', ['--base', live], [0, 1, 3]);
   const o = run('optimize.mjs', ['--base', live, '--all'], [0, 1]);
@@ -185,7 +186,7 @@ async function main() {
   const p1 = ((readJson(join(OUT, 'optimize/scorecard.json')) || {}).current || {}).severity?.P1 ?? null;
   const left = gaps({ pages: coverage(), checked: await checkedNow(), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
   const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
-  if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map((p) => p.path) }); left.push(...same.gaps); notes = same.notes; }
+  if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map(at) }); left.push(...same.gaps); notes = same.notes; }
   const social = socialPictures(coverage(), { content: arg('content') || 'content' }); left.push(...social.gaps); notes = [...notes, ...social.notes];
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;
   writeFileSync(join(OUT, 'left.json'), `${JSON.stringify({ writtenAt: new Date().toISOString(), live, verified: n, pages: coverage().length, left, notes }, null, 1)}\n`);

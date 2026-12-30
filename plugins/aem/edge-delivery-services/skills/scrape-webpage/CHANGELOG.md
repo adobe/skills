@@ -1,3 +1,10 @@
+## [2.0.8](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.7...scrape-webpage-v2.0.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.66.1 ([#1111](https://github.com/adobe/skills/issues/1111)) ([68bf2f9](https://github.com/adobe/skills/commit/68bf2f9e6d94dd31ed50a2ee4bafe94388cc048c))
+
 ## [2.0.7](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.6...scrape-webpage-v2.0.7) (2026-12-17)
 
 

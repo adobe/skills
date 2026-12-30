@@ -14,9 +14,9 @@
  *
  * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
- * in coverage, or over HTTP to a document the host under test answers with itself (a shared
- * document, a redirect of the project that ends in one; each address is asked for once), and `delivery.gate.pass` is not false (the pixel table's verdict,
- * written by `update-coverage.mjs --gate` — #125).
+ * in coverage in lowercase, as EDS serves it, or over HTTP to a document the host under test answers with itself (a shared
+ * document, a redirect of the project that ends in one; each address is asked for once), and `delivery.gate.pass` is
+ * not false (the pixel table's verdict, written by `update-coverage.mjs --gate` — #125).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
@@ -32,9 +32,12 @@
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl, edsFetcher, RATE_LIMITED } from './lib.mjs';
+import {
+  RATE_LIMITED, contentDirOf, coveragePath, edsFetcher, loadPageHTML, publicUrl, readCoverage, readJSON,
+  rollupConfig, rollupTemplates, writeJSON,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -52,7 +55,7 @@ const ALL = process.argv.includes('--all');
 
 const pagesPath = join(OUT, 'coverage', 'pages.json');
 const config = readJSON(join(OUT, 'rollout.json'), {});
-const pagesDoc = readJSON(pagesPath);
+const pagesDoc = readCoverage(pagesPath);
 if (!pagesDoc) { console.error('rollout verify: run inventory.mjs first.'); process.exit(1); }
 const pages = pagesDoc.pages || [];
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
@@ -64,42 +67,20 @@ try {
   request = ROOT ? null : edsFetcher(backoff ? { backoffMs: Array(4).fill(backoff) } : {});
 } catch (e) { console.error(`rollout verify: ${e.message}`); process.exit(2); }
 
-const knownPaths = new Set(pages.map((p) => (p.path || '/').replace(/\/$/, '') || '/'));
+const contentDir = contentDirOf(OUT);
+const served = new Map(pages.map((p) => [(p.path || '/').replace(/\/$/, '') || '/', publicUrl(p, contentDir)]));
 const norm = (p) => (p.split(/[?#]/)[0].replace(/\/$/, '') || '/');
 
-function resolveLocal(p) {
-  // map a delivered extensionless path to a file under ROOT (migrated tree shape)
-  const candidates = p === '/'
-    ? ['index.html']
-    : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(ROOT, c); if (existsSync(f) && statSync(f).isFile()) return f; }
-  return null;
-}
-
-async function fetchPage(p) {
-  if (ROOT) {
-    const f = resolveLocal(p.path);
-    if (!f) return { ok: false, reason: `not found under ${ROOT}` };
-    return { ok: true, body: readFileSync(f, 'utf8') };
-  }
-  try {
-    const res = await request(`${BASE}${publicUrl(p)}`);
-    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
-    const body = await res.text();
-    if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
-    return { ok: true, body };
-  } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
-}
-
 // An address that is no page of the roster, over HTTP: does the host under test answer it with a document of its own? Redirects
-// are followed one by one, on that host only: each address is asked for once in a run. → true | false | RATE_LIMITED
+// are followed one by one, on that host only: each address is asked for once in a run. `direct`: false = only a
+// redirect counts (a page in the wrong case: a preview on a disk that ignores case answers it, EDS does not). → true | false | RATE_LIMITED
 const HOPS = 5;
 const asked = new Map();
-function answers(path, hops = 0) {
-  if (hops && knownPaths.has(norm(path))) return true; // a redirect to a page of the roster, which has a check of its own
+function answers(path, hops = 0, direct = true) {
+  if (hops && served.has(norm(path))) return true; // a redirect to a page of the roster, which has a check of its own
   if (hops > HOPS) return false;
   if (!asked.has(path)) asked.set(path, ask(path));
-  return asked.get(path).then((r) => (r.to ? answers(r.to, hops + 1) : r.is));
+  return asked.get(path).then((r) => (r.to ? answers(r.to, hops + 1) : r.is === true ? direct : r.is));
 }
 async function ask(path, again = false) {
   try {
@@ -116,18 +97,28 @@ async function ask(path, again = false) {
   }
 }
 
-/** → { broken: [paths], limited: the host did not say whether one of them is there } */
+/** → { reason: what is wrong with the links or null, limited: the host did not say whether one of them is there } */
 async function checkLinks(body) {
-  const broken = new Set(); let limited = false;
+  const broken = new Set(); const wrongCase = new Set(); let limited = false;
   for (const m of body.matchAll(/href="(\/[^"]*)"/g)) {
     const target = norm(m[1]);
     if (target.startsWith('//')) continue; // protocol-relative external
     if (/\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip|ics)$/i.test(target)) continue; // assets
-    if (knownPaths.has(target) || broken.has(target)) continue;
-    const is = ROOT ? false : await answers(m[1].split(/[?#]/)[0]);
-    if (is === RATE_LIMITED) limited = true; else if (!is) broken.add(target);
+    const url = served.get(coveragePath(target));
+    // The case of a percent escape (%C3) carries no meaning.
+    if (url && target.replace(/%[0-9a-f]{2}/gi, coveragePath) === coveragePath(target)) continue;
+    const is = ROOT ? false : await answers(m[1].split(/[?#]/)[0], 0, !url);
+    if (is === RATE_LIMITED) limited = true;
+    else if (!is && url) wrongCase.add(`${target} → ${url}`);
+    else if (!is) broken.add(target);
   }
-  return { broken: [...broken], limited };
+  const problems = [
+    ['broken internal links', broken],
+    ['internal links in the wrong case (404 on EDS)', wrongCase],
+  ].filter(([, links]) => links.size);
+  const reason = problems.map(([label, links]) => `${label}: ${[...links].slice(0, 5).join(', ')}`)
+    .join('; ') || null;
+  return { reason, limited };
 }
 
 // Artifact type drives what "renders correctly" means — a fragment has no <h1>,
@@ -159,9 +150,8 @@ async function renderCheck(type, body) {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
     if (h1 !== 1) return `page should render exactly one <h1>, found ${h1}`;
   }
-  const { broken, limited } = await checkLinks(body);
-  if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
-  return limited ? RATE_LIMITED : null;
+  const { reason, limited } = await checkLinks(body);
+  return reason || (limited ? RATE_LIMITED : null);
 }
 
 const target = pages.filter((p) => {
@@ -173,7 +163,7 @@ const target = pages.filter((p) => {
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
-  const r = await fetchPage(p);
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE, contentDir, request });
   const type = artifactType(p);
   const said = r.ok ? await renderCheck(type, r.body) : null;
   if (r.rateLimited || said === RATE_LIMITED) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page

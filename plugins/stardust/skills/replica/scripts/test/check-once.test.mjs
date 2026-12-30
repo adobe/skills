@@ -5,12 +5,12 @@
 // Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { docFile, noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import { repairsOf } from '../../../dynamics/scripts/used.mjs';
 import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
@@ -199,6 +199,23 @@ check('pagesToCheck: delivered pages as before; with a build host also the pages
   x = go({ edsHost: null }, [at('a', done), at('b')]); assert.deepEqual([x.pages, x.unrecorded, x.none], [['a'], [], null], 'no host: as before');
   assert.match(go({ edsHost: null }, [at('a')]).none, /none of the 1 page.*--eds-host/); assert.match(go({}, [at('later')]).none, /none of the 1 page.*content\//); assert.match(go({}, null).none, /state\.json lists no pages/); assert.match(go({ stage: 'prototype' }, [at('a')]).none, /has a prototype/);
   x = go({ only: ['a', 'zz'] }, [at('a')]); assert.deepEqual([x.pages, x.left], [['a'], [{ slug: 'zz', why: 'is not in state.json' }]]); assert.match(go({ only: ['zz'] }, [at('a')]).none, /^zz is not in state\.json$/); assert.match(go({ only: ['a'], edsHost: null }, [at('a')]).none, /^a is not recorded as delivered/);
+});
+check('pagesToCheck on real documents: capitals, an underscore, a folder index, both files: checked at the address of its own document, or named as not there', () => {
+  const was = process.cwd(); const dir = mkdtempSync(join(tmpdir(), 'check-docs-')); process.chdir(dir);
+  const doc = (...l) => l.forEach((f) => { mkdirSync(dirname(join('content', f)), { recursive: true }); writeFileSync(join('content', f), f); });
+  const page = (path) => ({ slug: path.replace(/\W+/g, '-').replace(/^-|-$/g, ''), url: `https://live.example${path}`, status: 'extracted' }); const HOST = 'https://build.example';
+  const go = (pages, coverage = null) => pagesToCheck({ only: null, edsHost: HOST, stage: 'published', state: 'state.json' }, { state: { pages }, coverage, gateAll, has: (u) => existsSync(docFile(u)) });
+  const at = (x) => x.pages.map((p) => [p.liveUrl.replace(HOST, ''), docFile(p.liveUrl).replaceAll('\\', '/').toLowerCase()]);
+  try {
+    doc('news/story.html', 'Old/Spelling.html', 'about-us.html', 'folder/index.html', 'both.html', 'both/index.html', 'raw_name.html');
+    const paths = ['/News/Story.html', '/Old/Spelling', '/about_us', '/folder/', '/both', '/raw_name', '/Nowhere']; const x = go(paths.map(page));
+    assert.deepEqual(at(x), [['/news/story', 'content/news/story.html'], ['/old/spelling', 'content/old/spelling.html'], ['/about-us', 'content/about-us.html'], ['/folder/', 'content/folder/index.html'], ['/both', 'content/both.html']]);
+    assert.deepEqual(x.left, ['raw-name', 'Nowhere'].map((slug) => ({ slug: slug === 'raw-name' ? 'raw_name' : slug, why: 'no document in content/ yet' })), 'not found is said, by name');
+    assert.equal(x.pages.length + x.left.length, paths.length, 'none is missing without a word');
+    assert.deepEqual(['/both/', '/both', '/', '/folder'].map((p) => docFile(`${HOST}${p}`)), ['content/both/index.html', 'content/both.html', 'content/index.html', 'content/folder/index.html'].map((f) => join(f)), 'the slash decides first');
+    const saved = { pages: ['/both', '/both/'].map((p, i) => ({ slug: `s${i}`, path: p, source: { sourceUrl: `https://live.example${p}` }, delivery: { status: 'deployed', deployedUrl: `${HOST}${p}` } })) };
+    assert.deepEqual(at(go([], saved)), [['/both', 'content/both.html'], ['/both/', 'content/both/index.html']], 'both delivered: each with its own document');
+  } finally { process.chdir(was); rmSync(dir, { recursive: true, force: true }); }
 });
 check('stillFailing: one more check only where every failed width draws something else and its text is right', () => {
   const rows = { 360: { look: 'a' }, 768: { look: 'b' } }; const ok = { look: 'x', overflow: 0, missing: [], content: [] };

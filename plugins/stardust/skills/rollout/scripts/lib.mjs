@@ -14,7 +14,10 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
 if (!CONTRACTS) throw Object.assign(new Error('rollout/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'), { code: 'FRONT_DOOR_MISSING' });
 const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
-export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile, deliveredUrl, outputPathFor } = C;
+export const {
+  coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
+  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates, documentUrl, findFile,
+} = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
 export const { pictureFault } = C;
@@ -55,6 +58,16 @@ export function libraryGap(marker, { da = {}, delivered = [] } = {}) {
 
 export function readJSON(path, fallback = null) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
+}
+
+/** Read old coverage in memory. Only a normal page write saves the corrected paths. */
+export function readCoverage(file) {
+  const doc = readJSON(file);
+  if (!Array.isArray(doc?.pages)) return doc;
+  for (const page of doc.pages) {
+    if (typeof page?.path === 'string') page.path = coveragePath(page.path);
+  }
+  return doc;
 }
 
 /** Whole-file write through a sibling tmp file + rename: a reader never sees a half-written file. */
@@ -166,31 +179,59 @@ export function rollupConfig(config, pages, blocks, now) {
   };
 }
 
+/** The project's content folder, from its rollout folder (<project>/stardust/rollout). */
+export const contentDirOf = (rolloutDir) => join(rolloutDir, '..', '..', 'content');
+
 /**
- * The URL EDS serves a page at: its path, plus `/` when the page is a folder index (its migrated file is
- * `…/index.html`; `/a` 404s on a plain EDS site). `path` stays the page's key (lib/paths.mjs servedPath). Pure.
+ * Does the page have a document on EDS? A stale page keeps its delivered URL (coverage-model.md), and so does a failed
+ * one that was deployed before (the gate flipped it). A failed first delivery is not live.
  */
-export function publicUrl(page) {
-  const p = page.path || `/${page.slug}`;
-  return servedPath(p, { folderIndex: isFolderIndexFile((page.source && page.source.migratedHtml) || '') });
+export const isLive = ({ delivery: d }) => !!d
+  && !['pending', 'content-pending', 'converting'].includes(d.status)
+  && (d.status !== 'failed' || !!d.deployedAt);
+
+const warned = new Set();
+/** Warn once when the saved deployedUrl names another page. Case and unsafe characters do not count, nor does a bare host. */
+function checkSavedUrl({ slug, delivery: { deployedUrl } }, url) {
+  const pathOf = (u) => deliveredUrl(decodeURI(new URL(u, deployedUrl).pathname));
+  try { if (['/', pathOf(url)].includes(pathOf(deployedUrl))) return; } catch { return; } // no URL saved
+  const line = `rollout: warning: "${slug}" is saved as ${deployedUrl}, but its document is served at ${url}. Using ${url}.`;
+  if (!warned.has(line)) console.error(line);
+  warned.add(line);
 }
 
-/** Map a delivered (extensionless) path to a file under root (migrated-tree shape). */
-export function resolveLocalFile(root, p) {
-  const candidates = p === '/' ? ['index.html'] : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(root, c); if (existsSync(f) && statSync(f).isFile()) return f; }
-  return null;
+/**
+ * EDS serves <path>/index.html at <path>/ and <path>.html at <path>: the document in contentDir decides the slash of a
+ * live page. Without exactly one, or for a page that waits, the migrated file and the coverage path decide.
+ */
+export function publicUrl(page, contentDir) {
+  const path = coveragePath(page.path || `/${page.slug}`);
+  const url = contentDir && isLive(page) ? documentUrl(contentDir, path) : null;
+  if (url) {
+    checkSavedUrl(page, url);
+    return url;
+  }
+  return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
 
-/** Load a page's HTML by HTTP (base) or from a local root. Returns {ok, body, reason}. */
-export async function loadPageHTML(page, { root, base }) {
+/** Find a page under the requested root. Local exports can omit the file extension. */
+export function resolveLocalFile(root, path, migratedHtml) {
+  const candidates = contentCandidates(path, migratedHtml);
+  if (path !== '/') candidates.push(path.slice(1));
+  const file = findFile(root, candidates);
+  return file && join(root, file);
+}
+
+/** Load local or live HTML. Report a rate limit separately from a page failure. */
+export async function loadPageHTML(page, { root, base, contentDir, request = fetch }) {
   if (root) {
-    const f = resolveLocalFile(root, page.path);
+    const f = resolveLocalFile(root, page.path, page.source?.migratedHtml);
     if (!f) return { ok: false, reason: `not found under ${root}` };
     return { ok: true, body: readFileSync(f, 'utf8') };
   }
   try {
-    const res = await fetch(`${base}${publicUrl(page)}`);
+    const res = await request(`${base}${publicUrl(page, contentDir)}`);
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
     const body = await res.text();
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     return { ok: true, body };

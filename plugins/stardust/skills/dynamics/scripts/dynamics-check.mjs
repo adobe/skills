@@ -113,7 +113,7 @@ import { contentsOf, linkInstead } from './service-link.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { clearWay, coverOf, fieldOf, inForm, wasAnswered, whenReady } from './press.mjs';
 import { USED, codeNow, featuresDue, noteUse } from './used.mjs';
-import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError } from './lib.mjs';
+import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, openStill, resolveAuthHeader, attachOriginAuth, uncounted, measures, sameSite, stopOnSetupError, deliveredUrl, documentUrl } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -665,7 +665,7 @@ export function roundOf(f, seenOn = null) {
 }
 
 /** Our path of a page of the source. */
-const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1'); } catch { return null; } };
+const herePath = (url) => { try { const p = deliveredUrl(new URL(url).pathname.toLowerCase()).replace(/(.)\/$/, '$1'); return documentUrl('content', p) ?? p; } catch { return null; } };
 
 /**
  * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
@@ -673,7 +673,7 @@ const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$
  */
 async function otherHosts({ turn = (fn) => fn(), origin, live, watch, state, parity, contract, results, authHeader, headed, films }) {
   const from = watch.source;
-  const covered = readJSON('stardust/rollout/coverage/pages.json', { pages: [] }).pages.map((p) => p.path);
+  const covered = readJSON('stardust/rollout/coverage/pages.json', { pages: [] }).pages.map((p) => herePath(`http://x${p.path}`));
   const paths = [...new Set(covered.length ? covered : (state.pages || []).filter((p) => p.url && !p.duplicateOf).map((p) => herePath(p.url)))].filter(Boolean);
   const had = results.length; const fail = (type, detail) => results.push({ feature: 'other hosts', type, pass: false, detail, thirdParty: '', ms: 0 });
   if (!from) fail('old-address', 'the source is not known: --source <url>, or site.originUrl in stardust/state.json');

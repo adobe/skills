@@ -1,3 +1,38 @@
+## [1.7.9](https://github.com/adobe/skills/compare/rollout-v1.7.8...rollout-v1.7.9) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate asks for a page at the URL of its delivered document ([#1103](https://github.com/adobe/skills/issues/1103)) ([42acd41](https://github.com/adobe/skills/commit/42acd4131c45092bbba2221feaee1281f0937649)), closes [#1088](https://github.com/adobe/skills/issues/1088) [#1088](https://github.com/adobe/skills/issues/1088)
+
+## [1.7.8](https://github.com/adobe/skills/compare/rollout-v1.7.7...rollout-v1.7.8) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** rollout and its redirects use the URL of the delivered document ([#1092](https://github.com/adobe/skills/issues/1092)) ([00695b4](https://github.com/adobe/skills/commit/00695b48a7dabbe09555059b1a0f6735caf8491b)), closes [#1091](https://github.com/adobe/skills/issues/1091) [#1071](https://github.com/adobe/skills/issues/1071) [#1091](https://github.com/adobe/skills/issues/1091)
+
+## [1.7.7](https://github.com/adobe/skills/compare/rollout-v1.7.6...rollout-v1.7.7) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** seeded redirects go to the URL each page is served at ([#1071](https://github.com/adobe/skills/issues/1071)) ([57d2783](https://github.com/adobe/skills/commit/57d2783fdf14b81cccc49f022ee91b63df0937e5))
+
+## [1.7.6](https://github.com/adobe/skills/compare/rollout-v1.7.5...rollout-v1.7.6) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** Use lowercase EDS paths in rollout coverage ([#1021](https://github.com/adobe/skills/issues/1021)) ([b4c73dd](https://github.com/adobe/skills/commit/b4c73dde9912a2289c98b786466b6162f7ae56df)), closes [#1018](https://github.com/adobe/skills/issues/1018)
+
+## [1.7.5](https://github.com/adobe/skills/compare/rollout-v1.7.4...rollout-v1.7.5) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** one page answering 429 no longer stops a deploy batch ([#1070](https://github.com/adobe/skills/issues/1070)) ([e23a5fb](https://github.com/adobe/skills/commit/e23a5fbad98ce323beb05c490f3ebfae314025ea)), closes [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055)
+
 ## [1.7.4](https://github.com/adobe/skills/compare/rollout-v1.7.3...rollout-v1.7.4) (2026-12-21)
 
 

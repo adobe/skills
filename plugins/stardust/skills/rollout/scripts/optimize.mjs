@@ -38,8 +38,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  readJSON, writeJSON, loadPageHTML, computeScorecard, autofixFor, ASSESSED_BY_BASELINE,
-  markSourceParity, isSourceParity, sourceParityCounts,
+  readCoverage, readJSON, writeJSON, contentDirOf, loadPageHTML, computeScorecard, autofixFor,
+  ASSESSED_BY_BASELINE, markSourceParity, isSourceParity, sourceParityCounts,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -63,7 +63,7 @@ const PHASE_FOR = { 'platform-migration': 'deploy', 'design-pass': 'migrate', 'o
 
 const config = readJSON(join(OUT, 'rollout.json'), {});
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 if (!pagesDoc) { console.error('rollout optimize: run inventory.mjs first.'); process.exit(1); }
 if (!ROOT && !BASE) { console.error('rollout optimize: need --base <url> or --root <dir> (or set site.liveHost).'); process.exit(2); }
 const pages = pagesDoc.pages || [];
@@ -164,7 +164,7 @@ const loaded = [];
 const rawDetected = [];
 const captures = new Map();
 for (const p of target) {
-  const r = await loadPageHTML(p, { root: ROOT, base: BASE });
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE, contentDir: contentDirOf(OUT) });
   if (!r.ok) continue; // unreachable pages are verify.mjs's concern, not optimize's
   inspectedSlugs.add(p.slug);
   loaded.push({ slug: p.slug, title: titleOf(r.body), desc: descOf(r.body) });

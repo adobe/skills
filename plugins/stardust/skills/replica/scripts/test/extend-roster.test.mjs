@@ -158,6 +158,68 @@ await check('select --reserved-out: every destination taken at the opening — a
   assert.equal(named.code, 2); assert.match(named.err, /refused https:\/\/src\.test\/footer — delivered at \/footer/);
 });
 
+await check('select: a redirect target an earlier crawl captured outside its roster is selectable until it is delivered — named, or first in the roster, under the url it was captured at; another captured page, a url only another page\'s capture ended on, the target of a redirect the seeder never writes and a delivered one stay taken; one past the cap stays reserved; the variant the redirect landed on wins its destination; a passthrough target, a redirect that gives no row and an off-site page take no slot', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'extend-roster-redirect-')));
+  const w = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  const reserved = () => readFileSync(join(dir, 'reserved.paths'), 'utf8').split('\n').filter((l) => ['/new', '/in-state', '/events-php'].includes(l));
+  const RESERVE = ['--reserved-out', 'reserved.paths', '--opening', 'c.txt'];
+  const sel = (cand, ...args) => { w('c.txt', cand); const r = spawnSync(process.execPath, [SCRIPT, 'select', '--candidates', 'c.txt', '--out', 'r.txt', ...args], { cwd: dir, encoding: 'utf8' }); return { code: r.status, err: r.stderr, roster: r.status === 0 ? readFileSync(join(dir, 'r.txt'), 'utf8') : null }; };
+  const cover = (...paths) => w('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: paths.map((path) => ({ slug: path.slice(1) || 'index', path })) }));
+  const row = (from, to, extra) => ({ url: `https://src.test${from}`, kind: 'http', status: 301, target: to, ...extra });
+  const LEFT = 'https://src.test/left-out';
+  w('stardust/state.json', JSON.stringify({ site: { originUrl: 'https://src.test/', redirects: [row('/older', 'https://src.test/in-state')] }, pages: [{ slug: 'index', url: '/', finalUrl: 'https://src.test/en/' }, { slug: 'left-out', url: '/left-out' }, { slug: 'in-state', url: '/in-state' }, { slug: 'bad', url: 'http://' }] }));
+  // /new has its capture record only: the pass that captured it had no roster row for it
+  w('stardust/current/pages/new.json', JSON.stringify({ slug: 'new', url: 'https://src.test/new', finalUrl: 'https://src.test/new' }));
+  w('stardust/current/_crawl-log.json', JSON.stringify({
+    runs: [{ crawl: { redirects: [row('/old', 'https://src.test/new?utm_source=x'), row('/home', 'https://src.test/en/')] } }],
+    // none of these is a row the seeder writes: a temporary hop, a script, a meta refresh, a script after a 301, another host, no url
+    crawl: { redirects: [row('/away', 'https://other.test/left-out', { external: true }), row('/unflagged', 'https://other.test/left-out'), row('/campaign', LEFT, { status: 302 }), row('/js', LEFT, { kind: 'js', status: null }), row('/meta', LEFT, { kind: 'meta', status: null }), row('/then-js', LEFT, { chain: [{ url: 'https://src.test/then-js', status: 301 }, { url: 'https://src.test/middle', status: 200 }] }), row('/bad', 'http://'), row('/none', null)] },
+  }));
+  cover('/');
+  const auto = sel('https://src.test/other\nhttps://src.test/left-out\n', ...RESERVE);
+  assert.equal(auto.roster, 'https://src.test/in-state\nhttps://src.test/new\nhttps://src.test/other\n', auto.err);
+  assert.deepEqual(reserved(), [], 'the pass may write the pages it selected');
+  assert.equal(sel('https://src.test/other\n', '--max', '1', ...RESERVE).roster, 'https://src.test/in-state\n', 'the cap counts it');
+  assert.deepEqual(reserved(), ['/new'], 'past the cap: still reserved, no fragment of this pass may take it');
+  const named = sel('https://src.test/new\n', '--named');
+  assert.equal(named.roster, 'https://src.test/new\n', named.err);
+  assert.match(sel('https://src.test/left-out\n', '--named').err, /refused .*\/left-out — captured by an earlier run/);
+  // the variant the redirect landed on keeps its slot against a discovered query-less url, and another captured variant
+  const rec = (name, url) => w(`stardust/current/pages/${name}.json`, JSON.stringify({ slug: name, url, finalUrl: url }));
+  const log = (value) => w('stardust/current/_crawl-log.json', JSON.stringify(value));
+  rec('new', 'https://src.test/new?edition=2'); rec('new-1', 'https://src.test/new?edition=1'); rec('events', 'https://src.test/events.php');
+  log({ crawl: { redirects: [row('/old', 'https://src.test/new?edition=2'), row('/dates', 'https://src.test/events.php')] } });
+  const variant = sel('https://src.test/new\n', ...RESERVE);
+  assert.equal(variant.roster, 'https://src.test/in-state\nhttps://src.test/new?edition=2\n', variant.err);
+  assert.match(variant.err, /dropped https:\/\/src\.test\/events\.php/, 'migrate renders no page for it: it never takes a slot');
+  assert.deepEqual(reserved(), ['/events-php']);
+  assert.match(sel('https://src.test/new\n', '--named').err, /refused .*\/new — captured by an earlier run/, 'another variant than the captured one');
+  // a redirect that gives no row takes no slot: one whose target is served at its own source, one whose source the sheet
+  // already sends elsewhere; a sheet row to this very page still waits for it
+  rec('docs', 'https://src.test/docs/index.html'); rec('new', 'https://src.test/new');
+  log({ crawl: { redirects: [row('/docs/', 'https://src.test/docs/index.html')] } });
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', 'a self-map');
+  log({ crawl: { redirects: [row('/old', 'https://src.test/new')] } });
+  w('stardust/redirects.tsv', '# the owner\n/old/\t/other\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', 'a claimed source');
+  w('stardust/redirects.tsv', '/old\t/new\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/new\nhttps://src.test/other\n', 'the row is there, its page is not');
+  // the sheet's comment and blank lines are no row for the root
+  rec('en', 'https://src.test/en/');
+  log({ crawl: { redirects: [row('/', 'https://src.test/en/')] } }); w('stardust/redirects.tsv', '# seeded from the crawl\n/a\t/b\n\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/en/\nhttps://src.test/other\n', 'a root that moved');
+  // off the origin's site: never, though that very page was captured
+  rec('away', 'https://other.test/p');
+  for (const extra of [{ external: true }, {}]) { log({ crawl: { redirects: [row('/away', 'https://other.test/p', extra)] } }); assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', `off-site ${JSON.stringify(extra)}`); }
+  // a log of another shape holds no redirects; one that is no JSON is named
+  for (const odd of [null, { runs: {} }, { runs: [null], crawl: { redirects: {} } }]) { log(odd); assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', JSON.stringify(odd)); }
+  w('stardust/current/_crawl-log.json', '{ not json');
+  assert.match(sel('https://src.test/other\n').err, /crawl log .*_crawl-log\.json/);
+  log({ crawl: { redirects: [row('/old', 'https://src.test/new?edition=2')] } }); cover('/', '/new', '/in-state');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/other\n', 'delivered: never again');
+  rmSync(dir, { recursive: true, force: true });
+});
+
 await check('select reads the deploy ledgers of the project the --state names, whatever the working directory: a ledger-only footer stays reserved when the script runs from elsewhere', () => {
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'extend-roster-cwd-')));
   const r = spawnSync(process.execPath, [SCRIPT, 'select', '--candidates', join(proj, 'cand.txt'), '--out', join(elsewhere, 'roster.txt'), '--state', join(proj, 'stardust/state.json'), '--coverage', join(proj, 'stardust/rollout/coverage/pages.json'), '--content', join(proj, 'content')], { cwd: elsewhere, encoding: 'utf8' });

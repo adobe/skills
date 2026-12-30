@@ -1,3 +1,32 @@
+## [1.17.6](https://github.com/adobe/skills/compare/stardust-v1.17.5...stardust-v1.17.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate asks for a page at the URL of its delivered document ([#1103](https://github.com/adobe/skills/issues/1103)) ([42acd41](https://github.com/adobe/skills/commit/42acd4131c45092bbba2221feaee1281f0937649)), closes [#1088](https://github.com/adobe/skills/issues/1088) [#1088](https://github.com/adobe/skills/issues/1088)
+
+## [1.17.5](https://github.com/adobe/skills/compare/stardust-v1.17.4...stardust-v1.17.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** rollout and its redirects use the URL of the delivered document ([#1092](https://github.com/adobe/skills/issues/1092)) ([00695b4](https://github.com/adobe/skills/commit/00695b48a7dabbe09555059b1a0f6735caf8491b)), closes [#1091](https://github.com/adobe/skills/issues/1091) [#1071](https://github.com/adobe/skills/issues/1071) [#1091](https://github.com/adobe/skills/issues/1091)
+
+## [1.17.4](https://github.com/adobe/skills/compare/stardust-v1.17.3...stardust-v1.17.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** Use lowercase EDS paths in rollout coverage ([#1021](https://github.com/adobe/skills/issues/1021)) ([b4c73dd](https://github.com/adobe/skills/commit/b4c73dde9912a2289c98b786466b6162f7ae56df)), closes [#1018](https://github.com/adobe/skills/issues/1018)
+
+## [1.17.3](https://github.com/adobe/skills/compare/stardust-v1.17.2...stardust-v1.17.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** one page answering 429 no longer stops a deploy batch ([#1070](https://github.com/adobe/skills/issues/1070)) ([e23a5fb](https://github.com/adobe/skills/commit/e23a5fbad98ce323beb05c490f3ebfae314025ea)), closes [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055)
+* **stardust:** the crawl slows down and retries when a site rate-limits it ([#1052](https://github.com/adobe/skills/issues/1052)) ([c6c7ac5](https://github.com/adobe/skills/commit/c6c7ac594a7ad1f89d677d8debf21ffd9558d739)), closes [#1050](https://github.com/adobe/skills/issues/1050)
+
 ## [1.17.2](https://github.com/adobe/skills/compare/stardust-v1.17.1...stardust-v1.17.2) (2026-12-21)
 
 

@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sidecarName as sidecarFor } from './lib.mjs';
+import { coveragePath, deliveredUrl, sidecarName as sidecarFor } from './lib.mjs';
 
 /** /a/b/ · /a/b.html · /a/b/index.html → /a/b ; / and /index.html → / */
 export const docPath = (p) => {
@@ -40,10 +40,11 @@ export const titleOf = (html) => {
 };
 /** documents [{ file, path }] + state pages → { pages: [{ page, doc, archetype }], noPage: [path], noDocument: [slug] } */
 export function pair(docs, statePages, archetypes = []) {
-  const byPath = new Map(docs.map((d) => [d.path, d])); const used = new Set(); const pages = []; const noDocument = [];
+  const byPath = new Map(docs.map((d) => [coveragePath(d.path), d])); const used = new Set(); const pages = []; const noDocument = [];
   for (const page of statePages) {
     if (!page || !page.slug || !page.url || page.duplicateOf) continue;
-    const doc = byPath.get(docPath(new URL(page.url).pathname));
+    const { pathname } = new URL(page.url); // its own spelling, or the one the platform gives it
+    const doc = byPath.get(coveragePath(docPath(pathname))) || byPath.get(docPath(deliveredUrl(pathname.toLowerCase())));
     if (doc) { used.add(doc); pages.push({ page, doc }); } else noDocument.push(page.slug);
   }
   const lead = new Map();

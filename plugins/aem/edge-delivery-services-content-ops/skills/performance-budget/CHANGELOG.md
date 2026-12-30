@@ -1,3 +1,17 @@
+## [1.0.4](https://github.com/adobe/skills/compare/performance-budget-v1.0.3...performance-budget-v1.0.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lighthouse to v13.9.1 ([#1117](https://github.com/adobe/skills/issues/1117)) ([db3ac7f](https://github.com/adobe/skills/commit/db3ac7f638beefea755a0d847c2add57b01180d0))
+
+## [1.0.3](https://github.com/adobe/skills/compare/performance-budget-v1.0.2...performance-budget-v1.0.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lighthouse to v13.9.0 ([#1101](https://github.com/adobe/skills/issues/1101)) ([7f42b16](https://github.com/adobe/skills/commit/7f42b16664194f6b32cfbca04d4cbc6c78b381c8))
+
 ## [1.0.2](https://github.com/adobe/skills/compare/performance-budget-v1.0.1...performance-budget-v1.0.2) (2026-12-17)
 
 

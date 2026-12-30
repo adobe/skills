@@ -1,3 +1,25 @@
+## [1.9.5](https://github.com/adobe/skills/compare/deploy-v1.9.4...deploy-v1.9.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** an unreadable file fails only its page in deploy-batch ([#1090](https://github.com/adobe/skills/issues/1090)) ([3bfcb34](https://github.com/adobe/skills/commit/3bfcb348522a1b8d587274653db114ce8f010c77)), closes [#1087](https://github.com/adobe/skills/issues/1087)
+* **stardust:** deploy-batch saves a changed ledger row once ([#1085](https://github.com/adobe/skills/issues/1085)) ([1649412](https://github.com/adobe/skills/commit/1649412f69e9540d8da90ad3c18eeb262c759d9a)), closes [#1076](https://github.com/adobe/skills/issues/1076)
+
+## [1.9.4](https://github.com/adobe/skills/compare/deploy-v1.9.3...deploy-v1.9.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** media upload saves only the ledger rows it changed ([#1072](https://github.com/adobe/skills/issues/1072)) ([1a9742a](https://github.com/adobe/skills/commit/1a9742a02331e6d6b30cddd7e497ebaed908b756)), closes [#1069](https://github.com/adobe/skills/issues/1069)
+
+## [1.9.3](https://github.com/adobe/skills/compare/deploy-v1.9.2...deploy-v1.9.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** one page answering 429 no longer stops a deploy batch ([#1070](https://github.com/adobe/skills/issues/1070)) ([e23a5fb](https://github.com/adobe/skills/commit/e23a5fbad98ce323beb05c490f3ebfae314025ea)), closes [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055) [#1055](https://github.com/adobe/skills/issues/1055)
+
 ## [1.9.2](https://github.com/adobe/skills/compare/deploy-v1.9.1...deploy-v1.9.2) (2026-12-21)
 
 

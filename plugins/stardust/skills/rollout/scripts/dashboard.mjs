@@ -22,7 +22,7 @@
  */
 import { join } from 'node:path';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { readJSON, writeJSON, blockCounts, blocksOptimised } from './lib.mjs';
+import { readCoverage, readJSON, writeJSON, blockCounts, blocksOptimised } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -36,7 +36,7 @@ const i = process.argv.indexOf('--out');
 const OUT = i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : 'stardust/rollout';
 
 const config = readJSON(join(OUT, 'rollout.json'), {});
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 if (!pagesDoc) { console.error('rollout dashboard: run inventory.mjs first.'); process.exit(1); }
 const covPages = pagesDoc.pages || [];
 const templates = (readJSON(join(OUT, 'coverage', 'templates.json'), {}).templates) || [];

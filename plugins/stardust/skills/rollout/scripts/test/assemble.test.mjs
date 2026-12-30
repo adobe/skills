@@ -28,10 +28,12 @@ const run = (args, cwd) => new Promise((res) => {
 const PAGES = [
   { slug: 'home', path: '/', source: { migratedHtml: 'stardust/migrated/index.html', sourceHash: 'sha256:0' }, delivery: { status: 'verified' } },
   { slug: 'about', path: '/about', source: { migratedHtml: 'stardust/migrated/about.html', sourceHash: 'sha256:0' }, delivery: { status: 'verified' } },
-  { slug: 'tours-bali', path: '/tours/bali', source: { migratedHtml: 'stardust/migrated/tours/bali.html', sourceHash: 'sha256:0' }, delivery: { status: 'deployed' } },
+  { slug: 'tours-bali', path: '/Tours/Bali',
+    source: { migratedHtml: 'stardust/migrated/Tours/Bali.html', sourceHash: 'sha256:0' },
+    delivery: { status: 'deployed' } },
   { slug: 'search', path: '/search', templateId: 'search', source: { migratedHtml: 'dynamics:search', metaJson: null, sourceHash: 'sha256:1' }, blocks: [], delivery: { status: 'deployed' } },
 ];
-const PATHS = PAGES.map((p) => p.path);
+const PATHS = ['/', '/about', '/tours/bali', '/search'];
 const fixture = () => {
   const proj = mkdtempSync(join(tmpdir(), 'assemble-'));
   const out = join(proj, 'stardust', 'rollout'); mkdirSync(join(out, 'coverage'), { recursive: true });

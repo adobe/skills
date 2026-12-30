@@ -241,6 +241,10 @@ export function collect(root, { content = 'content' } = {}) {
   const site = state.site || {};
   const rollout = readJSON(sd('rollout', 'rollout.json')) || {};
   const coverage = (readJSON(sd('rollout', 'coverage', 'pages.json')) || {}).pages || [];
+  // Deploy also copies this script alone, without the rollout library.
+  for (const page of coverage) {
+    if (typeof page.path === 'string') page.path = page.path.toLowerCase();
+  }
   const byPath = new Map(coverage.map((p) => [p.path, p]));
   const known = new Set();
   try { for (const n of readdirSync(join(root, 'blocks'))) if (statSync(join(root, 'blocks', n)).isDirectory()) known.add(n); } catch { /* no blocks/ */ }
@@ -252,7 +256,7 @@ export function collect(root, { content = 'content' } = {}) {
   const other = [];
   for (const f of walk(contentDir)) {
     const rel = relative(contentDir, f);
-    const path = contentPath(rel);
+    const path = contentPath(rel).toLowerCase();
     const blocks = blocksIn(readText(f) || '', known);
     const row = byPath.get(path) || byPath.get(path.replace(/\/$/, '')) || null;
     const entry = { path, slug: null, file: join(content, rel).split(sep).join('/'), blocks };

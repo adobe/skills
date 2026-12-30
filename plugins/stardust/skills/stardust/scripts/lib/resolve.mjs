@@ -12,8 +12,10 @@
  *   siblingPath(skill, f)  absolute path of skills/<skill>/scripts/<f> (plugin) or stardust/scripts/<skill>/<f> (project); null when absent
  *   sibling(skill, f)      its file: URL for `import()`; throws naming both looked-up places and the copy that fixes it
  *   loadSibling(skill, f)  `import(sibling(skill, f))`
+ *   findFile(root, files)  the first of a page's files (paths.mjs contentCandidates) under root
+ *   documentUrl(root, path)  the URL of the one document at a page's path under root; null with none or both forms
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -41,3 +43,31 @@ export function sibling(skill, file) {
 
 /** `import()` of a sibling skill's script. */
 export const loadSibling = (skill, file) => import(sibling(skill, file));
+
+const isFile = (file) => { try { return statSync(file).isFile(); } catch { return false; } };
+const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+
+/** Every file under root with this relative name in any case. */
+function sameName(root, file) {
+  const step = (found, part) => found.flatMap((dir) => names(join(root, dir))
+    .filter((name) => name.toLowerCase() === part.toLowerCase()).map((name) => join(dir, name)));
+  return file.split('/').reduce(step, ['']).filter((match) => isFile(join(root, match)));
+}
+
+/** The first candidate under root. Coverage is lowercase, so a file can differ in case. */
+export function findFile(root, candidates) {
+  const exact = candidates.find((file) => isFile(join(root, file)));
+  if (exact) return exact;
+  const matches = candidates.map((file) => sameName(root, file)).find((found) => found.length) || [];
+  return matches.length === 1 ? matches[0] : null; // two spellings: do not guess
+}
+
+/** EDS serves <path>/index.html at <path>/ and <path>.html at <path>. Null when root has neither or both, or for `/`. */
+export function documentUrl(root, path) {
+  const key = path.replace(/\/+$/, '');
+  if (!key) return null;
+  const [leaf, folder] = [`${key}.html`, `${key}/index.html`]
+    .map((file) => findFile(root, [file.slice(1)]));
+  if (!leaf === !folder) return null;
+  return folder ? `${key}/` : key;
+}

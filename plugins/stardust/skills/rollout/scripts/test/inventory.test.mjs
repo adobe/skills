@@ -10,7 +10,7 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/inventory.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,6 +225,120 @@ check('scope: state.json site.totalDiscovered above the roster → rollout.json 
   assert.equal(whole.cfg.scope.capped, false); assert.match(whole.r.stdout, /— the whole site$/m);
   const none = inv({}, 'rollout-uncounted');
   assert.equal(none.cfg.scope, null); assert.doesNotMatch(none.r.stdout, /^Scope/m);
+});
+
+check('roster siblings use lowercase paths and do not repeat a migrated page', () => {
+  const state = join(root, 'case.json');
+  const url = 'https://example.com/News/Story.html';
+  writeFileSync(state, JSON.stringify({ pages: [
+    { slug: 'tours-bali', url: 'https://example.com/Tours/Bali/' },
+    { slug: 'Story', url },
+    { slug: 'duplicate', url: 'https://example.com/news/story.html' },
+    { url: 'https://example.com/News/Archive/' },
+  ] }));
+  const r = run('--state', state);
+  assert.equal(r.status, 0, r.stderr);
+  const siblings = json('coverage/pages.json').pages.filter((p) => !p.source.migratedHtml);
+  assert.deepEqual(siblings.map((p) => [p.slug, p.path]), [
+    ['News-Archive', '/news/archive/'], ['Story', '/news/story'],
+  ]);
+  assert.equal(siblings[1].source.sourceUrl, url);
+});
+
+check('lowercase delivery paths keep source case, fallback slugs and prior status', () => {
+  const url = 'https://example.com/News/Story.html';
+  page('News/Story.html', { slug: 'Story', source: { url } });
+  mkdirSync(join(migrated, 'News', 'Archive'));
+  writeFileSync(join(migrated, 'News/Archive/index.html'), '<h1>Archive</h1>');
+  const firstRun = run();
+  assert.equal(firstRun.status, 0, firstRun.stderr);
+  const args = ['News/Archive', '--status', 'verified', '--out', out];
+  const mark = spawnSync(process.execPath, [UPDATE, ...args], { encoding: 'utf8' });
+  assert.equal(mark.status, 0, mark.stderr);
+  const rerun = run();
+  assert.equal(rerun.status, 0, rerun.stderr);
+  const rows = json('coverage/pages.json').pages;
+  const story = rows.find((p) => p.slug === 'Story');
+  assert.equal(story.path, '/news/story');
+  assert.equal(story.source.sourceUrl, url);
+  assert.equal(story.source.migratedHtml, join(migrated, 'News/Story.html'));
+  assert.equal(story.source.metaJson, join(migrated, 'News/Story._meta.json'));
+  const folder = rows.find((p) => p.slug === 'News/Archive');
+  assert.equal(folder.path, '/news/archive');
+  assert.equal(folder.delivery.status, 'verified');
+});
+
+const manual = (slug, path) => ({
+  slug, path, source: { migratedHtml: `manual:${slug}` }, blocks: [], delivery: { status: 'verified' },
+});
+
+check('a migrated page replaces an old manual row with different case', () => {
+  const doc = json('coverage/pages.json');
+  doc.pages.push(manual('old', '/Tours/Alps'), manual('keep', '/Help'));
+  writeFileSync(join(out, 'coverage/pages.json'), JSON.stringify(doc));
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  const rows = json('coverage/pages.json').pages;
+  assert.ok(!rows.some((p) => p.slug === 'old'));
+  const kept = rows.find((p) => p.slug === 'keep');
+  assert.deepEqual([kept.path, kept.delivery.status], ['/help', 'verified']);
+});
+
+check('two saved rows that fold to one path warn, keep one and never stop inventory', () => {
+  const state = join(root, 'folded.json');
+  const saved = (slug, path) => ({
+    slug, path, blocks: [], delivery: { status: 'verified', deployedUrl: `https://b.example/${slug}` },
+    source: { migratedHtml: null, sourceUrl: `https://example.com${path}` },
+  });
+  const upper = saved('team-upper', '/Team');
+  const lower = saved('team-lower', '/team');
+  const cases = [
+    { rows: [upper, lower], live: [lower, upper], kept: lower },
+    { rows: [upper, lower], live: [lower], kept: lower },
+    { rows: [lower, upper], live: [upper], kept: upper },
+    { rows: [upper, lower], live: null, kept: null },
+    { rows: [manual('team-upper', '/Team'), manual('team-lower', '/team')], live: [], kept: upper },
+  ];
+  for (const { rows, live, kept } of cases) {
+    writeFileSync(join(out, 'coverage/pages.json'), JSON.stringify({ pages: rows }));
+    const pages = (live || []).map((p) => ({ slug: p.slug, url: p.source.sourceUrl }));
+    writeFileSync(state, JSON.stringify({ pages }));
+    const r = run(...(live ? ['--state', state] : []));
+    assert.equal(r.status, 0, r.stderr);
+    for (const p of rows) assert.ok(r.stderr.includes(`"${p.slug}" (${p.path})`), r.stderr);
+    assert.ok(r.stderr.includes(kept ? `Kept: "${kept.slug}".` : 'Kept: neither.'), r.stderr);
+    if (!kept) continue; // without --state, inventory writes no roster rows
+    const found = json('coverage/pages.json').pages.filter((p) => p.path === '/team');
+    assert.deepEqual(found.map((p) => [p.slug, p.delivery.status]), [[kept.slug, 'verified']]);
+  }
+});
+
+check('saved rows with the same spelling are not a case conflict', () => {
+  const rows = [manual('leaf', '/visit'), manual('folder', '/visit')];
+  writeFileSync(join(out, 'coverage/pages.json'), JSON.stringify({ pages: rows }));
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+});
+
+page('Case.html', { slug: 'case-upper' });
+if (existsSync(join(migrated, 'case.html'))) {
+  console.log('skip  two migrated files that differ only in case: this disk ignores case');
+} else {
+  check('two migrated files that differ only in case stop inventory before it writes', () => {
+    page('case.html', { slug: 'case-lower' });
+    const before = readFileSync(join(out, 'coverage/pages.json'), 'utf8');
+    const r = run();
+    assert.equal(r.status, 1, r.stdout);
+    for (const f of ['Case.html', 'case.html']) assert.ok(r.stderr.includes(join(migrated, f)), r.stderr);
+    assert.equal(readFileSync(join(out, 'coverage/pages.json'), 'utf8'), before);
+    rmSync(join(migrated, 'case.html'));
+  });
+}
+check('a page and a folder index with one key are two documents, not a conflict', () => {
+  page('case/index.html', { slug: 'case-folder' });
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
 });
 
 rmSync(root, { recursive: true, force: true });

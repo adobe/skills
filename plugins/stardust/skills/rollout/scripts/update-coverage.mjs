@@ -57,7 +57,10 @@
  */
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly } from './lib.mjs';
+import {
+  acquireLock, coveragePath, gateFailureIsCaptureErrorOnly, gateRowVerdict, readCoverage,
+  readJSON, rollupConfig, rollupTemplates, writeJSON,
+} from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -91,7 +94,7 @@ const PAGE_STATUSES = ['pending', 'converting', 'deployed', 'verified', 'content
 try { acquireLock(join(OUT, '.coverage')); } catch (e) { console.error(`rollout: ${e.message}`); process.exit(1); }
 
 function reRoll() {
-  const pagesDoc = readJSON(pagesPath);
+  const pagesDoc = readCoverage(pagesPath);
   const blocksDoc = readJSON(blocksPath);
   const tDoc = readJSON(templatesPath);
   const config = readJSON(configPath);
@@ -122,11 +125,12 @@ if (newSlug) {
     for (const e of errs) console.error(`  ${e}`);
     process.exit(2);
   }
-  const doc = readJSON(pagesPath);
+  const doc = readCoverage(pagesPath);
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   doc.pages = Array.isArray(doc.pages) ? doc.pages : [];
-  const normPath = path.length > 1 ? path.replace(/\/+$/, '') : path;
-  const clash = doc.pages.find((p) => p.slug !== newSlug && (p.path || '') === normPath);
+  const bare = (p) => p.replace(/\/+$/, '') || '/';
+  const normPath = bare(coveragePath(path));
+  const clash = doc.pages.find((p) => p.slug !== newSlug && p.path && bare(p.path) === normPath);
   if (clash) { console.error(`rollout: path ${normPath} already belongs to "${clash.slug}" — not added.`); process.exit(1); }
   let row = doc.pages.find((p) => p.slug === newSlug);
   if (row && !(row.source && isOriginMarker(row.source.migratedHtml))) {
@@ -201,13 +205,21 @@ const gateFile = arg('gate', null);
 if (gateFile) {
   const table = readJSON(gateFile);
   if (!table || !Array.isArray(table.rows)) { console.error(`rollout: ${gateFile} is not a gate-all summary (no rows[])`); process.exit(1); }
-  const doc = readJSON(pagesPath);
+  const doc = readCoverage(pagesPath);
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   const PIN = process.argv.includes('--pin');
   const eds = (table._provenance && table._provenance.eds) || null;
+  // Old rows can share a lowercase path. Only a slug can tell those rows apart.
+  const bySlug = new Map();
+  const byPath = new Map();
+  for (const page of doc.pages || []) {
+    bySlug.set(page.slug, page);
+    if (page.path) byPath.set(page.path, byPath.has(page.path) ? null : page);
+  }
   let matched = 0; let flipped = 0; const pinned = [];
   for (const r of table.rows) {
-    const p = (doc.pages || []).find((x) => x.slug === r.slug || (r.path && x.path === r.path));
+    const path = typeof r.path === 'string' ? coveragePath(r.path) : null;
+    const p = bySlug.get(r.slug) || byPath.get(path);
     if (!p) continue;
     matched += 1;
     p.delivery = p.delivery || {};
@@ -228,7 +240,9 @@ if (gateFile) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
         p.delivery.status = 'deployed'; p.delivery.deployedAt = now; p.delivery.error = null; flipped += 1;
-        if (eds && (r.path || p.path)) p.delivery.deployedUrl = `${eds.replace(/\/$/, '')}${r.path || p.path}`;
+        if (eds && (path || p.path)) {
+          p.delivery.deployedUrl = `${eds.replace(/\/$/, '')}${path || p.path}`;
+        }
       }
       pinned.push(p.slug);
     }
@@ -248,7 +262,7 @@ if (!slug || !status || !PAGE_STATUSES.includes(status)) {
   console.error('   or: update-coverage.mjs --new <slug> --path </path> --template <id> --origin <origin> [--title <t>] [--status <s>]');
   process.exit(2);
 }
-const doc = readJSON(pagesPath);
+const doc = readCoverage(pagesPath);
 if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }

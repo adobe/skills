@@ -9,7 +9,7 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/done-check.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,71 @@ check('publicUrl: a folder index is served at /a/ (its migrated file is …/inde
   assert.equal(publicUrl({ path: '/en/news/story', source: { migratedHtml: 'stardust/migrated/en/news/story.html' } }), '/en/news/story');
   assert.equal(publicUrl({ path: '/', source: { migratedHtml: 'stardust/migrated/index.html' } }), '/');
   assert.equal(publicUrl({ path: '/search', source: { migratedHtml: 'https://example.com:search' } }), '/search');
+});
+/** publicUrl of one page of a project whose content folder holds `files`. */
+function urlWith(files, page) {
+  const dir = mkdtempSync(join(tmpdir(), 'public-url-'));
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), '');
+    }
+    return publicUrl({ delivery: { status: 'deployed' }, ...page }, dir);
+  } finally { rmSync(dir, { recursive: true }); }
+}
+const from = (migratedHtml) => ({ migratedHtml: migratedHtml && `stardust/migrated/${migratedHtml}` });
+check('publicUrl: the delivered document decides the slash (#1091)', () => {
+  const flat = { path: '/blog', source: from('blog/index.html') };
+  assert.equal(urlWith(['blog.html'], flat), '/blog');
+  assert.equal(urlWith(['blog/index.html'], { path: '/blog', source: from('blog.html') }), '/blog/');
+  assert.equal(urlWith(['c/x.html'], { path: '/c/x/', source: from(null) }), '/c/x', 'a roster path');
+  assert.equal(urlWith(['c/x/index.html'], { path: '/c/x', source: from(null) }), '/c/x/');
+  assert.equal(urlWith(['News/Story.html'], { path: '/news/story/' }), '/news/story', 'mixed case');
+  assert.equal(urlWith(['en.html'], { path: '/en/' }), '/en', 'a locale home');
+  assert.equal(urlWith(['en/index.html', 'en/a.html'], { path: '/en' }), '/en/');
+});
+check('publicUrl: without one delivered document, the migrated file and the path decide', () => {
+  const folder = { path: '/blog', source: from('blog/index.html') };
+  const leaf = { path: '/blog', source: from('blog.html') };
+  const roster = { path: '/blog/', source: from(null) };
+  for (const files of [[], ['blog/post.html'], ['blog.html', 'blog/index.html']]) {
+    const urls = [folder, leaf, roster].map((page) => urlWith(files, page));
+    assert.deepEqual(urls, ['/blog/', '/blog', '/blog/'], files.join());
+  }
+  for (const files of [['index.html'], ['index.html', 'index/index.html'], ['html'], []]) {
+    assert.equal(urlWith(files, { path: '/', source: from('index.html') }), '/', files.join());
+  }
+  const missing = join(tmpdir(), 'no-content-folder-here');
+  assert.equal(publicUrl({ ...folder, delivery: { status: 'deployed' } }, missing), '/blog/');
+});
+check('publicUrl: a page that waits does not take the document of the page beside it', () => {
+  const at = (status, deployedAt) => urlWith(['about.html'],
+    { path: '/about', source: from('about/index.html'), delivery: { status, deployedAt } });
+  for (const status of ['pending', 'content-pending', 'converting', 'failed']) {
+    assert.equal(at(status), '/about/', status);
+  }
+  const unknown = { path: '/about', source: from('about/index.html'), delivery: undefined };
+  assert.equal(urlWith(['about.html'], unknown), '/about/', 'no delivery recorded');
+  for (const status of ['deployed', 'verified', 'stale']) assert.equal(at(status), '/about', status);
+  assert.equal(at('failed', '2026-12-01T00:00:00Z'), '/about', 'delivered, then failed by a gate');
+});
+check('publicUrl: two spellings of one document are no answer', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'public-url-'));
+  try {
+    writeFileSync(join(dir, 'BLOG.html'), '');
+    if (existsSync(join(dir, 'Blog.html'))) return console.log('skip  this disk ignores case');
+    writeFileSync(join(dir, 'Blog.html'), '');
+    const page = { path: '/blog', source: from('blog/index.html'), delivery: { status: 'deployed' } };
+    assert.equal(publicUrl(page, dir), '/blog/');
+  } finally { rmSync(dir, { recursive: true }); }
+});
+check('old coverage uses lowercase probe URLs but keeps the original source URL', () => {
+  const story = row('Story', '/News/Story', 'verified');
+  story.source = { sourceUrl: 'https://example.com/News/Story.html' };
+  const folder = row('News', '/News', 'deployed');
+  folder.source = { migratedHtml: 'stardust/migrated/News/index.html' };
+  assert.deepEqual(deliveredPaths([story, folder]), ['/news/story', '/news/']);
+  assert.deepEqual(sourceUrlForms(story), ['/News/Story.html', '/News/Story']);
 });
 check('deliveredPaths probes a folder index at /a/, which a 200-only HEAD accepts (/a 404s)', async () => {
   const pages = [{ path: '/en/news', source: { migratedHtml: 'm/en/news/index.html' }, delivery: { status: 'verified' } }];
@@ -202,10 +267,10 @@ check('live_probe_rate_limited: a path the host keeps answering 429 is rate-limi
   const request = edsFetcher({ fetchImpl, ...fakeTime() });
   const live = await probeLive('main--site--org.aem.live', ['/ok', '/a', '/b', '/gone'], { request, concurrency: 1 });
   assert.deepEqual(live, { missing: [], rateLimited: ['/a', '/b', '/gone'] });
-  assert.equal(sent, 6, 'the /ok answer, then one request per hold for /a (5); /b and /gone are never sent');
+  assert.equal(sent, 11, 'the /ok answer, one try and 4 retries for /a and for /b; /gone is never sent');
   const forms = await probeSourceForms('main--site--org.aem.live', [sourced('a', '/a', 'https://src.test/a.html')], { flow: 'reskin', request });
   assert.deepEqual(forms, { failing: [], rateLimited: ['/a.html', '/a'] });
-  assert.equal(sent, 6, 'a blocked host is not asked again in the same run');
+  assert.equal(sent, 11, 'a blocked host is not asked again in the same run');
   const v = doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: live.missing, sourceUrl404: forms.failing, rateLimited: [...live.rateLimited, ...forms.rateLimited], library: null });
   assert.deepEqual(v.gaps, ['live_probe_rate_limited:5: /a, /b, /gone, /a.html, /a — the live host answered 429: wait 10 minutes, then run done-check again (never republish for it)']);
   assert.equal(v.complete, false);

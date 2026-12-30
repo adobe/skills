@@ -25,7 +25,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON } from './lib.mjs';
+import { readCoverage, readJSON, writeJSON } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -38,7 +38,7 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 const OUT = (() => { const i = process.argv.indexOf('--out'); return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : 'stardust/rollout'; })();
 const PENDING_ONLY = process.argv.includes('--pending-only');
 
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 const tmplDoc = readJSON(join(OUT, 'coverage', 'templates.json'));
 const blocksDoc = readJSON(join(OUT, 'coverage', 'blocks.json'));
 if (!pagesDoc || !blocksDoc) {

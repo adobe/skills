@@ -63,7 +63,7 @@ check('the exported surface the instruments import, the denial-page names includ
   for (const name of ['CONSENT_CANDIDATES', 'isLiveHttpUrl', 'defaultWaitUntil', 'standardHeaders', 'contextOptions', 'newLiveContext', 'resolveSiteAuth', 'attachOriginAuth', 'challengeMarker', 'isChallengeResponse', 'gotoLive', 'launchLiveBrowser', 'launchStealthHeaded', 'browserTier', 'acceptConsent', 'dismissOverlays',
     'stealthEnabled', 'platformLabel', 'chromeMajor', 'browserIdentity', 'LIVE_PACE_MS_DEFAULT', 'LIVE_MAX_PARALLEL_DEFAULT', 'LIVE_MAX_WAIT_MS_DEFAULT', 'LIVE_LEASE_MS_DEFAULT', 'LIVE_WAITER_STALE_MS', 'LIVE_STATE_TTL_MS_DEFAULT', 'LIVE_RETRY_AFTER_MAX_MS', 'LIVE_BOOKKEEPING_WAIT_MS',
     'livePaceMs', 'liveMaxParallel', 'liveMaxWaitMs', 'liveStateTtlMs', 'liveStateEnabled', 'liveStateRoot', 'liveHostStateDir', 'paceSlot', 'liveThrottleDecision',
-    'tryAcquireLiveLock', 'paceLiveNavigation', 'runLiveNavigation', 'isTransportError', 'recordLiveBotSignal', 'recordLiveNavigationSuccess', 'persistLiveStorageState', 'resetLivePacing',
+    'tryAcquireLiveLock', 'paceLiveNavigation', 'runLiveNavigation', 'isTransportError', 'recordLiveBotSignal', 'recordLiveNavigationSuccess', 'persistLiveStorageState', 'dropLiveStorageState', 'resetLivePacing',
     'browserUserAgent', 'DENIAL_TEXT_MAX_BYTES', 'DENIAL_PROBE_MS', 'DENIAL_SIGNATURES', 'DENIAL_ERROR_HEADING', 'normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'LAYOUT_MAX_PX', 'SHOT_MAX_HEIGHT', 'pageSizeInPage', 'layoutOverflow', 'shotPlan', 'SOURCE_CHANGED_EXIT', 'isSourceChange', 'sourceChangedLine', 'redirectChain', 'checkLanding']) assert.ok(name in session, `${name} exported`);
   for (const name of ['normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'launchLiveBrowser', 'launchStealthHeaded', 'browserIdentity', 'browserUserAgent', 'challengeMarker']) assert.equal(typeof session[name], 'function', name);
   assert.ok(!('REAL_CHROME_UA' in session), 'no hard-coded user agent is exported any more — the browser presents its own');
@@ -1960,6 +1960,82 @@ await checkAsync('shared storage state: host jars stay isolated and private, a f
   assert.deepEqual(hostState.cookies.map((c) => c.name), ['session']);
   assert.deepEqual(hostState.origins.map((o) => o.origin), ['https://www.example.com']);
   assert.equal(statSync(stateFile).mode & 0o777, 0o600, 'state file is private');
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot, env: { STARDUST_LIVE_STATE: '0' } }), false, 'disabled shared state leaves the jar alone');
+  assert.equal(fs.existsSync(stateFile), true);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true, 'a walled host\'s jar entry is dropped (#1050)');
+  assert.equal(fs.existsSync(stateFile), false);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), false, 'nothing to drop');
+  const cleared = { storageState: async () => ({ cookies: [{ name: 'visitor', value: 'denied', domain: '.example.com', path: '/' }, { name: 'cf_clearance', value: 'earned', domain: '.example.com', path: '/' }], origins: stored.origins }) };
+  assert.equal(await session.persistLiveStorageState(cleared, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { cookies: [{ name: 'cf_clearance', value: 'earned', domain: '.example.com', path: '/' }], origins: [] }, 'a clearance cookie the browser earned stays, the rest goes');
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), false, 'a jar of clearance cookies only is not rewritten');
+  const aged = new Date(Date.now() - 3600000);
+  fs.utimesSync(stateFile, aged, aged);
+  assert.equal(await session.persistLiveStorageState(cleared, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'a context made before a drop never saves again');
+  writeFileSync(stateFile, JSON.stringify(await cleared.storageState()));
+  fs.utimesSync(stateFile, aged, aged);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
+  assert.equal(statSync(stateFile).mtimeMs, aged.getTime(), 'the kept cookies keep the jar\'s age: the TTL still counts from there');
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot, ttlMs: 60000 }), true, 'a jar past its TTL keeps nothing');
+  assert.equal(fs.existsSync(stateFile), false);
+  // two workers of one crawl: both contexts made before the wall, a third (the retry's) after it
+  const worker = stubBrowser({ tier: 'chrome' });
+  const before = await session.newLiveContext(worker, { stateUrl: LIVE_URL, stateRoot });
+  before.storageState = async () => stored;
+  await session.dropLiveStorageState(LIVE_URL, { stateRoot });
+  assert.equal(await session.persistLiveStorageState(before, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'another worker\'s context, made before the wall, does not write the dropped cookies back');
+  assert.equal(await session.persistLiveStorageState({ context: () => before, url: () => LIVE_URL }, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'nor does one of its pages (the consent pass saves through the page)');
+  assert.equal(fs.existsSync(stateFile), false);
+  const after = await session.newLiveContext(stubBrowser({ tier: 'chrome' }), { stateUrl: LIVE_URL, stateRoot });
+  after.storageState = async () => stored;
+  assert.equal(await session.persistLiveStorageState(after, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true, 'a context made after the drop saves');
+  // a drop while the browser still answers storageState(): checked when the jar is written, so the drop wins
+  let answer;
+  const slow = await session.newLiveContext(stubBrowser({ tier: 'chrome' }), { stateUrl: LIVE_URL, stateRoot });
+  slow.storageState = () => new Promise((resolve) => { answer = resolve; });
+  const late = session.persistLiveStorageState(slow, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 });
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  await session.dropLiveStorageState(LIVE_URL, { stateRoot });
+  answer(stored);
+  assert.equal(await late, false, 'a save in flight during a drop writes nothing');
+  assert.equal(fs.existsSync(stateFile), false);
+  // a context made while another process holds the host's lock reads the jar and its generation only after it
+  writeFileSync(stateFile, JSON.stringify(stored));
+  const hostDir = session.liveHostStateDir(LIVE_URL, { stateRoot });
+  const lock = session.tryAcquireLiveLock(hostDir);
+  const during = stubBrowser({ tier: 'chrome' });
+  const made = session.newLiveContext(during, { stateUrl: LIVE_URL, stateRoot });
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(during.contexts.length, 0, 'the context waits for the lock');
+  rmSync(stateFile);
+  writeFileSync(join(hostDir, 'storage-generation'), String(Date.now() + 1000));
+  lock.release();
+  const fresh = await made;
+  assert.ok(!('storageState' in during.contexts[0]), 'never the old jar under the new generation');
+  fresh.storageState = async () => stored;
+  assert.equal(await session.persistLiveStorageState(fresh, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
+  // a roster with the apex and www.: the context meets the other host at its first navigation there, before the drop
+  const APEX = 'https://example.com/';
+  const apexFile = join(session.liveHostStateDir(APEX, { stateRoot }), 'storage-state.json');
+  const roamer = await session.newLiveContext(stubBrowser({ tier: 'chrome' }), { stateUrl: LIVE_URL, stateRoot });
+  roamer.storageState = async () => ({ cookies: [{ name: 'visitor', value: 'denied', domain: '.example.com', path: '/' }], origins: [] });
+  const roamPage = { context: () => roamer, url: () => APEX, waitForTimeout: async () => {} };
+  await session.runLiveNavigation(roamPage, APEX, async () => null, { stateRoot, paceMs: 0, maxParallel: 0 });
+  await session.dropLiveStorageState(APEX, { stateRoot });
+  assert.equal(await session.persistLiveStorageState(roamPage, APEX, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'the first save on another host is not a fresh start');
+  assert.equal(fs.existsSync(apexFile), false);
+  // an unreadable generation file: nothing is saved (one warning), until the next drop rewrites it
+  writeFileSync(join(hostDir, 'storage-generation'), 'garbage');
+  session.resetLivePacing();
+  const unread = await stderrOf(async () => {
+    assert.equal(await session.persistLiveStorageState(fresh, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false);
+  });
+  assert.deepEqual(unread, ['[live-session] WARNING: cannot save shared browser state for www.example.com: the storage-generation file is unreadable: nothing is saved until the next drop rewrites it']);
+  await session.dropLiveStorageState(LIVE_URL, { stateRoot });
+  const repaired = await session.newLiveContext(stubBrowser({ tier: 'chrome' }), { stateUrl: LIVE_URL, stateRoot });
+  repaired.storageState = async () => stored;
+  assert.equal(await session.persistLiveStorageState(repaired, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true, 'the drop rewrote the generation: a new context saves again');
   assert.equal(statSync(session.liveHostStateDir(LIVE_URL, { stateRoot })).mode & 0o777, 0o700, 'host directory is private');
 
   const browser = stubBrowser({ tier: 'chrome' });
