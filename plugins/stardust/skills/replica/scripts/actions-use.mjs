@@ -338,9 +338,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
 
   // ---- the list. Many pages show a control only when a visitor comes near it: it is made while going down the page
   const known = new Set(); // what was found already
+  // a page learns that it was scrolled when its next frame is drawn: on a busy machine, or before the first picture of a browser, that is later than any fixed wait. Where no frames come the fixed wait has to do
+  const drawn = (ms) => page.evaluate((max) => new Promise((ok) => { setTimeout(() => ok(false), max); requestAnimationFrame(() => requestAnimationFrame(() => ok(true))); }), ms);
   const list = async () => {
-    const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
-    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); await sleep(y ? 130 : 30); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
+    let frames = true; const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); [frames] = await Promise.all([frames && drawn(y ? 2000 : 8000), sleep(y ? 130 : 30)]); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
     (await act('doubles', [...got.values()].map(({ id, kind }) => ({ id, kind })))).forEach((id) => { known.add(id); got.delete(id); });
     await scrollTo(0); await sleep(120); await see(); if (quit) { quit.lost = true; return []; } return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
   };
