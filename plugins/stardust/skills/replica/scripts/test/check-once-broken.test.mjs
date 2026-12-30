@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { brokenNotes, leaveArg } from '../capture-broken.mjs';
+import { brokenNotes, leaveArg, pictureAnswers } from '../capture-broken.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 assert.equal(leaveArg([{ x: 20, yA: 100, yB: 102, w: 320, h: 240 }]), '20:100:320:240@102'); assert.equal(leaveArg(null), ''); assert.deepEqual(brokenNotes(undefined, []), []);
@@ -27,6 +27,10 @@ const pages = { // [live, ours]
   refused: [img('refused.svg'), img('fine.svg')], busy: [img('busy.svg'), img('fine.svg')], once: [img('once.svg'), img('fine.svg')],
   beside: [img('gone.svg') + img('fine.svg'), img('fine.svg') + img('red.svg')], words: [img('gone.svg').replace('</a>', '</a><p class="over">The house in May</p>'), img('fine.svg').replace('</a>', '</a><p class="over">The house in May</p>')],
 };
+{ // the answer of a picture may be told before the picture is asked for, and one that redirects has the last answer at each of its addresses
+  const on = {}; const page = { context: () => ({ newCDPSession: async () => ({ send: async () => {}, on: (k, f) => { on[k.split('.')[1]] = f; } }) }) }; const got = await pictureAnswers(page); const ask = (requestId, url) => on.requestWillBeSent({ type: 'Image', requestId, request: { url } }); const say = (requestId, statusCode) => on.responseReceivedExtraInfo({ requestId, statusCode, headers: { 'Content-Type': 'text/html' } });
+  ask(1, 'a'); say(1, 404); say(2, 410); ask(2, 'b'); ask(3, 'c'); say(3, 302); ask(3, 'd'); say(3, 404); assert.deepEqual([...got].map(([u, x]) => [u, x.status]), [['a', 404], ['b', 410], ['c', 404], ['d', 404]]);
+}
 const t = await siteFixture('check-once-broken', { slugs: Object.keys(pages), css: 'body{margin:0;font:16px/24px sans-serif;color:#222}main{padding:20px}figure{margin:0 0 20px;height:240px;position:relative}img{max-width:100%;vertical-align:top}.block{height:240px;background:#246}.over{position:absolute;left:0;top:100px;margin:0}\n',
   body: (p, side) => `<main><h1>Page ${p}</h1>${pages[p][side === 'live' ? 0 : 1]}${Array.from({ length: 12 }, (_, i) => `<p>Line ${i} of ${p}</p>`).join('')}</main>` });
 if (!t) process.exit(0);
