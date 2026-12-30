@@ -204,6 +204,8 @@ export function installActions() {
   };
 
   const S = { ids: new WeakMap(), els: [], ignore: new Set(), held: new Set() };
+  // a part of the page that plays by itself, a demo that starts again and again (plays): its element → the words seen in it while nobody touched the page
+  const stages = new Map(); const stageOf = (n) => { if (stages.size) for (let p = n.nodeType === 1 ? n : n.parentElement; p; p = up(p)) if (stages.has(p)) return p; return null; };
   const id = (e) => { if (!S.ids.has(e)) { S.ids.set(e, S.els.length); S.els.push(e); } return S.ids.get(e); };
 
   /**
@@ -227,7 +229,7 @@ export function installActions() {
     const a = link(e); const of = k === 'text' ? drawn(e) : null; // a picture's alternative text can hold all the words of a drawing
     return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
   };
-  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { m[r.id] = r; if (pinOf(e)) S.held.add(e); } } return m; };
+  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { if (stageOf(e)) r.s = 1; m[r.id] = r; if (pinOf(e)) S.held.add(e); } } return m; };
   /** Of what was seen before: what now stands outside the window with the box that is fixed to it, { its id: the id of that box }. */
   S.out = () => { fresh(); const m = {}; S.held.forEach((e) => { if (!e.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return; const b = e.getBoundingClientRect(); if (b.width < 2 || (b.bottom > 1.5 && b.top < innerHeight - 1.5)) return; const p = pinOf(e); if (p && !shown(e)) m[id(e)] = id(p); }); return m; };
   S.pin = (i) => { const e = S.els[i]; if (!e?.isConnected) return null; fresh(); const p = pinOf(e); return p ? id(p) : null; };
@@ -379,10 +381,11 @@ export function installActions() {
   /** The control after it was used: where it is now and what it says of itself. */
   S.after = (i) => { const e = S.els[i]; if (!e) return null; const b = e.getBoundingClientRect(); return { y: Math.round(b.top + scrollY + b.height / 2), shows: b.width > 0, open: e.getAttribute('aria-expanded') === 'true' }; };
 
-  // ---- calm: nothing was changed for a moment, no animation with an end is running and every box stands where it stood. Open shadow roots count:
+  // ---- calm: nothing was changed for a moment, no animation with an end is running and every box stands where it stood, in FRAMES drawn pictures at least: a busy
+  // machine draws none for a while, and a strip on its way then seems to stand. Open shadow roots count:
   // neither the document's own list of animations nor an observer on it reaches into one. What never rests is left out
   let last = performance.now(); const busy = new Map(); const seen = new WeakSet();
-  let changed = 0; let touched = 0; const observer = new MutationObserver((l) => { for (const m of l) { if (m.type === 'childList') changed += 1; if (S.ignore.has(m.target)) continue; busy.set(m.target, (busy.get(m.target) || 0) + 1); touched += 1; last = performance.now(); } });
+  let changed = 0; let touched = 0; const observer = new MutationObserver((l) => { for (const m of l) { if (m.type === 'childList') changed += 1; if (S.ignore.has(m.target) || stageOf(m.target)) continue; busy.set(m.target, (busy.get(m.target) || 0) + 1); touched += 1; last = performance.now(); } });
   let trees = []; let known = -1; // the walk through the document is made after a change only, and once more at the end
   const roots = () => { // the document and every open shadow root of now; one that is new was only just filled
     known = changed; const out = []; const add = (root) => {
@@ -407,21 +410,58 @@ export function installActions() {
   let stood = null;
   S.watch = (step) => { // 'begin', then 'look' as often as wanted, then 'end'
     if (step === 'begin') { busy.clear(); stood = boxes(all(), true); return; } if (stood) moving(stood, boxes(stood.keys(), true)).forEach(drift); if (step === 'look') return; for (const [e, n] of busy) if (n > 1) S.ignore.add(e); stood = null; };
-  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); }); const FRAMES = 4; const nextFrame = window.requestAnimationFrame.bind(window); let blind = document.hidden; let lastDraw = -1e4; // blind: a page behind another one draws nothing, or one picture now and then, whatever it says of itself; two in a row, and it draws again
   const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
   const fresher = () => { const n = trees.length; roots(); return trees.length > n; }; // a shadow root can be given to an element without any change
-  S.calm = async (max = 1800, hold = 100, more = 2000) => { // more: ms on top while the page still scrolls
-    const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; const swings = new Set(moving(left, was)); const done = (rests) => { left = was; swung = swings; return rests; }; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
+  S.calm = async (max = 1800, hold = 100, more = 2000, marks = true) => { // more: ms on top while the page still scrolls; marks: what still moves at the end is taken for a move without an end
+    const t = performance.now(); let y = scrollY; let rolled = -1e4; let was = boxes(); let of = touched; let moved = []; let shifted = -1e4; const swings = new Set(moving(left, was)); let frames = 0; let ticks = true; let drew = t; const tick = () => { frames += 1; drew = performance.now(); if (drew - lastDraw < 250) blind = false; lastDraw = drew; if (ticks) nextFrame(tick); }; nextFrame(tick); let since = 0; let from = 0; // from = the frame in which something last changed
+    const done = (rests) => { left = was; swung = swings; ticks = false; return rests; }; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
     while (performance.now() - t < max + (performance.now() - rolled < 200 ? more : 0)) {
       if (known !== changed) roots(); const at = boxes(was.keys()); moved = moving(was, at); if (moved.length) { moved.forEach((e) => swings.add(e)); shifted = performance.now(); at.forEach((b, e) => was.set(e, b)); }
-      const moves = trees.flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
+      const moves = trees.flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target) && !(a.effect.target && stageOf(a.effect.target)));
       if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = trees.some((r) => [...(r.images || r.querySelectorAll('img'))].some(loading)) && performance.now() - t < max - 60;
-      if (!moves && !rolls && !pictures && performance.now() - Math.max(last, shifted) > hold) {
+      const latest = Math.max(last, shifted); if (latest !== since) { since = latest; from = frames; } if (performance.now() - drew > 1000) blind = true; const seen = blind || frames - from >= FRAMES;
+      if (!moves && !rolls && !pictures && seen && performance.now() - latest > hold) {
         if (of === touched && !fresher()) return done(true); of = touched; boxes().forEach((b, e) => { if (!was.has(e)) was.set(e, b); }); // what came meanwhile is watched for one more moment
       }
       await wait(30);
     }
-    moved.forEach(drift); return done(false);
+    if (marks) moved.forEach(drift); return done(false);
   };
+  /**
+   * Nobody touches the page: which parts of it play by themselves, and what do they say? Looked at until nothing new has come for `quiet` ms (another number in the same words is nothing new), `most` ms at most, and 4 s where nothing changes.
+   * What came, went or got other words lies in groups, by its place (what only moves is `drifts`' own); a group plays when it changed at three moments or more, and still did towards the end: what loads, comes into view or counts up once does
+   * not. Its element is the smallest one around all of the group, unless that is most of the page: then each changed thing has its own. → the parts found now: { x, y, w, h, words: [{ k, t }] }
+   */
+  S.plays = async (most, quiet) => {
+    const hits = new Map(); const over = new Map(); const line = (i) => { if (over.has(i)) return; const l = []; for (let p = S.els[i]; p; p = up(p)) l.push(p); over.set(i, l); }; // those around it, while it is there
+    const begin = performance.now(); let was = S.rows(); Object.values(was).forEach((r) => line(r.id)); const said = new Set(); let fresh = begin; let last = begin;
+    const hit = (r, o = r) => {
+      last = performance.now(); const h = hits.get(r.id) || { at: new Set(), words: new Map(), box: [r.x, r.y, r.x + r.w, r.y + r.h] }; hits.set(r.id, h); h.at.add(Math.round((last - begin) / 150));
+      for (const q of [r, o]) { const key = `${q.k} ${q.t}`; h.words.set(key, { k: q.k, t: q.t }); const one = key.replace(/\d+/g, '#'); if (!said.has(one)) { said.add(one); fresh = last; } h.box = [Math.min(h.box[0], q.x), Math.min(h.box[1], q.y), Math.max(h.box[2], q.x + q.w), Math.max(h.box[3], q.y + q.h)]; }
+    };
+    while (performance.now() - begin < most && performance.now() - fresh < (hits.size ? quiet : 4000)) {
+      await wait(150); const now = S.rows();
+      for (const r of Object.values(now)) { line(r.id); const o = was[r.id]; if (r.s) continue; if (!o) hit(r); else if (o.t !== r.t) hit(r, o); }
+      for (const o of Object.values(was)) if (!o.s && !now[o.id]) hit(o);
+      was = now;
+    }
+    const took = performance.now() - begin; let groups = [...hits].map(([i, h]) => ({ ids: [i], ...h }));
+    for (let i = 0; i < groups.length; i += 1) for (let j = i + 1; j < groups.length; j += 1) { // those that touch are one, 24 px apart at most
+      const [p, q] = [groups[i], groups[j]]; if (p.box[0] - 24 > q.box[2] || q.box[0] - 24 > p.box[2] || p.box[1] - 24 > q.box[3] || q.box[1] - 24 > p.box[3]) continue;
+      groups[i] = { ids: [...p.ids, ...q.ids], at: new Set([...p.at, ...q.at]), words: new Map([...p.words, ...q.words]), box: [0, 1, 2, 3].map((n) => Math[n < 2 ? 'min' : 'max'](p.box[n], q.box[n])) }; groups.splice(j, 1); i = -1; break;
+    }
+    groups = groups.filter((g) => g.at.size >= 3 && Math.max(...g.at) * 150 > took / 2); const out = []; const area = (b) => Math.max(1, b[2] - b[0]) * Math.max(1, b[3] - b[1]);
+    for (const g of groups) {
+      const lines = g.ids.map((i) => over.get(Number(i)).filter((e) => e.isConnected)).filter((l) => l.length); if (!lines.length) continue;
+      const one = lines[0].find((e) => lines.every((l) => l.includes(e))); const b = one && one.getBoundingClientRect();
+      const own = one && !/^(html|body|main)$/i.test(one.localName) && b.width * b.height <= 4 * area(g.box) ? [one] : [...new Set(lines.map((l) => l[0]))];
+      const words = [...g.words.values()]; own.forEach((e) => { stages.set(e, new Set([...(stages.get(e) || []), ...[...g.words.keys()].map((k) => k.replace(/\d+/g, '#'))])); drift(e); });
+      out.push({ x: Math.round(g.box[0]), y: Math.round(g.box[1]), w: Math.round(g.box[2] - g.box[0]), h: Math.round(g.box[3] - g.box[1]), words });
+    }
+    return out;
+  };
+  /** Which of these stand in such a part? For one of them: the words seen there, or null. */
+  S.staged = (ids) => ids.filter((i) => S.els[i] && stageOf(S.els[i])); S.says = (i) => { const p = S.els[i] && stageOf(S.els[i]); return p ? [...stages.get(p)] : null; };
   Object.defineProperty(window, '__sdAct', { value: S });
 }

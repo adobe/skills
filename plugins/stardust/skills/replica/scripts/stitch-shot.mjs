@@ -145,7 +145,8 @@
  *     armed while such a callback runs, or the same callback code with the same delay as one that already fired on
  *     this document (a carousel that re-arms from a transition-end handler; another callback with that delay still
  *     fires; the same code armed twice with one delay, and bound functions, which share one source text, read as a
- *     chain). A chain is not known before its first tick, so a
+ *     chain). Not held: a timeout that is only ever started inside a press (a message that goes after some seconds, by one
+ *     function for all of them). A chain is not known before its first tick, so a
  *     timeout-driven carousel has advanced once then, an interval-driven one stands on its first slide;
  *   - so on a live page, when everything is written, each chain that was caught is run once by hand, with the network shut
  *     (turnsByHand). What moves nothing is a service that asks again, and the capture stands as it was made. Where something
@@ -516,6 +517,9 @@ export function installTimerHold(win, min, first = []) {
   const ms = (d) => { const n = Number(d); return Number.isFinite(n) ? n : 0; };
   const fired = new Set(); // delay + callback source of the long timeouts that ran on this document
   const source = (cb) => Function.prototype.toString.call(cb); const sig = (cb, d) => `${d}|${source(cb)}`;
+  // a message that goes after some seconds: its timeout starts inside a press, every time. It is no chain, and it is not held when one function takes away several of them.
+  // One that was started outside a press as well (`alone`) is a slideshow's, which a press only starts anew
+  const alone = new Set(); const pressed = () => { const e = win.event; return !!e && e.isTrusted === true && /^(click|(key|mouse|pointer)(down|up)|touch(start|end))$/.test(e.type); };
   let running = 0; let runs = null; // > 0 while the callback of a long timeout runs; runs = that callback and its delay
   // what turnsByHand runs: the chains whose first link has run, each once, with its latest callback. first = how many were held from the start.
   const again = new Map(); Object.defineProperty(state, 'again', { value: again }); if (first.length) state.first = 0;
@@ -543,7 +547,8 @@ export function installTimerHold(win, min, first = []) {
     if (d < min && first.length && typeof cb === 'function') { const n = (shorts.get(sig(cb, d)) || 0) + 1; shorts.set(sig(cb, d), n); if (n === LOOP) state.other += 1; }
     if (d < min || typeof cb !== 'function') return nativeTimeout.call(win, cb, delay, ...args);
     if (first.includes(d)) return hold('first', d);
-    const link = fired.has(sig(cb, d)) ? d : running > 0 && runs && source(runs.cb) === source(cb) ? runs.d : null;
+    const own = running === 0 && pressed(); if (!own) alone.add(sig(cb, d));
+    const link = own && !alone.has(sig(cb, d)) ? null : fired.has(sig(cb, d)) ? d : running > 0 && runs && source(runs.cb) === source(cb) ? runs.d : null;
     if (link !== null) again.set(sig(cb, link), { d: link, run: () => { running += 1; const was = runs; runs = { cb, d: link }; try { cb.apply(win, args); } finally { running -= 1; runs = was; } } });
     if (running > 0 || link !== null) return hold('chains', d);
     return nativeTimeout.call(win, function longTimeout(...a) {

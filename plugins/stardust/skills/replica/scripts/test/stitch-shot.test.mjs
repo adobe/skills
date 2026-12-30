@@ -740,6 +740,12 @@ await check('installTimerHold: a self-re-arming setTimeout carousel advances ONC
   arm(); a.advance(60000);
   assert.equal(slide, 1); assert.equal(state.chains, 1);
 });
+await check('installTimerHold: a timeout started only ever inside a press runs each time, so a message goes; a slideshow that a press starts anew stays held, and so does what no person pressed', () => {
+  const { win, advance } = clockWindow(); const state = installTimerHold(win, 2000); let gone = 0; let slide = 0; const tell = () => win.setTimeout(() => { gone += 1; }, 2500); const turn = () => win.setTimeout(() => { slide += 1; turn(); }, 5000);
+  const during = (event, fn) => { win.event = event; try { fn(); } finally { win.event = undefined; } }; const click = { type: 'click', isTrusted: true }; turn(); advance(6000); assert.equal(slide, 1);
+  for (let i = 0; i < 3; i += 1) { during(click, () => { tell(); turn(); }); advance(6000); } assert.deepEqual([gone, slide], [3, 1]); assert.ok(state.chains > 0);
+  during({ type: 'mouseleave', isTrusted: true }, tell); advance(6000); assert.equal(gone, 3, 'not a press'); during({ type: 'click', isTrusted: false }, () => win.setTimeout(() => { gone += 10; }, 2500)); advance(6000); during(click, () => win.setTimeout(() => { gone += 10; }, 2500)); advance(6000); assert.equal(gone, 13, 'a click by a script is none: the same code is held from then on');
+});
 await check('installTimerHold: with the delays of known turns every timeout of that delay is held from the first one on, the others run once as before; what else moves is counted: a frame loop, short timers, not two single frames', () => {
   let a = clockWindow(); let state = installTimerHold(a.win, 2000, [5000]); let slide = 0; let late = 0;
   a.win.setTimeout(() => { slide += 1; }, 5000); a.win.setTimeout(() => { late += 1; }, 3000); a.advance(60000);

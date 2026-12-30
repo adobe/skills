@@ -14,23 +14,23 @@ import { armScript, inFrames, installActions, lockChanges, markStart, startNow, 
 import { noteUnder } from './opened-words.mjs';
 import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 12; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
-const EMPTY_MS = 5000; const FORMS = ['field', 'choice', 'send']; const CHOICES = 8; // how many entries of one list outside a form are used; the others are listed
+const STUDY_MS = 20000; const STUDIES = 3; const EMPTY_MS = 5000; const ENDS_MS = 5000; const FORMS = ['field', 'choice', 'send']; const CHOICES = 8; // how many entries of one list outside a form are used; the others are listed
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const near = (a, b, d = 3) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
 const most = (list) => { const n = new Map(); list.forEach((v) => n.set(v, (n.get(v) || 0) + 1)); return ([...n].sort((p, q) => q[1] - p[1])[0] || [0])[0]; };
 
-/** What is different between two looks at a page. Rows that move by themselves (`restless`) say nothing. Pure. */
-export function changes(a, b, restless = new Set()) {
-  const free = (id) => !restless.has(Number(id)); const scroll = b.state.scroll - a.state.scroll;
+/** What is different between two looks at a page. Rows that move by themselves (`restless`) say nothing, nor do those `plays(row)` is true for. Pure. */
+export function changes(a, b, restless = new Set(), plays = () => false) {
+  const free = (r) => !restless.has(Number(r.id)) && !plays(r); const scroll = b.state.scroll - a.state.scroll;
   const twin = (r, rows) => Object.values(rows).some((o) => o.t === r.t && o.k === r.k && near(o, r)); // rebuilt, and looks the same
   // a header that goes and comes with the scroll: that is the scroll, not the press. Not the box the pressed control stands in (`a.pin`): it was closed, and the page got shorter
   const rolled = (r, y) => Math.abs(scroll) > 2 && (y.out || {})[r.id] !== undefined && y.out[r.id] !== a.pin;
-  const only = (x, y) => Object.values(x.rows).filter((r) => free(r.id) && !rolled(r, y) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
-  const moved = Object.values(b.rows).filter((r) => free(r.id) && a.rows[r.id] && a.rows[r.id].t === r.t).map((r) => ({ id: r.id, dx: r.x - a.rows[r.id].x, dy: r.y - a.rows[r.id].y }))
+  const only = (x, y) => Object.values(x.rows).filter((r) => free(r) && !rolled(r, y) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
+  const moved = Object.values(b.rows).filter((r) => free(r) && a.rows[r.id] && a.rows[r.id].t === r.t).map((r) => ({ id: r.id, dx: r.x - a.rows[r.id].x, dy: r.y - a.rows[r.id].y }))
     .filter((m) => Math.abs(m.dx) > 2 || (Math.abs(m.dy) > 2 && Math.abs(m.dy - scroll) > 2)); // what is fixed to the window goes with the scroll
   const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const now = new Set(b.state.media.map((m) => m.id)); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
   // a player the action has made plays too; not one that was playing before and was only made anew
@@ -77,11 +77,13 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
 export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
-  const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; let reopened = 0; const spare = () => Math.min(away, limitMs / 4) + Math.min(reopened, limitMs / 2); const left = () => (quit ? 0 : (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + spare() - (Date.now() - start)); const mouse = width >= MOUSE_FROM;
+  // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
+  // awaited: ms for what a press had started and what had not ended yet, up to half of the time: from there on nothing is waited for any more
+  const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; let reopened = 0; let awaited = 0; let studied = 0; const spare = () => Math.min(away, limitMs / 4) + Math.min(reopened, limitMs / 2) + Math.min(awaited, limitMs / 2) + studied; const left = () => (quit ? 0 : (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + spare() - (Date.now() - start)); const mouse = width >= MOUSE_FROM;
   // quit: the page was left all the same, by a script (a button that changes the address and the page): { after: the control that did it, to, lost: a panel was not looked into }.
   // From then on this load presses and points at nothing: what stands there is another page. clicks = what was pressed, in turn: { way, href }
   let quit = null; const clicks = []; const from = page.url(); const pathOf = (a) => new URL(a, from).pathname; const wayOf = (path, c) => [...path, c].map(nameOf).join(' › ') || `(${c.kind} at ${c.x}, ${c.y})`; const ways = new Map();
-  const point = async (...a) => { if (!quit) await page.mouse.move(...a); }; const click = async (at, who) => { if (quit) return; clicks.push(who); touched = [who.way, 'pressed']; await page.mouse.click(...at); };
+  const point = async (...a) => { if (!quit) await page.mouse.move(...a); }; const click = async (at, who) => { if (quit) return; clicks.push(who); touched = [who.way, 'pressed']; wanted.clear(); came = 0; pressed = Date.now(); await page.mouse.click(...at); };
   // every change of the address, also one that is taken back: { ms, to, after: the control before it, how: pressed, pointed at or closing }. A fact, no verdict
   const addresses = []; let touched = [null, null]; let last = from; page.on('framenavigated', (f) => { if (f !== page.mainFrame() || f.url() === last) return; last = f.url(); const u = new URL(last); if (addresses.length < 60) addresses.push({ ms: Date.now() - start, to: (u.pathname + u.search + u.hash).slice(0, 200), after: touched[0], how: touched[1] }); });
   const picture = async (c, name) => { c.did.picture = await shot(name); await noteUnder(page, c.did); };
@@ -93,6 +95,10 @@ export async function useActions(page, { width, shot = async () => null, earlier
   page.context().on('page', (p) => { if (p !== page) { popup = p.url(); p.close().catch(() => {}); } });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   const open = new Set(); page.on('request', (q) => { if (/^(image|fetch|xhr)$/.test(q.resourceType())) open.add(q); }); for (const end of ['requestfinished', 'requestfailed']) page.on(end, (q) => open.delete(q)); let emptied = 0;
+  // one rule for all that takes its time: what a press did is looked at when what it started has ended. What it asked for has come, a script too, for many pages load a list or a window only
+  // when it is wanted; what it set moving stands still; what shows itself for a moment is gone before the next control is used. One upper end for all of it, ENDS_MS after the press
+  // wanted: what the last press asked for and has not got yet. came: when the last of it was here. endless: what had not come at the upper end, it is not waited for again
+  const wanted = new Set(); const endless = new Set(); let came = 0; let pressed = 0; const askedOf = (q) => q.url().split(/[?#]/)[0]; page.on('request', (q) => { if (/^(script|stylesheet|fetch|xhr)$/.test(q.resourceType()) && !q.serviceWorker() && q.frame() === main && !endless.has(askedOf(q))) wanted.add(q); }); for (const end of ['requestfinished', 'requestfailed']) page.on(end, (q) => { if (wanted.delete(q)) came = Date.now(); });
   await page.evaluate(withAnswers(installActions));
 
   // ---- looking
@@ -100,9 +106,20 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const s = await page.evaluate(() => ({ rows: window.__sdAct.rows(), out: window.__sdAct.out(), state: window.__sdAct.state() }));
     if (s.state.left && !quit) quit = { by: clicks.findLast((c) => c.href && pathOf(c.href) === pathOf(s.state.path)) || clicks.at(-1) || { way: 'the page itself' }, to: s.state.path }; return s; // it can come seconds later: the one whose address it is
   };
-  const still = async (max = 1800) => { await act('calm', max); return see(); };
+  let looked = 0; let rests = true; const still = async (max = 1800, marks = true) => { looked = Date.now(); rests = await act('calm', max, 100, 2000, marks); return see(); };
+  const until = () => Math.min(pressed + ENDS_MS, Date.now() + limitMs / 2 - awaited); const runsOn = () => wanted.size > 0 || came > looked - 600 || !rests;
+  /** What changed since a, once what the press started has ended; d = what the first look saw. */
+  const ended = async (a, d) => {
+    if (!runsOn() || quit) return d; const from = Date.now(); const end = until(); let now = d;
+    do { while (wanted.size && Date.now() < end) await sleep(100); now = changes(a, await still(Math.max(100, end - Date.now()), true), restless); } while (runsOn() && Date.now() < end && !quit);
+    wanted.forEach((q) => endless.add(askedOf(q))); awaited += Date.now() - from; return now;
+  };
   const park = () => point(Math.round(width / 2), 896);
   const restless = new Set(); let moving = []; // what moves without anybody touching the page: the rows, and their names
+  // parts that play by themselves, a demo that starts again and again: what changes in one of them while something else is used is not credited to that. `said` = for a control that stands in such a
+  // part itself, the words that came there without it: others it did bring
+  const parts = []; let said = null; const plays = (r) => !!r.s && !(said && !said.has(`${r.k} ${r.t}`.replace(/\d+/g, '#'))); const diff = (a, b) => changes(a, b, restless, plays);
+  const study = async () => { const from = Date.now(); for (const { words, ...p } of await act('plays', STUDY_MS, 7000)) { parts.push(p); words.forEach((w) => { if (!moving.some((o) => o.k === w.k && o.t === w.t)) moving.push(w); }); } studied += Date.now() - from; };
   // `pressed`: after a press. What stood still before it was set going by it, and is no part of what never rests: → started, their rows
   const watch = async (ms = 900, pressed = false) => {
     await act('watch', 'begin'); const a = await see(); await sleep(0.4 * ms); await act('watch', 'look'); const mid = await see(); await sleep(0.6 * ms); await act('watch', 'end'); const b = await see();
@@ -121,11 +138,17 @@ export async function useActions(page, { width, shot = async () => null, earlier
    */
   const leave = async (c, a, d, p, way) => {
     if (!await act('strays', c.id, p, d.appeared.map((r) => r.id))) return {}; if (held.has(way)) return { mouse: 'on' };
-    await point(-10, 450); await sleep(400); /* some panels go a moment after it */ const free = changes(a, await still(), restless); if (stillShows(d, free)) return { d: free, mouse: 'away' };
-    await point(...p, { steps: 3 }); await sleep(120); let again = changes(a, await still(), restless);
-    if (!stillShows(d, again)) { await click(p, { way, href: c.href, id: c.id }); await sleep(60); again = changes(a, await still(), restless); }
+    await point(-10, 450); await sleep(400); /* some panels go a moment after it */ const free = diff(a, await still()); if (stillShows(d, free)) return { d: free, mouse: 'away' };
+    await point(...p, { steps: 3 }); await sleep(120); let again = diff(a, await still());
+    if (!stillShows(d, again)) { await click(p, { way, href: c.href, id: c.id }); await sleep(60); again = diff(a, await still()); }
     return { d: stillShows(d, again) ? again : d, mouse: 'on' };
   };
+  /**
+   * Did something change while nothing was used, that coming here does not explain? `x` = the page after the control before this one was closed or had done nothing. What stands near the window now or stood
+   * near it then may have come with the scroll, and so may what is fixed to it: they say nothing. It is a hint only, whether a part plays by itself is then watched (study).
+   * `clean` = no press so far left anything behind: what plays after one that did may have been set going by it, and is never taken for a part that plays by itself
+   */
+  let idle = null; let clean = true; let studies = 0; const elsewhere = (x, y) => { const c = diff(x, y); const by = Math.abs(c.scroll) > 2; const far = (r) => !by || [x, y].every((o) => r.y + r.h < o.state.scroll - 500 || r.y > o.state.scroll + 1400); return [...c.appeared, ...c.gone].some((r) => r.k === 'text' && far(r)); };
   /** The address is another page's: does that page come, or is it a panel with an address of its own? */
   const comes = async () => { for (let i = 0; i < 5 && !quit; i += 1) { await sleep(400); await see(); } };
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
@@ -137,35 +160,43 @@ export async function useActions(page, { width, shot = async () => null, earlier
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
-    await sleep(40); const a = await still(900); a.pin = await act('pin', c.id); await act('mark'); nav = null; popup = null; if (quit) return null; touched = [who.way, 'pointed at']; await point(...p, { steps: 3 });
+    await sleep(40); let a = await still(900); a.pin = await act('pin', c.id); if (first && idle && studies < STUDIES && !quit && elsewhere(idle, a)) { studies += 1; await study(); a = Object.assign(await still(900), { pin: a.pin }); } idle = null;
+    const its = parts.length ? await act('says', c.id) : null; said = its && new Set(its); await act('mark'); nav = null; popup = null; if (quit) return null; touched = [who.way, 'pointed at']; await point(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
-      await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
+      await sleep(first ? 260 : 120); const d = diff(a, await still(1500)); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
       if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) { who.hover = true; return { by: 'hover', d }; }
     }
     if (who.barred) { c.lies = true; c.barred = true; return null; }
-    p = await act('point', c.id) || p; await click(p, who); await sleep(60); const link = await page.evaluate(() => window.__sdActions?.stopped?.()); if (link && !link.its && !nav) nav = link.to; let d = changes(a, await still(), restless); let by = 'press';
+    p = await act('point', c.id) || p; await click(p, who); await sleep(60); const link = await page.evaluate(() => window.__sdActions?.stopped?.()); if (link && !link.its && !nav) nav = link.to; let d = diff(a, await still(1800, false)); let by = 'press';
     for (let i = 0; i < 3 && nothing(d) && !nav && !popup; i += 1) { // some answer only after a second
-      await sleep(500); d = changes(a, await see(), restless); if (!nothing(d)) { by = 'press, late'; d = changes(a, await still(), restless); }
+      await sleep(500); d = diff(a, await see()); if (!nothing(d)) { by = 'press, late'; d = diff(a, await still()); }
     }
+    // going: it still moved at the first look, or does at the upper end. What swings stands still for a moment where it turns, which can be just where it stood before
+    let going = !rests; if (!nav && !popup) { const none = nothing(d); d = await ended(a, d); going ||= !rests; if (none && !nothing(d)) by = 'press, late'; }
     // a film that starts by itself starts when enough of it has come
     const film = async () => (await act('state')).media.some((m) => m.waits && !a.state.media.some((o) => o.id === m.id && o.waits));
-    for (let i = 0; i < 6 && await film(); i += 1) { await sleep(500); if (!await film()) d = changes(a, await still(), restless); }
+    for (let i = 0; i < 6 && await film(); i += 1) { await sleep(500); if (!await film()) d = diff(a, await still()); }
     // an arrow that took a picture away and brought none: is that all, or is the next one on its way? `settled` = it had its time, and nothing is asked for any more
     let settled = false; if (d.gone.length && !d.appeared.length && !nav && !popup && isArrow(c)) {
       emptied += 1; const from = Date.now(); const least = emptied > 3 ? 300 : 1500; // three such arrows had it in full: the others are asked whether something is still to come
-      while (Date.now() - from < EMPTY_MS && !d.appeared.length && !settled) { await sleep(250); const late = open.size > 0; d = changes(a, await see(), restless); settled = !late && Date.now() - from >= least; }
-      if (d.appeared.length) { d = changes(a, await still(), restless); settled = false; }
+      while (Date.now() - from < EMPTY_MS && !d.appeared.length && !settled) { await sleep(250); const late = open.size > 0; d = diff(a, await see()); settled = !late && Date.now() - from >= least; }
+      if (d.appeared.length) { d = diff(a, await still()); settled = false; }
     }
     // only places changed: watched once more here, for what moves only while it is in view was at rest when the page was watched from its top. What the press set going ends first,
     // or it does not: then that is what the press does (`runs`), and where it stands now says nothing
-    let runs = false; if (d.moved.length && !d.appeared.length && !d.gone.length && !nav && !popup) { await act('calm', 3000); const b = await watch(900, true); d = changes(a, b, restless); runs = b.started.length > 0; if (runs) d.moved = d.moved.filter((m) => !b.started.includes(m.id)); }
+    let runs = false; if ((d.moved.length || going) && !d.appeared.length && !d.gone.length && !nav && !popup) { await act('calm', 3000); const b = await watch(900, true); d = diff(a, b); runs = b.started.length > 0; if (runs) d.moved = d.moved.filter((m) => !b.started.includes(m.id)); }
     if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes();
     if (quit) return onOther() ? null : { by, d: { appeared: [], gone: [], moved: [], scroll: 0, stands: a.state.scroll, media: [], path: quit.to } }; // what stands there now is not what it shows, it is where it leads
     const asks = !!link && !link.its && nothing(d) && !popup; // a link that opens something here can ask as well whether its click was stopped: pressed once more at the very end, unstopped
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
-    const unclear = nothing(d) && !runs && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
+    // (of a part that plays by itself: only what stands in the window, for a visitor sees no more)
+    // `apart`: such a part plays in the window. What it shows says nothing, neither when it changed nor when both looks met the same words of its round
+    let unclear = []; let apart = false; if (nothing(d) && !runs && !nav && !popup && (restless.size || parts.length)) {
+      const b = await see(); const near = [a, b].flatMap((o) => Object.values(o.rows).filter((r) => r.s && r.y < b.state.scroll + 900 && r.y + r.h > b.state.scroll)); apart = near.length > 0;
+      unclear = movers(a, b, new Set([...restless, ...near.map((r) => r.id)])); if (apart && !unclear.length) unclear = near.filter((r) => r.t).slice(0, 3).map(({ k, t }) => ({ k, t }));
+    }
     let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
-    const stopped = [...new Set(waitedFor(lock.requests.slice(since)).map(requestOf))].slice(0, 6); return { by, d, unclear, settled, runs, asks, ...(stopped.length ? { stopped } : {}), ...left };
+    const stopped = [...new Set(waitedFor(lock.requests.slice(since)).map(requestOf))].slice(0, 6); return { by, d, unclear, apart, settled, runs, asks, ...(stopped.length ? { stopped } : {}), ...left };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -174,17 +205,24 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   /**
    * Back to how the page was: Escape and the mouse away, else pressed again, else its own Close or Cancel. A link to another page is never pressed for that: a menu's word that opens when it is
-   * pointed at leads away when it is pressed. There a press in an empty place is the last try. → did it close? 'press' = only by pressing it again; 'link' = no, and it is such a link
+   * pointed at leads away when it is pressed. There a press in an empty place is the last try. → did it close? 'press' = only by pressing it again; 'link' = no, and it is such a link.
+   * atOnce: it stood until then and was gone within half a second of what closed it: closed by that, and not gone by itself in the meantime
    */
+  let atOnce = false; let stood = true; const shuts = async (d, ms = 0) => { const from = Date.now(); let gone = false; const look = async () => { while (!gone && !quit && Date.now() - from < 500) { gone = isRest(await see(), d); if (!gone) await sleep(80); } }; let [s] = await Promise.all([still(1500), look()]); let shut = isRest(s, d);
+    // nothing moves while a menu waits before it goes: what the mouse opened, or what is not pressed again, is looked at until that time (`ms`) is over
+    while (!shut && !quit && Date.now() - from < ms) { await sleep(100); s = await still(300); shut = isRest(s, d); } atOnce = shut && (gone || ms > 0) && stood; stood = !shut; return [s, shut]; };
   const back = async (id, d) => {
-    if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing'];
-    // nothing moves while a menu waits before it goes: what the mouse opened, or what is not pressed again, is looked at until that time is over
-    const gone = async (ms) => { const from = Date.now(); s = await still(1500); while (!isRest(s, d) && !quit && Date.now() - from < ms) { await sleep(100); s = await still(300); } return isRest(s, d); };
-    let s; await page.keyboard.press('Escape').catch(() => {}); await park(); if (await gone(link || who.hover ? SHUT_MS : 0)) return true;
-    const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); s = await still(1500); if (isRest(s, d)) return 'press'; }
-    for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); s = await still(1500); if (isRest(s, d)) return true; }
-    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); if (await gone(300)) return true; } }
+    if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing']; atOnce = false; stood = !isRest(await see(), d); let s; let shut;
+    await page.keyboard.press('Escape').catch(() => {}); await park(); [s, shut] = await shuts(d, link || who.hover ? SHUT_MS : 0); if (shut) return true;
+    const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); [s, shut] = await shuts(d); if (shut) return 'press'; }
+    for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); [s, shut] = await shuts(d); if (shut) return true; }
+    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); [s, shut] = await shuts(d, 300); if (shut) return true; } }
     rest = s; return link && 'link';
+  };
+  /** It did not close: is it a message that goes by itself? Else it was a matter of the machine's speed whether it still stood, and moved what is below it, while the next control was used. Not asked any more once two have stayed. */
+  let kept = 0; const goes = async (d) => {
+    if (kept >= 2 || quit) return false; const from = Date.now(); const end = until(); let gone = false;
+    while (!gone && Date.now() < end) { await sleep(250); gone = isRest(await see(), d); } if (gone) rest = await still(900); else kept += 1; awaited += Date.now() - from; return gone;
   };
   /** Something lies over the page: Escape, else its own close button. */
   const uncover = async () => {
@@ -199,14 +237,14 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const levelUp = async (path) => {
     const names = path.map((p) => nameOf(p).toLowerCase()); const say = (c) => nameOf(c).toLowerCase(); const above = names[names.length - 1];
     const ways = (await controls()).filter((c) => !c.foreign && !barred(c) && !FORMS.includes(c.kind) && c.id !== path[0].id && (BACK.test(say(c)) || names.includes(say(c)))).sort((p, q) => (say(q) === above) - (say(p) === above) || p.y - q.y);
-    for (const c of ways.slice(0, 4)) { const p = await act('point', c.id); if (!p) continue; const a = await see(); await click(p, { way: wayOf(path, c), href: c.href }); if (!nothing(changes(a, await still(1500), restless))) return true; }
+    for (const c of ways.slice(0, 4)) { const p = await act('point', c.id); if (!p) continue; const a = await see(); await click(p, { way: wayOf(path, c), href: c.href }); if (!nothing(diff(a, await still(1500)))) return true; }
     return false;
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [], settled = false, runs = false, stopped = null, mouse: at = null }) => { const d = seenThere(all); return {
-    by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(stopped ? { stopped } : {}), ...(at ? { mouse: at } : {}),
+  const result = ({ by, d: all, unclear = [], apart = false, settled = false, runs = false, stopped = null, mouse: at = null }) => { const d = seenThere(all); return {
+    by, appeared: d.appeared.map(({ id, s, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(parts.length ? { x: g.x, y: g.y } : {}), ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12), ...(apart ? { apart } : {}) } : {}), ...(settled ? { settled } : {}), ...(stopped ? { stopped } : {}), ...(at ? { mouse: at } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
@@ -252,7 +290,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
         const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, path).catch(() => null) : null;
       }
       if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; return; }
-      used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
+      used += 1; c.did = result(r); note(c, path, r, () => useIn(c)); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) return;
       c.n = out.indexOf(c) + 1; await picture(c, `${path.map((p) => p.n).join('-')}-${c.n}`);
       if (depth < 3 && !closes.has(c) && r.d.appeared.length > 1) c.inside = await explore([...path, { ...c, d: r.d }], r.d.appeared.map((x) => x.id), depth + 1);
@@ -266,6 +304,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
     }
     return out;
   };
+  // each use, with what it showed and how many parts were known to play by then: one that was credited with what such a part did is used once more (parted)
+  const uses = []; const note = (c, path, r, use) => { uses.push({ c, path, use, known: parts.length, ids: [...r.d.appeared, ...r.d.gone].map((x) => x.id) }); };
   const unsure = []; const tried = []; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
   const useOne = async (c, atEnd = false) => {
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return;
@@ -275,11 +315,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
-    const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
+    const { d } = r; used += 1; c.did = result(r); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const opens = d.appeared.length > 0 && (!swaps || asks) && !jumped;
     if (opens) c.inside = await explore([{ ...c, d }], d.appeared.map((x) => x.id), 1);
-    if (opens || (!jumped && (d.appeared.length || d.gone.length) && c.after?.open)) { const shut = await back(c.id, d); if (quit) return; c.closed = shut === true || shut === 'press'; if (typeof shut === 'string') c.shut = shut; if (!c.closed) stays = { ids: d.appeared.map((x) => x.id), by: nameOf(c).slice(0, 40) }; }
+    if (opens || (!jumped && (d.appeared.length || d.gone.length) && c.after?.open)) { const shut = await back(c.id, d); if (quit) return; c.closed = shut === true || shut === 'press'; if (typeof shut === 'string') c.shut = shut; if (c.closed && atOnce) c.atOnce = true; if (!c.closed && shut !== 'link' && await goes(d)) c.went = true; else if (!c.closed) stays = { ids: d.appeared.map((x) => x.id), by: nameOf(c).slice(0, 40) }; }
     else { await park(); if (d.appeared.length || d.gone.length || Math.abs(d.scroll) > 2 || d.media.length) rest = await still(900); }
     if (d.path && d.step && !quit) { touched = [nameOf(c), 'our step back']; await page.goBack({ timeout: 1500 }).catch(() => {}); rest = await still(900); }
   };
@@ -296,13 +336,13 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const header = createHash('sha256').update(await act('header')).digest('hex').slice(0, 16); const twin = await earlier(header, width); if (!twin) limit *= 2;
   // with nothing to use there is nothing to tell apart from what moves by itself. The way back to the top starts moves of its own, a header that
   // slides back: they end first, or their rows count as restless on every action
-  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); all.forEach((c, i) => { known.add(c.id); c.n = i + 1; });
+  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); if (moving.length) { studies += 1; await study(); rest = await see(); } all.forEach((c, i) => { known.add(c.id); c.n = i + 1; });
   const shown = Object.values(rest.rows); const height = rest.state.height;
   const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y, w: x.w })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
   // the header first; what closes or lengthens the page last; a slider's way forward before its way back
   const late = (c) => (CLOSE.test(nameOf(c)) ? 2 : MORE.test(c.text) ? 1 : 0); const forward = (c) => Number(NEXT.test(c.says) && !c.off);
   const days = daysOf(all); const taken = { n: 0 };
-  for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; } else await useOne(c); }
+  for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; continue; } await useOne(c); if (c.did && !c.did.none && !c.closed && !(c.did.goes && !c.did.appeared.length)) clean = false; idle = c.did && clean && !quit ? rest : null; }
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
     const more = await list(); const newDays = daysOf(more);
@@ -335,6 +375,12 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (at !== path) { if (at) await back(at[0].id, at[0].d); await wayTo(path); at = path; } await use();
   }
   if (at) await back(at[0].id, at[0].d);
+  // what was credited to a control and lay in a part that plays by itself, found out only later; and what changed only there: used once more, now that these parts are known. What shows nothing else then is not judged (`unclear`)
+  for (const { c, path, use, known, ids } of [...uses]) {
+    if (!stands(c) || quit || !c.did || !(c.did.apart || (known < parts.length && (await act('staged', ids)).length))) continue; if (left() < 4000) { c.did.untold = true; continue; }
+    links.set(c.among, -99); const was = { did: c.did, after: c.after, closed: c.closed, inside: c.inside }; if (path.length && !await wayTo(path)) { c.did.untold = true; continue; }
+    for (const k of ['did', 'after', 'closed', 'inside']) delete c[k]; await use(); if (path.length) await back(path[0].id, path[0].d); if (quit || !c.did) { delete c.unused; Object.assign(c, was); c.did.untold = true; }
+  }
   // the links whose click was stopped and which did nothing then, once more and unstopped, after everything else: one that opens something here does it now, another one leads away, and nothing is lost by that
   for (const { c, path, use } of [...unsure]) {
     if (!stands(c)) continue; if (left() < 4000) { c.unsure = true; continue; } links.set(c.among, -99); const was = { did: c.did, after: c.after }; if (path.length && !await wayTo(path)) continue;
@@ -349,7 +395,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
+    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
 const tidy = ({ id, day, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
@@ -369,6 +415,7 @@ export function actionsText(r, { header = false } = {}) {
   if (!header && r.start) out.push(`**This record does not start as the page's picture shows it**: ${r.start.slice(0, 4).map(sayStart).join('; ')}. What its arrows did is told from there: build the start the picture shows.`);
   if (r.left) out.push(`**${sayLeft(r)}**`);
   const no = (r.requests || []).filter((x) => !x.through).length; if (no && !header) out.push(`${no} request(s) were stopped, since nobody could show that they only read: "requests" in record.json. Never let one through by hand on the live site.`);
+  if (!header && r.plays) out.push(`Plays by itself, whatever a visitor does: ${r.plays.map((p) => `${p.x}, ${p.y}, ${p.w} × ${p.h}`).join('; ')}. What changes there is not told of the controls elsewhere.`);
   if (r.header.same && (header || others)) out.push(`The header is the one of "${r.header.same}": its menus were used there, see that page's actions/header.md.`); else if (!header && others) out.push(`The ${others} controls of the header are in header.md.`);
   out.push('');
   const nameAt = (c) => ({ name: nameOf(c), x: c.x - Math.round(c.w / 2), y: c.y - Math.round(c.h / 2) });
