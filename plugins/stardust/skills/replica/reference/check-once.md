@@ -210,9 +210,10 @@ another width than the live page. It stands only where the difference lies mostl
 **An icon, a logo or a picture that is wrong in its own box** does not pass, however little of the page it is. The line gives
 the place, the live file, ours with its block, and what differs: the colour, the drawing or the size. It is asked where ours
 has a drawing of its own at that place. Not seen: a small logo in a slightly paler colour on white, an icon a tenth smaller, a
-filled one a third larger, two thin icons with as much ink as each other, a photo in other colours (some live servers lose
-them in a small copy), and a drawing in the ground of a box (dots, a pattern): compare those yourself when you build the
+filled one a third larger and a drawing in the ground of a box (dots, a pattern): compare those yourself when you build the
 block. The words in a search or form field are compared by font and size too: a field does not take the page's font by itself.
+A photo that is the same in other colours does not pass either: some live servers change the colours in the copies they make,
+and a visitor sees that copy, not the original. The line gives the address of the copy the live page loads: take that file.
 
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
 live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it

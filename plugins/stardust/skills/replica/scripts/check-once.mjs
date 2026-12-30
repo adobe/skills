@@ -19,6 +19,7 @@
  */
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,8 +46,9 @@ import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
 import { frameLine, readSide, STOOD_STILL } from './page-file.mjs';
-import { drawingsInPage, fieldProblems, fieldsInPage } from './drawings.mjs';
-import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, tooFewPixels, wideRepairs } from './picture-size.mjs';
+import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
+import { readPng } from './png-fast.mjs';
+import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, savedLists, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
 import { keepPoints, placesLine, pointIn, pointsHere } from './served-from.mjs';
@@ -390,7 +392,7 @@ export function smoothingProblems(live, build) {
   const share = (s, v) => { const all = Object.values(s || {}).reduce((x, n) => x + n, 0); return all && !s.unknown ? (s[v] || 0) / all : null; }; const pc = (x) => `${Math.round(x * 100)} %`;
   return ['antialiased', 'none'].flatMap((v) => { const [a, b] = [share(live, v), share(build, v)]; return a === null || b === null || Math.abs(a - b) <= 0.1 ? [] : [{ kind: 'smoothing', text: `-webkit-font-smoothing: ${v} is on ${pc(a)} of the live page's text and on ${pc(b)} of ours: set it as there, only a Mac draws the difference` }]; });
 }
-const say = { moves: (p) => p.text, field: (p) => p.text, smoothing: (p) => p.text, capture: (p) => p.text, film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
+const say = { moves: (p) => p.text, field: (p) => p.text, photo: (p) => p.text, smoothing: (p) => p.text, capture: (p) => p.text, film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
 
 /** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
 export function fittedRules(css, widths = WIDTHS) {
@@ -1741,7 +1743,7 @@ async function checkNow(o) {
           const items = [...emptyItems(live.empty), ...stillItems(readJson(seenFile(outDir(o), slug)), w)]; const unseen = judgedUnseen(items, { slug, width: w, answers: answersNow(), now: items.length ? unseenState(w) : {} });
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
           read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), cards: deadCards(live, read), above: read.above, refusedBy: read.refusedBy, heads: lostHeads(live, read.heads), notes: [...embedNotes(live.embeds, here.embeds, how), ...filmNotes(live.films, here.films), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less, here.lessDiffers)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...unseen.problems, ...text.content], ...(unseen.unseen.length ? { unseen: unseen.unseen, unseenAt: { doc: docPath(p), dir: live.dir } } : {}) };
-          const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live, px)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); read.steps = stepsOff(px); read.spaces = hardSpaces(live, got[w], px?.spots); // beside the percentage; and what no percentage shows
+          const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const hints = [rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live, px)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); if (px?.recoloured) read.content.push(...photoProblems(px.recoloured, liveWidths(o, slug))); read.steps = stepsOff(px); read.spaces = hardSpaces(live, got[w], px?.spots); // beside the percentage; and what no percentage shows
           const high = again ? { of: 0 } : heights(live.pictures, got[w].pictures); if (high.of) logStep(o, 'picture heights', { slug, width: Number(w), ...high, ...(px?.pictures ? { inside: px.pictures } : {}), ...(tall ? { hint: drift ? 'drift' : 'pictures' } : {}) });
         }
       }
@@ -2088,6 +2090,10 @@ export function badReference(base) {
   if (base.stable === false) return `the live reference was frozen although the page was unstable: delete its baseline.json and start ${FREEZE_JOB}`;
   return (base.variableShare || 0) > MASK_MAX ? `${base.variableShare} % of the live page is masked, more than ${MASK_MAX} %: list it for the owner` : null;
 }
+/** The live page's pictures at every width, for photoProblems. */
+function liveWidths(o, slug) {
+  return [...new Set([...WIDTHS, ...o.widths].map(Number))].map((x) => referenceOf(o, slug, x)).filter(Boolean).map(({ dir }) => { const s = readJson(join(dir, 'live-snapshot.json')); return s && s.elements && { pictures: livePictures(s, savedLists(slug)), png: () => { try { const b = readFileSync(join(dir, 'baseline.png')); return readPng(b) || createRequire(import.meta.url)('pngjs').PNG.sync.read(b); } catch { return null; } } }; }).filter(Boolean);
+}
 /** The page's reference at one width: { dir, base, pending, picturesOnly } — pending = one capture, never looked at again; picturesOnly = looked at again, its actions not. */
 function referenceOf(o, slug, w) {
   const dir = referenceDirs(o, slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
@@ -2151,10 +2157,10 @@ function notAsked(r, base, snap) {
  */
 async function rightAgainst(o, r, base, state) {
   const w = o.width; const ours = join(tableDir(o, w), o.slug, 'eds.png'); const snap = readJson(join(state, 'live-snapshot.json')); if (!existsSync(ours) || !snap || (readJson(join(state, 'baseline.json')) || {}).stable === false) return false;
-  const asked = [...(r.missing || []), ...(r.content || []).filter((p) => !p.noLook)]; if (notAsked(r, base, snap).length < asked.length) return false; // noLook: no load of the live page says anything about it
+  const asked = [...(r.missing || []), ...(r.content || []).filter((p) => !p.noLook && p.kind !== 'photo')]; if (notAsked(r, base, snap).length < asked.length) return false; // noLook: no load of the live page says anything about it
   const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href); const { COMPARES, room, withBrowser: place } = await import('./run-queue.mjs'); const { realDeps } = await import(pathToFileURL(join(HERE, 'reference.mjs')).href); const need = gateAll.compareBytes([join(state, 'baseline.png'), ours].map(realDeps.size)); const out = join(state, 'ours-diff.png'); let px = null;
   await place(async () => { const c = await run('node', [join(HERE, 'pixel-compare.mjs'), join(state, 'baseline.png'), ours, '--out', out, '--threshold', String(o.threshold), '--offset-max', 'published', '--json', '--timeout', '300', '--tint', String(TINT), '--spots', '--no-pass-picture', ...(existsSync(gateAll.readOf(ours)) ? ['--drawings', join(state, 'live-snapshot.json'), gateAll.readOf(ours)] : [])]); try { px = JSON.parse(c.out); } catch { px = null; } }, { dir: COMPARES, slots: 2, takes: need > gateAll.COMPARE_LARGE ? 2 : 1, fits: () => { const free = room(); return free === null || free > need; } });
-  rmSync(out, { force: true }); return !!px && !px.error && gateAll.verdict({ pixel: px }, { threshold: o.threshold, heightTol: HEIGHT_TOL, clipOn: false, contentOn: false }).pixelOnlyPass;
+  rmSync(out, { force: true }); return !!px && !px.error && gateAll.verdict({ pixel: px }, { threshold: o.threshold, heightTol: HEIGHT_TOL, clipOn: false, contentOn: false }).pixelOnlyPass && !photoProblems(px.recoloured || [], liveWidths(o, o.slug)).length;
 }
 
 async function recheck(o) {

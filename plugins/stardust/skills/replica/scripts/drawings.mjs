@@ -15,12 +15,14 @@
 import { picturesBy } from './picture-size.mjs';
 
 export const NEAR = 8; // px: so far the edges of the two boxes may be apart, and no further than half the box
+const AROUND = 12; // px: so far around the live place a ground of ours is looked for in its element
 const SLID = 150; // px: a drawing of the live page that ours has so far up or down is in the wrong place, and what stands in its place is not wrong
 const ICON = [240, 64]; // px: up to here an icon or a logo, above it a picture
 const LARGEST = 90000; // px of a box: a larger picture moves the percentage of the page
 const FIELDS = 0.3; const INK = 0.2; const POINTS = 0.25; // an icon: all three
+const APART = 0.8; // fields: from here on another drawing, also where there is as much ink (a cross for a bar)
 const PICTURE_FIELDS = 0.25; const PICTURE_POINTS = 0.5; // a picture: both. Its ground is no ground, so its ink says nothing
-const ALIKE = 0.45; // the edges of two photos: other photos 0.08 at most, the same one from a copy that lost its colours 0.58 and more. Such a small copy is the live server's own: no fault
+const ALIKE = 0.45; // the edges of two photos: other photos 0.08 at most, the same one from a copy whose colours the live server changed 0.58 and more: a fault with its own cure (photoProblems)
 const FAR = 48; // of 255: from here on a point has another colour
 const DRAWN = 40; // from here on a point is drawn, and not the ground
 const PLAIN = [138, 127, 150]; // stitch-shot.mjs paints the map or player of another company in this colour: what lies on it says nothing
@@ -42,6 +44,7 @@ export function drawingsInPage() {
 }
 
 /** The drawings of the live page's record: [{ box, what, icon }], each place once. `moves` = its drawings that move (baseline.json). Pure. */
+const nameOf = (src) => String(src || 'img').replace(/^.*url=/, '').split('&')[0].replace(/%2F/gi, '/').replace(/[?#].*$/, '').split('/').pop().slice(0, 80);
 export function liveDrawings(snapshot, moves = []) {
   const { rows } = snapshot.elements || {}; if (!rows) return []; const files = picturesBy(snapshot); const out = []; const seen = new Set();
   const still = moves.filter((m) => Array.isArray(m.at)).map((m) => m.at);
@@ -49,7 +52,7 @@ export function liveDrawings(snapshot, moves = []) {
     const tag = /^[\w-]+/.exec(sel)?.[0]; if ((tag !== 'img' && tag !== 'svg') || !(flags & 1) || flags & 14 || w < 8 || h < 8) continue; // drawn, not for screen readers only, not cut off
     const [l, t] = [Math.round(x), Math.round(y)]; const box = [l, t, Math.round(x + w) - l, Math.round(y + h) - t]; if (l < 0 || t < 0 || box[2] * box[3] > LARGEST || seen.has(box.join())) continue; seen.add(box.join());
     if (still.some(([a, b, c, d]) => Math.max(0, Math.min(l + box[2], a + c) - Math.max(l, a)) * Math.max(0, Math.min(t + box[3], b + d) - Math.max(t, b)) > 0.3 * box[2] * box[3])) continue;
-    out.push({ box, what: tag === 'img' ? String((files.get(String(n)) || files.get(n) || {}).src || 'img').replace(/^.*url=/, '').split('&')[0].replace(/%2F/gi, '/').replace(/[?#].*$/, '').split('/').pop().slice(0, 80) : 'svg', icon: box[2] <= ICON[0] && box[3] <= ICON[1] });
+    out.push({ box, what: tag === 'img' ? nameOf((files.get(String(n)) || files.get(n) || {}).src) : 'svg', icon: box[2] <= ICON[0] && box[3] <= ICON[1] });
   }
   return out;
 }
@@ -130,7 +133,7 @@ function slidFrom(a, { box: [x, y, w, h], icon }, own, shift, part, inside) {
 
 /**
  * live, ours = { data: RGBA, width, height }, there = liveDrawings, here = drawingsInPage, steps = the rows ours stands lower from a height on (pixel-compare's aligned.steps), skip = rows of the live
- * picture that are masked → [{ x, y, w, h, live, ours, block, what, fields, ink, points }], the faults only. Pure.
+ * picture that are masked → [{ x, y, w, h, live, ours, block, what, fields, ink, points }], the faults only; with `recoloured: true` a photo in other colours, for photoProblems. Pure.
  */
 export function otherDrawings(live, ours, there, here, { steps = [], skip = null } = {}) {
   const out = []; const slid = []; const own = here.filter((o) => (o.size ? o.size[0] * o.size[1] : o.box[2] * o.box[3]) <= 2 * LARGEST);
@@ -142,18 +145,31 @@ export function otherDrawings(live, ours, there, here, { steps = [], skip = null
     const step = w * h > 40000 ? 5 : w * h > 10000 ? 2 : 1; const off = (dx, dy) => { let n = 0; for (let r = 0; r < h; r += step) for (let c = 0; c < w; c += step) if (apart(a.data, (r * w + c) * 3, ours.data, ((y + dy + r) * ours.width + x + dx + c) * 4) > FAR) n += 1; return n; };
     let best = null; const tried = new Set(); const look = (dx, dy) => { const k = `${dx} ${dy}`; if (tried.has(k) || !inside(dx, dy) || (best && !best.n)) return; tried.add(k); const n = off(dx, dy); if (!best || n < best.n) best = { n, dx, dy }; };
     for (const dy of [0, -1, 1, -2, 2, -3, 3]) for (const dx of [0, -1, 1, -2, 2]) look(dx, shift + dy); for (const dy of [0, -1, 1]) for (const dx of [0, -1, 1]) look(at.dx + dx, at.dy + dy);
+    if (at.o.size && best && best.n * step * step >= 0.02 * w * h) for (let dy = -AROUND; dy <= AROUND; dy++) for (let dx = -AROUND; dx <= AROUND; dx++) look(dx, shift + dy); // a ground: only its element's place is known
     if (!best || best.n * step * step < 0.02 * w * h) continue; const b = part(best.dx, best.dy); const p = points(a, b); if (!p.seen || p.points < (l.icon ? POINTS : PICTURE_POINTS) || p.grounds.some((g) => apart(g, 0, PLAIN, 0) <= 6)) continue;
     let [fields, ink] = [Infinity, Infinity]; for (const dy of [0, -1, 1]) for (const dx of [0, -1, 1]) if (inside(best.dx + dx, best.dy + dy)) { const m = measure(a, part(best.dx + dx, best.dy + dy)); fields = Math.min(fields, m.fields); ink = Math.min(ink, m.ink); }
-    if (l.icon ? fields < FIELDS || ink < INK : fields < PICTURE_FIELDS) continue; if (!l.icon && !/^svg$|\.svg$/i.test(l.what) && [0, -1, 1].some((dy) => [0, -1, 1].some((dx) => inside(best.dx + dx, best.dy + dy) && alike(a, part(best.dx + dx, best.dy + dy)) >= ALIKE))) continue; const from = slidFrom(a, l, own, shift, part, inside); if (from) slid.push([out.length, from]); const r = (v) => Math.round(v * 100) / 100; if (l.icon) p.sizes[1] = drawnIn(at.o, ours) || p.sizes[1];
+    if (l.icon ? fields < FIELDS || (ink < INK && fields < APART) : fields < PICTURE_FIELDS) continue; if (!l.icon && !/^svg$|\.svg$/i.test(l.what) && [0, -1, 1].some((dy) => [0, -1, 1].some((dx) => inside(best.dx + dx, best.dy + dy) && alike(a, part(best.dx + dx, best.dy + dy)) >= ALIKE))) { out.push({ recoloured: true, x, y, w, h, live: l.what, ours: at.o.what, ...(at.o.block ? { block: at.o.block } : {}), what: 'the same picture in other colours', own: fieldsOf(b).map((f) => f.map(Math.round)) }); continue; } const from = slidFrom(a, l, own, shift, part, inside); if (from) slid.push([out.length, from]); const r = (v) => Math.round(v * 100) / 100; if (l.icon) p.sizes[1] = drawnIn(at.o, ours) || p.sizes[1];
     out.push({ x, y, w, h, live: l.what, ours: at.o.what, ...(at.o.block ? { block: at.o.block } : {}), what: wordsFor(p, l.icon), fields: r(fields), ink: r(ink), points: r(p.points) });
   }
   // several that slid went the same way; two that changed places went opposite ways, and are wrong
   const moved = new Set(slid.filter(([i, from]) => !slid.some(([k, other]) => other * from < 0 && Math.abs(out[k].x - out[i].x) <= SLID && Math.abs(out[k].y - out[i].y) <= SLID)).map(([i]) => i));
   return out.filter((_, i) => !moved.has(i));
 }
+/**
+ * The photos of ours in other colours than the live page's: a fault each, unless a copy of the same file that the live page shows at another width has the colours of ours. list = those of one width, widths =
+ * [{ pictures: livePictures, png: () => { data, width, height } }], the live page at every width. The cure is a file the live page loads, the widest: one file serves all widths. Pure but for png().
+ */
+export function photoProblems(list, widths) {
+  const far = (own, f) => { const mean = (l) => l.reduce((s, v) => s + v, 0) / l.length; const most = (p, q) => Math.max(...p.map((v, i) => Math.abs(v - q[i]))); const spread = (l) => { const m = [0, 1, 2].map((c) => mean(l.map((v) => v[c]))); return mean(l.map((v) => most(v, m))); }; return mean(own.map((v, i) => most(v, f[i]))) / Math.max(spread(own), spread(f), 4); };
+  const seen = new Map(); const at = (o) => { if (!seen.has(o)) seen.set(o, o.png()); return seen.get(o); }; const same = (n) => (p) => nameOf(p.src) === n.live && Math.abs(p.box[2] / p.box[3] - n.w / n.h) <= 0.05 * (n.w / n.h);
+  const hasOurs = (n) => widths.some((o) => o.pictures.filter(same(n)).some((p) => { const [x, y] = [Math.round(p.box[0]), Math.round(p.box[1])]; const [w, h] = [Math.round(p.box[0] + p.box[2]) - x, Math.round(p.box[1] + p.box[3]) - y]; if (w < N || h < N) return false; const live = at(o); return !!live && x >= 0 && y >= 0 && x + w <= live.width && y + h <= live.height && far(n.own, fieldsOf(cut(live, x, y, w, h))) < PICTURE_FIELDS; }));
+  const copy = (n) => widths.flatMap((o) => o.pictures.filter((p) => p.copy && same(n)(p))).sort((p, q) => (q.px || q.box[2]) - (p.px || p.box[2]))[0]?.copy;
+  return list.filter((n) => !hasOurs(n)).map((n) => ({ kind: 'photo', text: `${n.live} at x ${n.x}, y ${n.y} (${n.w}×${n.h} px): ours, ${n.ours}${n.block ? ` in block ${n.block}` : ''}, is the same picture in other colours. The server of the live page changed the colours in the copies it hands out: take the copy the live page loads${copy(n) ? `, ${copy(n)}` : ', not the original'}` }));
+}
 /** One line for the report: every drawing that is wrong once, with its first place and how many more there are. Pure. */
 export function sayDrawings(list) {
-  const by = new Map(); for (const d of list) { const k = `${d.live} ${d.ours} ${d.block} ${d.live === 'svg' ? `${d.w}x${d.h} ` : ''}${d.what}`; if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
+  const near = (t) => t.replace(/#[0-9a-f]{6}/g, (c) => [1, 3, 5].map((i) => Math.round(parseInt(c.slice(i, i + 2), 16) / 24)).join('.')); // the same colour over another ground is a step apart
+  const by = new Map(); for (const d of list) { const k = `${d.live} ${d.ours} ${d.block} ${d.live === 'svg' ? `${d.w}x${d.h} ` : ''}${near(d.what)}`; if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
   const l = [...by.values()].map((v) => { const [d] = v; return `${d.live === 'svg' ? 'the svg' : d.live} at x ${d.x}, y ${d.y} (${d.w}×${d.h} px${v.length > 1 ? `, and ${v.length - 1} more place${v.length > 2 ? 's' : ''}` : ''}): ours, ${d.ours}${d.block ? ` in block ${d.block}` : ''}, has ${d.what}`; });
   return l.length ? `${l.slice(0, 4).join('; ')}${l.length > 4 ? `; and ${l.length - 4} more drawings` : ''}` : null;
 }
@@ -171,7 +187,8 @@ export function fieldProblems(snapshot, ours = []) {
   for (const [n, , , , x, y, w, h, flags] of rows) {
     const s = (snapshot.nodes || {})[n]; const a = attrs[n]; if (!a || !s || !s.ff || !s.fs || !(flags & 1) || flags & 14 || !(a.placeholder || a.value || a.tag === 'select')) continue; const same = (o) => Number(o.words.toLowerCase() !== String(a.placeholder || a.value || o.words).replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase());
     const [o] = [...free].filter((f) => f.words && Math.abs(f.box[0] - x) <= 20 && Math.abs(f.box[1] - y) <= 200 && Math.abs(f.box[2] - w) <= 40 && Math.abs(f.box[3] - h) <= 20).sort((p, q) => same(p) - same(q) || Math.abs(p.box[1] - y) - Math.abs(q.box[1] - y)); if (!o) continue; free.delete(o);
-    const [p, q] = [family(s.ff), family(o.font)]; const other = p !== q && !(p.length > 3 && q.length > 3 && (p.includes(q) || q.includes(p))); if (other || Math.abs(o.px - s.fs) > 1) out.push({ kind: 'field', noLook: true, text: `the words of the field "${o.words}" at x ${Math.round(x)}, y ${Math.round(y)} are in ${o.font} ${o.px} px, on the live page in ${s.ff} ${s.fs} px` });
+    const [p, q] = [family(s.ff), family(o.font)]; const other = p !== q && !(p.length > 3 && q.length > 3 && (p.includes(q) || q.includes(p))); if (other || Math.abs(o.px - s.fs) > 1) out.push({ words: o.words, at: `x ${Math.round(x)}, y ${Math.round(y)}`, says: `${o.font} ${o.px} px, on the live page in ${s.ff} ${s.fs} px` });
   }
-  return out;
+  const by = new Map(); for (const f of out) { const k = `${f.words} ${f.says}`; if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+  return [...by.values()].map((v) => ({ kind: 'field', noLook: true, text: `the words of the field "${v[0].words}" at ${v[0].at}${v.length > 1 ? ` (and ${v.length - 1} more place${v.length > 2 ? 's' : ''})` : ''} are in ${v[0].says}` }));
 }
