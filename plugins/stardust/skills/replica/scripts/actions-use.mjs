@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
-import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
+import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
@@ -131,7 +131,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     await sleep(40); const a = await still(900); a.pin = await act('pin', c.id); await act('mark'); nav = null; popup = null; if (quit) return null; touched = [who.way, 'pointed at']; await point(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
-      if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };
+      if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) { who.hover = true; return { by: 'hover', d }; }
     }
     if (who.barred) { c.lies = true; c.barred = true; return null; }
     p = await act('point', c.id) || p; await click(p, who); await sleep(60); const link = await page.evaluate(() => window.__sdActions?.stopped?.()); if (link && !link.its && !nav) nav = link.to; let d = changes(a, await still(), restless); let by = 'press';
@@ -169,10 +169,12 @@ export async function useActions(page, { width, shot = async () => null, earlier
    */
   const back = async (id, d) => {
     if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing'];
-    await page.keyboard.press('Escape').catch(() => {}); await park(); let s = await still(1500); if (isRest(s, d)) return true;
+    // nothing moves while a menu waits before it goes: what the mouse opened, or what is not pressed again, is looked at until that time is over
+    const gone = async (ms) => { const from = Date.now(); s = await still(1500); while (!isRest(s, d) && !quit && Date.now() - from < ms) { await sleep(100); s = await still(300); } return isRest(s, d); };
+    let s; await page.keyboard.press('Escape').catch(() => {}); await park(); if (await gone(link || who.hover ? SHUT_MS : 0)) return true;
     const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); s = await still(1500); if (isRest(s, d)) return 'press'; }
     for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); s = await still(1500); if (isRest(s, d)) return true; }
-    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); s = await still(1500); if (isRest(s, d)) return true; } }
+    if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); if (await gone(300)) return true; } }
     rest = s; return link && 'link';
   };
   /** Something lies over the page: Escape, else its own close button. */

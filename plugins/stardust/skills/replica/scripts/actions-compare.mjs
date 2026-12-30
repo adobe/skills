@@ -17,6 +17,7 @@ const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguien
 export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); export const isDot = (c) => STEP.test(nameOf(c)) && /\d/.test(nameOf(c));
 /** Why a control was listed and not used. */
 export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', left: 'the page was left before', header: 'same header as an earlier page', changes: 'would change something', stopped: 'not pressed through: would change something' };
+export const SHUT_MS = 1200; // a menu that opens under the mouse may take this long to go after the mouse has left it: many wait a moment, so that a hand that slips loses nothing
 export const PLACE_TOL = 8; // px an open panel may be away from its place
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
@@ -214,7 +215,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
     // what counts is the place it reaches, or the way it goes: the two pages may have stood at different places before
     if (!hides && !toChapter && only && Math.abs(d.scroll - e.scroll) > far && !(Math.abs(d.stands - e.stands) <= far && Math.abs(e.scroll) > 40)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`, { by: { scroll: e.scroll - d.scroll }, instead: Math.abs(e.scroll / d.scroll) });
-    if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close'); }
+    if (l.closed && b.closed === false) { if (l.shut === 'press' && b.shut === 'link') note('not compared', 'the live page closes it by pressing its button again; here it is a link to another page, which is not pressed for that'); else say('does not close', b.did?.by === 'hover' ? `it still stands ${SHUT_MS / 1000} s after the mouse has left it` : ''); }
     if (pct > LOOKS_MAX && pageOf(l) === pageOf(b) && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
