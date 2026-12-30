@@ -80,7 +80,7 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
 
 /**
  * Lists, cards and pins: controls between header and footer that are made alike and are equally wide, eight or more of them. Three of each kind are used at their place, the others after
- * everything else; for those the time does not reach then, the three speak, where all three did the same. What chooses among others, leads away or steps is none (`made`, actions-in-page.mjs). → [[controls]]. Pure.
+ * everything else; for those the time does not reach then, the three speak, where all three did the same (didTheSame) and none says something of its own (saysMore). What chooses among others, leads away or steps is none (`made`, actions-in-page.mjs). → [[controls]]. Pure.
  */
 export function kindsOf(list) {
   const by = new Map(); const days = daysOf(list); for (const c of list) { const k = !days.has(c) && kindOf(c); if (k) by.set(k, [...(by.get(k) || []), c]); }
@@ -103,6 +103,15 @@ export function didTheSame(of) {
   const l = of.filter((c) => c.did); const sorts = l.map((c) => sortOfUse({ ...c, closed: undefined, inside: undefined })); const ends = new Set(l.map((c) => c.closed).filter((x) => x !== undefined));
   return l.filter((c) => !c.inside?.some((x) => x.unused === UNUSED.time && !x.ofPage)).length >= KIND_USED && sorts[0] !== null && sorts.every((s) => s === sorts[0]) && ends.size < 2;
 }
+/**
+ * Does one of them, used, say something that is to be read nowhere else on the page, and not in another one of them either? The answer to a question, a person's life: such texts are written one by one,
+ * each can be wrong, and none speaks for another. A card that repeats what its entry says already is made from it. texts = what the page shows before, piece by piece. Pure.
+ */
+export function saysMore(of, texts) {
+  const bits = (t) => (t || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []; const rows = of.filter((c) => c.did).map((c) => new Set(c.did.appeared.filter((a) => a.k !== 'layer' && bits(a.t).length).map((a) => bits(a.t).join(' ')))); const page = texts.map((t) => new Set(bits(t)));
+  return rows.some((l, i) => [...l].some((t) => !rows.some((o, j) => j !== i && o.has(t)) && !page.some((has) => t.split(' ').every((w) => has.has(w)))));
+}
+
 /**
  * page: open, still, scrolled to the top, and made with watchScript (actions-in-page.mjs) before its own code.
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
@@ -360,8 +369,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (const c of [...found.filter((x) => !closes.has(x)), ...closes].slice(0, 40)) {
       if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
       out.push(c); if (passes(c, found, path)) { c.unused = UNUSED.left; continue; } c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c);
-      // one of a kind the page has as well: a map draws its pins anew when it moves, and a list shows more entries. It is one of them, and no part of what was opened
-      const of = !c.unused && !isTongue(c) && !leaver(c, path) && (!tries || live.length) ? kinds.find((l) => kindOf(l[0]) === kindOf(c)) : null; if (of && leftInside.has(wayOf(path, c))) { c.unused = UNUSED.kind; continue; }
+      // one of a kind the page has as well: a map draws its pins anew when it moves, and a list shows more entries. It is one of them where it stands in the same box as they do, and no part of what was opened then
+      const of = !c.unused && !isTongue(c) && !leaver(c, path) && (!tries || live.length) ? kinds.find((l) => kindOf(l[0]) === kindOf(c) && l.some((x) => x.among === c.among)) : null; if (of && leftInside.has(wayOf(path, c))) { c.unused = UNUSED.kind; continue; }
       if (of) { c.ofPage = true; const enough = !tries && of.filter((x) => x.did && !x.did.none).length >= KIND_USED; of.push(c); if (enough) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; } }
       if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
       if (!c.unused && (isTongue(c) || leaver(c, path))) { c.unused = LATER; leaves.push({ c, path, known: leaver(c, path), use: () => useIn(c) }); continue; }
@@ -466,7 +475,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   // for those of a kind that the time did not reach, the others speak: three or more, and all of them did the same
-  for (const of of kinds) { if (didTheSame(of)) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); }
+  const texts = [...base.words, ...all.map((c) => c.full).filter(Boolean)]; for (const of of kinds) { if (didTheSame(of) && !saysMore(of, texts)) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); }
   const owed = []; if (quit && leavers.some((x) => !x.to)) { // what was not pressed: here, or in a panel that was not opened any more
     const met = new Set(); const walk = (list, path) => list.forEach((c) => { if (leaver(c, path)) { const way = wayOf(path, c); met.add(way); if (c.unused === UNUSED.left) owed.push({ way, nth: nthOf(c, list, path) }); } walk(c.inside || [], [...path, c]); });
     walk(all, []); for (const { way } of leavers) if (!met.has(way)) { met.add(way); owed.push({ way, nth: 0 }); }
@@ -479,7 +488,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, day, step, among, made, ofPage, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, day, step, among, made, full, ofPage, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */
