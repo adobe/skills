@@ -96,7 +96,7 @@ await check('what needs no repair is not said: only the line height that pushes 
   const r = await run('off', 'quiet', `${host}/quiet-ours`); const l = r.out.split('\n').filter((x) => x.startsWith('- ')); assert.equal(l.length, 2, r.out); assert.match(l[0], /"A line that pushes" \(p\.push\): .*size 16\/34, source 16\/24/); assert.match(l[1], /"What it pushes down" \(p\): down/);
 });
 await check('a file of another shape is no fault at a width whose picture passed', async () => {
-  const to = join(dir, 'stardust/replica/gates/check/pages'); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'signs.json'), JSON.stringify({ widths: { 360: { pixelPass: true }, 1440: { pixelPass: false } } })); const r = await run('off', 'signs', `${host}/signs-ours`); assert.match(r.out, /p-400-200\.bmp .*: shows another part: its file is 1 times as wide as high, source 2 at 1440; copy/);
+  const to = join(dir, 'stardust/replica/gates/check/pages'); mkdirSync(to, { recursive: true }); writeFileSync(join(to, 'signs.json'), JSON.stringify({ widths: { 360: { pixelPass: true }, 1440: { pixelPass: false } } })); const r = await run('off', 'signs', `${host}/signs-ours`); assert.match(r.out, /p-400-200\.bmp .*shows another part: its file is 1 times as wide as high, source 2 at 1440$/m);
 });
 await check('a page that does not come beside the others is asked for once more, alone', async () => { PAGES['/drops'] = PAGES['/same']; const r = await run('off', 'bread', `${host}/drops`); assert.equal(r.code, 0, r.out); assert.equal(drops, 0); assert.match(r.out, /nothing is off; compared \d+ at 360, \d+ at 1440/); });
 await check('a list that is cut keeps the largest differences, not the first, and says how many it leaves out', async () => {
