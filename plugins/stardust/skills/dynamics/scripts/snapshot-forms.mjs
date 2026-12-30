@@ -38,7 +38,7 @@ for (const url of URLS) {
   const def = await page.evaluate((extra) => {
     const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
     const root = document.querySelector('main, [role=main], .site-content') || document.body;
-    const SKIP = `header, footer, nav, [role=navigation], [role=search], [role=banner], [role=contentinfo], [id*="onetrust" i], [class*="cookie" i], [class*="consent" i], [class*="login" i], [class*="signin" i], [class*="register" i], [class*="newsletter-footer" i]${extra ? `, ${extra}` : ''}`;
+    const SKIP = `header, footer, nav, [role=navigation], [role=search], [role=banner], [role=contentinfo], [id*="onetrust" i], [class*="cookie" i]:not(html):not(body), [class*="consent" i]:not(html):not(body), [class*="login" i], [class*="signin" i], [class*="register" i], [class*="newsletter-footer" i]${extra ? `, ${extra}` : ''}`;
     const skip = (el) => (el.type || '').toLowerCase() === 'password' || !!el.closest(SKIP);
     const controls = [...root.querySelectorAll('input, select, textarea')].filter((el) => !skip(el) && !['hidden', 'submit', 'button', 'reset', 'search'].includes((el.type || '').toLowerCase()));
     if (!controls.length) return null;

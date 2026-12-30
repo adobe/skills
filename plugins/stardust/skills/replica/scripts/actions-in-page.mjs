@@ -104,10 +104,10 @@ export function startNow() {
 export function installActions() {
   if (window.__sdAct) return;
   const clean = (t) => String(t || '').replace(/[\s\u200b\u00ad]+/g, ' ').trim();
-  // consent tools, accessibility tools, walls of social posts: another company's, not the page's own work
+  // consent tools, accessibility tools, walls of social posts: another company's, not the page's own work. A tool also writes its state on the page itself (<html class="show--consent">): that is no part of it
   const FOREIGN = ['[class*="es-button-base"]', '[class*="embedsocial" i]', '#onetrust-consent-sdk', '#onetrust-pc-sdk', '.ot-sdk-show-settings', '[id^="ot-sdk"]', '#CybotCookiebotDialog', '#usercentrics-root',
-    '#ccc', '#ccc-icon', '[class^="ccc-"]', '[id*="trustarc"]', '[id*="truste"]', '[class*="cookie-control" i]', '[class*="cookiecontrol" i]', '[id*="cookie-control" i]', '[class*="consent" i]', '[id*="consent" i]',
-    '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].join();
+    '#cc-main', '#ccc', '#ccc-icon', '[class^="ccc-"]', '[id*="trustarc"]', '[id*="truste"]', '[class*="cookie-control" i]', '[class*="cookiecontrol" i]', '[id*="cookie-control" i]', '[class*="consent" i]', '[id*="consent" i]',
+    '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].map((s) => `${s}:not(html):not(body)`).join();
   const WALL = '[class*=storystream i],[id*=storystream i],[class*=stackla i],[class*=flockler i],[class*=taggbox i],[class*=curalate i],[class*=instagram i]';
   const FOREIGN_WORDS = /\bcookie[- ]?(control|pref|setting|consent|notice)|(manage|set|tailor|your|accept|reject)( \w+)? cookies?\b|accessibility (tool|menu|widget)|enable accessibility/i;
   const listens = (e) => window.__sdActions?.listens.has(e);

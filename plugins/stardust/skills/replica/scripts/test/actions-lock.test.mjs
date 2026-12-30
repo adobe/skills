@@ -16,14 +16,14 @@ let failed = 0; const check = async (what, fn) => { try { await fn(); console.lo
 const reached = []; const server = createServer((q, r) => {
   const u = new URL(q.url, 'http://x'); const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }; if (u.pathname !== '/' && q.method !== 'OPTIONS') reached.push(`${q.method} ${u.pathname}`);
   if (u.pathname !== '/') { r.writeHead(200, { ...cors, 'content-type': 'application/json' }); r.end('{"list":["Boat","Cabin"]}'); return; }
-  r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title>${PAGE(u.searchParams.get('f') || '')}</html>`);
+  r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><html lang="en"${u.searchParams.get('f') === 'cookies' ? ' class="show--consent"' : ''}><meta charset="utf-8"><title>t</title>${PAGE(u.searchParams.get('f') || '')}</html>`);
 });
 await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`; const copy = `http://localhost:${server.address().port}`;
 const PAGE = (f) => `<style>body{margin:0;font:16px/24px sans-serif}header{height:60px;padding:10px 40px}.p{display:none;position:absolute;top:60px;left:0;width:500px;background:#eee}#bk:hover .p{display:block}main{padding:40px}button{min-width:60px;min-height:30px;display:block;margin:6px}[hidden]{display:none}</style>
   <header><div id="bk"><button type="button">Book</button><div class="p"><p>Rooms and cabins</p><p>For a day or a week</p></div></div></header>
   <main><h1>Shop</h1>${f === 'bare' ? '' : '<button id="cart">Add to basket</button>'}<button id="icon"><svg width="24" height="24"><rect width="24" height="24"/></svg></button><button id="more">More about it</button><p id="m" hidden>It is made of wood</p>
   <button id="sea">Only sea</button><ul id="l"><li>Boat</li><li>Hut</li></ul><button id="like">Good one</button><p id="n" hidden>Thank you for that</p><button id="dead">Quiet</button>
-  <form method="post" action="/send"><input type="email" placeholder="Your mail"><button>Keep me posted</button></form></main>
+  <form method="post" action="/send"><input type="email" placeholder="Your mail"><button>Keep me posted</button></form></main>${f === 'cookies' ? '<div id="cc-main"><button>Preferences</button></div>' : ''}
   <script>const $=(i)=>document.getElementById(i);const post=(u)=>fetch('${base}'+u,{method:'POST',body:'x=1'});fetch('${base}/count',{method:'POST',body:'load'});const count=()=>{fetch('${base}/count',{method:'POST',body:'press'})};
   document.addEventListener('click',count);if($('cart'))$('cart').onclick=()=>post('/cart');$('icon').onclick=()=>post('/fav');$('more').onclick=()=>{navigator.sendBeacon('${base}/seen','1');$('m').hidden=!$('m').hidden};
   $('sea').onclick=()=>post('/filter').then((r)=>r.json()).then((d)=>{$('l').innerHTML='<li>'+d.list[0]+'</li>'},()=>{$('l').innerHTML='<li>Something went wrong</li>'});
@@ -52,4 +52,7 @@ await check('on a copy of ours its own host is free and the live site is not; wh
 });
 await check('a button that is not on ours is missing all the same', async () => { const ours = await use(copy, 'bare', { ours: base }); assert.match(compareActions(live.r, ours.r, { place }).problems.map(sayAction).join('\n'), /^action "Add to basket" missing$/); });
 await check('where nobody points, a word of that name is not used at all', async () => { const phone = await use(base, '', { width: 360 }); assert.equal(phone.of('Book').unused, UNUSED.changes); assert.deepEqual(phone.got, []); });
+await check('a cookie tool that writes its state on the page itself does not make the page another company\'s; its own dialog is', async () => {
+  const r = (await use(base, 'cookies')).r; const at = (n) => r.controls.find((c) => nameOf(c) === n); assert.equal(at('More about it').foreign, false); assert.ok(at('More about it').did.appeared.length); assert.equal(at('Preferences').unused, UNUSED.foreign);
+});
 await browser.close(); server.close(); console.log(`\nactions-lock: ${failed ? `${failed} check(s) failed` : 'all checks passed'}`); process.exit(failed ? 1 : 0);
