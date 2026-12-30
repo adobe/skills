@@ -340,6 +340,8 @@ crawl ran without the flag (redesign-only work).
   "thirdPartyScriptHosts": [{ "host": "js.vendor.com", "count": 3 }],   // script responses from other sites; same-site scripts are not listed
   "scripts": {                         // what the page itself asked for, in this order; `by` = the page's host or those of the scripts that asked;
     "answered": true, "remembered": false,  // `after` = after the cookie question was answered (null: not answered here); `remembered`: cookies of an earlier page were there
+    "answer": { "label": "Accept all", "in": "#cookie-bar" },               // the button that answered it, only when it was on something that speaks of cookies and went away
+    "asks": [{ "kind": "label", "text": "Cookie settings", "seen": true, "in": ".footer" }],  // all that speaks of cookies or consent (label, name, box, frame), read before the capture takes it out
     "layer": "dataLayer", "defaults": [{ "ad_storage": "denied" }],  // the container's data layer, and what the page told it before it started: consent defaults,
     "configs": [["G-XXXX", null]], "data": ["pageType"],            // the ids it starts in Google's own tag, the names of what else it told
     "list": [{ "src": "https://www.googletagmanager.com/gtm.js?id=GTM-XXXX", "by": ["www.example.com"], "after": false }]

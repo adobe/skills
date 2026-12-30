@@ -16,8 +16,8 @@ cookie service the live page itself loads, with their ids, and nothing else. It 
 | `container-asks`: the container brings the cookie question along | the container loads at once |
 | `service`: service and container on the page, before any answer | both at once, in the live page's order, after the default for consent it sets |
 | `after-yes`: the site's own question decides | our cookie panel calls `allowTags()` after a yes, and on each later page of a visitor who said yes; after a no nothing loads |
-| `no-question`: no consent asked for | the container loads at once |
-| `unknown`: the capture does not show it | written, `ON = false`. A cookie panel of ours that it waits for is as good: then switch it on. Else it stays off, the first line for the owner |
+| `no-question`: looked for on a first visit, and nothing speaks of one | the container loads at once; the owner reads that it was seen from one place only |
+| `unknown`: the capture does not show it, or something speaks of a question nobody said yes to; the reason names it | written, `ON = false`. A cookie panel of ours that it waits for is as good: then switch it on. Else it stays off, the first line for the owner |
 
 Start it in `loadLazy()` of `scripts/scripts.js` (`import('./martech.js')`). The boilerplate's `consent-check.js` always says no: let it ask the
 real question, or take it, `consented.js` and their import out. Code of ours that opens a cookie service's settings needs that service

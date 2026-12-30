@@ -95,6 +95,8 @@ export function judgeTags({ live, seen, code = {}, host = '', defaults = [], noB
   if (dead.length && !waitsForOwner) bad.push(...dead.map((c) => `${c.file} calls ${c.global} of ${c.vendor}, and nothing loads that service: whatever hangs on it does nothing`));
   const notes = []; if (waitsForOwner && dead.length) notes.push(`until it is switched on, ${say(dead.map((c) => `what calls ${c.vendor} in ${c.file}`))} does nothing`);
   if (waitsForOwner && lacking.length) notes.unshift(`${say(lacking)} is not in that file: only the live page's own code holds its settings. Until it asks its question on the new pages, the switch stays off`);
+  if (live.how === 'no-question' && !bad.length) notes.unshift('no question about cookies was seen. The capture looked from one place only: the live site may ask visitors from other countries. Is that so, the question has to be here too before the move');
+  if (live.unseen) notes.push(`the live page has a cookie question, and ${live.unseen}: tags that load only after a yes are not known, and not here. Look at the live site once`);
   if (live.direct?.length) notes.push(`the live page itself also loads ${live.direct.join(', ')}. Not carried over: put it into the tag manager, or say that it stays out`);
   if (live.data?.length && want.length) notes.push(`the live page tells the container ${live.data.join(', ')}. The new pages do not: a tag that uses one is to be looked at in the container`);
   if (!waitsForOwner && !bad.length && want.length && strict && live.containers.some((c) => c.boot === 'gtm')) notes.push('the new pages forbid code made from text (the security rule in head.html, without \'unsafe-eval\'). A Custom JavaScript variable of the container stays undefined there, tags that use one are to be looked at in the container. Allowing it is the owner\'s decision');
@@ -104,7 +106,7 @@ export function judgeTags({ live, seen, code = {}, host = '', defaults = [], noB
 
 /** What the owner reads. The switched-off one is the first line of all. Pure. */
 export function ownerTags(row, host) {
-  if (!row?.starts?.length || !row.pass) return []; const list = row.starts.join('; ');
+  if (!row?.pass) return []; if (!row.starts?.length) return (row.notes || []).map((n) => n[0].toUpperCase() + n.slice(1)); const list = row.starts.join('; ');
   return [row.off ? `**The site's tags are written and switched OFF**: ${list}. ${row.why[0].toUpperCase()}${row.why.slice(1)}, so nobody could show that they wait for the visitor's consent. Before ${host} points to the new site, make sure that the live site's cookie question is there and that they wait for it as they do today, then set \`ON = true\` in scripts/martech.js: until then no visit is counted` : `**These start by themselves on ${host}**, as they do today, and on no test address: ${list}`, ...(row.notes || []).map((n) => n[0].toUpperCase() + n.slice(1))];
 }
 
@@ -126,7 +128,7 @@ export async function checkTags({ origin, source, capture = 'stardust/current/pa
       if (at) { await at.click({ timeout: 3000 }).catch(() => { noButton = false; }); no = await v.look(3000); noBack = await v.open(); } else noButton = false; await v.ctx.close();
     }
     const strict = /script-src/i.test(code['head.html'] || '') && !/unsafe-eval/i.test(code['head.html']); const r = judgeTags({ live, seen: { here: h, ...f, no, noBack }, code, host, defaults, noButton, strict });
-    return live.how === 'nothing' && r.pass ? null : row(r);
+    return live.how === 'nothing' && r.pass && !r.notes.length ? null : row(r);
   } catch (e) { return row({ pass: false, detail: `our page could not be opened as ${host}: ${String(e.message).split('\n')[0]}` }); } finally { await browser.close().catch(() => {}); }
 }
 
