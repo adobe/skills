@@ -320,14 +320,23 @@ export const gateWidth = (file, breakpoint = null) => {
   return /^[1-9]\d*$/.test(width) ? width : null;
 };
 
+const summaries = new Map(); // one read per old summary, however many pages name it
+
 /**
  * The records of a page's `delivery.gate`, by width. A record from before `widths` held the last table only: it counts
- * for the width in its `table` path, and a failure that names only capture errors was no verdict.
+ * for the width in its `table` path, and a failure that names only capture errors was no verdict. A failure whose path
+ * names no width takes it from that summary; kept as `unknown` when the summary is gone or was written again since.
  */
 export function gateWidthsOf(gate) {
   if (!gate || gate.widths) return { ...(gate && gate.widths) };
-  const width = gateWidth(gate.table);
   const noVerdict = gate.pass === false && gateFailureIsCaptureErrorOnly(`gate: ${(gate.reasons || []).join('; ')}`);
+  let width = gateWidth(gate.table);
+  if (!width && gate.table && gate.pass === false && !noVerdict) {
+    if (!summaries.has(gate.table)) summaries.set(gate.table, readJSON(gate.table)?._provenance || {});
+    const prov = summaries.get(gate.table);
+    if (prov.wide || /(?:^|\/)wide-\d+\//.test(gate.table)) return {}; // a report: --gate no longer records it
+    width = (!(Date.parse(prov.writtenAt) > Date.parse(gate.at)) && gateWidth(null, prov.breakpoint)) || 'unknown';
+  }
   return width ? { [width]: { ...gate, pass: noVerdict ? null : gate.pass } } : {};
 }
 

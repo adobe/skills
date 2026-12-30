@@ -520,19 +520,69 @@ await check('--status verified is refused while a width fails, and accepted once
   assert.equal(ok.code, 0, ok.err); assert.equal(read().status, 'verified');
 });
 
-await check('--new --status verified is refused while a width fails, and writes nothing', async () => {
-  const { proj, out } = fixture();
-  const add = (...args) => run(['--new', 'search', '--path', '/search', '--template', 'search', '--origin', 'dynamics', ...args], proj);
-  assert.equal((await add('--status', 'deployed')).code, 0);
-  const table = join(proj, 'all-1440.json');
-  writeFileSync(table, JSON.stringify({ rows: [{ slug: 'search', ...FAIL }] }));
-  assert.equal((await run(['--gate', table], proj)).code, 0);
-  const files = () => ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'].map((f) => readFileSync(join(out, f), 'utf8'));
-  const before = files();
-  const r = await add('--title', 'New title', '--status', 'verified');
-  assert.equal(r.code, 1); assert.match(r.err, /"search" fails the gate \(1440: pixel 20%\)/);
-  assert.deepEqual(files(), before);
-  assert.equal((await add('--title', 'New title')).code, 0, 'the row can still be updated');
+// A record as versions before `widths` wrote it, from a gate-all run with its own --out: the path names no width.
+const customOut = (provenance, { pass = false, reasons = pass ? [] : ['pixel 20%'], table = 'desktop-run/summary.json' } = {}) => {
+  const gate = { pass, pct: 20, heightDelta: 0, clipped: 0, content: null, reasons, override: null, table, at: '2026-01-02T00:00:00Z' };
+  const page = onePage(pass ? { status: 'verified', gate } : { status: 'failed', error: `gate: ${reasons.join('; ')}`, gate });
+  const write = (_provenance, row = FAIL) => {
+    mkdirSync(dirname(join(page.proj, table)), { recursive: true });
+    writeFileSync(join(page.proj, table), JSON.stringify({ _provenance, rows: [{ slug: 'a', path: '/a', ...row }] }));
+  };
+  if (provenance) write(provenance);
+  const record = async (file) => { const r = await run(['--gate', file], page.proj); return { ...page.read(), code: r.code, err: r.err }; };
+  return { ...page, table, write, record };
+};
+
+await check('--gate: an old failure from a custom --out counts for the width its summary names, and clears when that width passes', async () => {
+  const { gate, verify } = customOut({ breakpoint: 1440, writtenAt: '2026-01-01T00:00:00Z' });
+  const d = await gate(360, PASS);
+  assert.equal(d.status, 'failed'); assert.equal(d.error, 'gate: 1440: pixel 20%');
+  assert.equal((await verify()).code, 1);
+  assert.equal((await gate(1440, PASS)).status, 'deployed');
+  assert.equal((await verify()).status, 'verified');
+});
+
+await check('--gate: an old failure whose width is lost is kept, --gate names the summary, and running --gate on it again settles it', async () => {
+  for (const provenance of [null, {}, { breakpoint: 360, writtenAt: '2026-01-03T00:00:00Z' }]) { // gone, no width, written again since
+    const { proj, table, gate, write, record, read } = customOut(provenance);
+    await gate(360, PASS);
+    assert.equal(read().status, 'failed'); assert.equal(read().error, 'gate: unknown: pixel 20%');
+    const again = await record(join(proj, 'gates', 'all-360', 'summary.json'));
+    assert.equal(again.code, 0); assert.match(again.err, /keep a failure of unknown width from desktop-run\/summary\.json.*--gate/);
+    write({ breakpoint: 1440 }, NO_CAPTURE);
+    assert.equal((await record(table)).gate.widths.unknown?.pass, false, 'a capture error never erases the failure');
+    write({ breakpoint: 1440 }, PASS);
+    const d = await record(table);
+    assert.equal(d.status, 'deployed'); assert.equal(d.err, ''); assert.deepEqual(Object.keys(d.gate.widths), ['360', '1440']);
+  }
+});
+
+await check('--gate: one custom folder used for both widths: its 360 table does not clear the 1440 failure recorded from it before', async () => {
+  const { table, write, record } = customOut(null);
+  write({ breakpoint: 360, writtenAt: '2026-01-03T00:00:00Z' }, PASS); // the 1440 summary is overwritten
+  const d = await record(table);
+  assert.equal(d.status, 'failed'); assert.equal(d.error, 'gate: unknown: pixel 20%'); assert.match(d.err, /desktop-run\/summary\.json/);
+});
+
+await check('--gate: the page was gated again into the same custom folder: the first --gate asks, the second clears the failure', async () => {
+  const { table, write, record } = customOut(null);
+  write({ breakpoint: 1440, writtenAt: '2026-01-03T00:00:00Z' }, PASS);
+  const asked = await record(table);
+  assert.equal(asked.status, 'failed'); assert.match(asked.err, /if that file is now the table of the width that failed, run --gate on it again/);
+  const d = await record(table);
+  assert.equal(d.status, 'deployed'); assert.equal(d.err, '');
+});
+
+await check('--gate: an old --wide failure, and an old pass whose width is lost, hold nothing', async () => {
+  const wide = customOut({ breakpoint: 2560, wide: true, writtenAt: '2026-01-01T00:00:00Z' });
+  assert.equal((await wide.gate(1440, PASS)).status, 'deployed');
+  const gone = customOut(null, { table: 'gates/wide-2560/summary.json' });
+  assert.equal((await gone.gate(1440, PASS)).status, 'deployed');
+  const errored = customOut(null, { reasons: NO_CAPTURE.reasons });
+  assert.deepEqual(Object.keys((await errored.gate(1440, PASS)).gate.widths), ['1440'], 'a capture error is no failure to keep');
+  const passed = customOut(null, { pass: true });
+  const d = await passed.gate(1440, PASS);
+  assert.equal(d.status, 'verified'); assert.deepEqual(Object.keys(d.gate.widths), ['1440']);
 });
 
 await check('--gate: a width is a positive whole number, and a path names one only as a whole all-<w> folder or file', async () => {
@@ -550,6 +600,21 @@ await check('--gate: a width is a positive whole number, and a path names one on
   assert.deepEqual(read(), { status: 'deployed' });
   for (const [file, provenance] of [['x.json', { breakpoint: '1440' }], ['x.json', { breakpoint: 1440 }], ['all-360/runs/r.json'], ['all-360.json']]) assert.equal((await record(file, provenance)).code, 0, file);
   assert.deepEqual(Object.keys(read().gate.widths), ['360', '1440']);
+});
+
+await check('--new --status verified is refused while a width fails, and writes nothing', async () => {
+  const { proj, out } = fixture();
+  const add = (...args) => run(['--new', 'search', '--path', '/search', '--template', 'search', '--origin', 'dynamics', ...args], proj);
+  assert.equal((await add('--status', 'deployed')).code, 0);
+  const table = join(proj, 'all-1440.json');
+  writeFileSync(table, JSON.stringify({ rows: [{ slug: 'search', ...FAIL }] }));
+  assert.equal((await run(['--gate', table], proj)).code, 0);
+  const files = () => ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'].map((f) => readFileSync(join(out, f), 'utf8'));
+  const before = files();
+  const r = await add('--title', 'New title', '--status', 'verified');
+  assert.equal(r.code, 1); assert.match(r.err, /"search" fails the gate \(1440: pixel 20%\)/);
+  assert.deepEqual(files(), before);
+  assert.equal((await add('--title', 'New title')).code, 0, 'the row can still be updated');
 });
 
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');

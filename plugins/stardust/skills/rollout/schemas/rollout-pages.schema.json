@@ -78,7 +78,7 @@
                 "reasons": { "type": "array", "items": { "type": "string" }, "description": "One per failing width: `<w>: <reasons>`." },
                 "widths": {
                   "type": "object",
-                  "description": "The last recorded result per gate width in px, e.g. 1440.",
+                  "description": "The last recorded result per gate width in px, e.g. 1440. `unknown` holds an older version's failure whose width is lost.",
                   "additionalProperties": { "type": "object", "required": ["pass"], "properties": { "pass": { "type": ["boolean", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } }, "override": { "type": ["string", "null"] }, "error": { "type": "string" }, "table": { "type": "string" }, "at": { "type": "string", "format": "date-time" } } }
                 }
               }

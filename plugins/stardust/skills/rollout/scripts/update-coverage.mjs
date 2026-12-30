@@ -21,6 +21,7 @@
  *   a page such a row failed earlier (its `gate: …` error names only capture errors) returns to `deployed`.
  *   The width is the table's `_provenance.breakpoint`, else the `all-<w>` folder or file name in its path; a table
  *   with neither, or a breakpoint that is no whole number, and a gate-all --wide report are refused (exit 1).
+ *   A failure an older version recorded, whose width is lost, is kept as `widths.unknown`; stderr says what to run.
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
  *   matched row that passes, on a page no width fails, is also pinned — `delivery.pinned` {by: 'first-page',
  *   table, at} — and a pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
@@ -232,7 +233,7 @@ if (gateFile) {
     bySlug.set(page.slug, page);
     if (page.path) byPath.set(page.path, byPath.has(page.path) ? null : page);
   }
-  let matched = 0; let flipped = 0; const pinned = [];
+  let matched = 0; let flipped = 0; const pinned = []; const lost = new Set();
   for (const r of table.rows) {
     const path = typeof r.path === 'string' ? coveragePath(r.path) : null;
     const p = bySlug.get(r.slug) || byPath.get(path);
@@ -244,6 +245,9 @@ if (gateFile) {
     const pass = gateRowVerdict(r);
     // A no-verdict row never erases a verdict measured at this width: keep it, record the error.
     const widths = gateWidthsOf(p.delivery.gate);
+    // A failure of unknown width goes when its own summary is measured again, after an earlier --gate asked for that.
+    if (widths.unknown && p.delivery.gate.widths && pass !== null && widths.unknown.table === gateFile) delete widths.unknown;
+    if (widths.unknown) lost.add(widths.unknown.table);
     const prev = widths[width];
     widths[width] = pass === null && prev && typeof prev.pass === 'boolean'
       ? { ...prev, error: r.error, table: gateFile, at: now }
@@ -272,6 +276,7 @@ if (gateFile) {
   doc.generatedAt = now;
   writeJSON(pagesPath, doc);
   reRoll();
+  if (lost.size) console.error(`rollout: pages keep a failure of unknown width from ${[...lost].join(', ')} — if that file is now the table of the width that failed, run --gate on it again; else run gate-all.mjs for that width into that folder first.`);
   console.log(`gate ${gateFile} → ${matched} of ${table.rows.length} rows matched, ${flipped} status flip(s)${PIN ? `, pinned ${pinned.length}: ${pinned.join(', ') || '-'}` : ''}`);
   process.exit(0);
 }

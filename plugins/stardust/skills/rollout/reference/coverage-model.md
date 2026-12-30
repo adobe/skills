@@ -61,7 +61,7 @@ mode (`--state`), a page present only in `state.json` gets `templateId` from its
 ## Gate result (`delivery.gate`)
 
 Run `update-coverage.mjs --gate <table>` once per width. It records each row under
-`widths.<w>`. A later table replaces that width only, whatever host it measured.
+`widths.<w>`. A later table replaces that width only.
 `pass` is the answer over the **recorded** widths: `false` when one fails, `null`
 when none fails but one has only a capture error, else `true`. `reasons` names
 the failing widths.
@@ -70,8 +70,12 @@ the failing widths.
   `verified` on that width, and so can a page with no row or with `pass: null`.
 - A failure stays until a `--gate` table passes its own width, also after a
   re-delivery and when the run no longer gates that width.
+- Preview and live tables share a width. A later preview table replaces a live
+  failure at that width.
 - A record without `widths` (an older version's) counts for the width in its
-  `table` path. It held the last table only. To recover a 1440 failure that a 360
+  `table` path, else for the breakpoint in that summary. When both are lost, a
+  failure stays under `widths.unknown` and `--gate` says how to clear it.
+- An older record held the last table only. To recover a 1440 failure that a 360
   table replaced, run `--gate` again on both summaries.
 
 ## Artifact type + fidelity tier (orthogonal to status)
