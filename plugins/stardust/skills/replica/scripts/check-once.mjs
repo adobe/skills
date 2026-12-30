@@ -31,6 +31,7 @@ import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from 
 import { brokenNotes } from './capture-broken.mjs';
 import { MOVE_WIDTHS, moveNotes, moveProblems } from './capture-moves.mjs';
 import { judgeOurs, openToWatch, placesOf, seenFile, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
+import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs';
 import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from './drift.mjs';
 import { hardSpaces, spacesLine } from './hard-spaces.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
@@ -599,7 +600,7 @@ function notFrozen(o, slug) {
 
 const againFile = () => join(GATES, 'check', 'frozen-again.json');
 /** One line for people: which references were taken again, and which stay different. */
-export const againText = (all) => [['taken again, the live page shows this on some loads only', all.filter((x) => x.elements && x.taken)], ['unlike the other widths, also after a new load', all.filter((x) => x.elements && !x.taken)]].filter(([, x]) => x.length).map(([t, x]) => `live pictures ${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.elements.map((e) => `${e.name} ${e.show === y.taken ? 'there' : 'missing'}`).join(', ')}${y.other ? '; something else had changed too' : ''})`).join('; ')}`);
+export const againText = (all) => [...[['taken again, the live page shows this on some loads only', all.filter((x) => x.elements && x.taken)], ['unlike the other widths, also after a new load', all.filter((x) => x.elements && !x.taken)]].filter(([, x]) => x.length).map(([t, x]) => `live pictures ${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.elements.map((e) => `${e.name} ${e.show === y.taken ? 'there' : 'missing'}`).join(', ')}${y.other ? '; something else had changed too' : ''})`).join('; ')}`), ...errorLines(all)];
 /** A new load is the reference of a page × width now. */
 const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(from, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
 const OWN_PAGE = ['../../stardust/scripts/own-page.mjs', '../stardust/own-page.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
@@ -709,12 +710,24 @@ async function watchLive(o, p) {
   } catch (e) { console.log(`freeze ${p.slug}: a place with several designs could not be watched: ${last(e.message.split('\n')[0])}`); }
 }
 
+/** A width at which the live page showed an error (error-page.mjs) is loaded once more, a minute after its first picture, before anything of the page was judged. */
+async function errorAgain(o, p, capture) {
+  if (o.stage === 'prototype' || o.widths.length < 2 || readJson(againFile(), []).some((x) => x.slug === p.slug && x.error) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
+  const dirs = new Map(o.widths.map((w) => [w, (referenceOf(o, p.slug, w) || {}).dir]).filter(([, d]) => d)); const read = (d) => errorTexts(readJson(join(d, 'live-snapshot.json')) || {});
+  for (const { width: w, words } of errorWidths(new Map([...dirs].map(([k, d]) => [k, read(d)])))) {
+    const dir = dirs.get(w); console.log(`freeze ${p.slug} ${w}: the live page shows an error ("${words[0].slice(0, 80)}"), as the other widths do not. It is captured once more in a minute`);
+    await waitFrom(Date.parse((readJson(join(dir, 'baseline.json')) || {}).capturedAt) || Date.now(), () => tellChecks()); const aside = join(dir, 'again'); rmSync(aside, { recursive: true, force: true });
+    const r = await capture(p, w, aside, { again: 1 }); const taken = r.code === 0 && (!ACTION_WIDTHS.includes(w) || !!actionRecord(join(aside, 'actions'))) && !read(aside).length; if (taken) { forget(dir); adopt(aside, dir, w); } rmSync(aside, { recursive: true, force: true });
+    writeJson(againFile(), [...readJson(againFile(), []), { slug: p.slug, width: w, error: words, taken, loads: 1 }]);
+  }
+}
+
 async function sameState(o, p, capture, stays) {
   const done = readJson(againFile(), []); if (o.stage === 'prototype' || o.widths.length < 3 || done.some((x) => x.slug === p.slug && x.elements) || existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) return;
   const refs = Object.fromEntries(o.widths.map((w) => [w, referenceOf(o, p.slug, w)])); if (!Object.values(refs).every((x) => x && x.pending)) return;
   const read = (d) => elementsOf((readJson(join(d, 'live-snapshot.json')) || {}).dom); const pages = Object.fromEntries(o.widths.map((w) => [w, read(refs[w].dir)])); if (!Object.values(pages).every((x) => x.size)) return;
   for (const [width, all] of Object.entries(minority(comesAndGoes(pages)))) {
-    const w = Number(width); const asked = all.filter((x) => !stays[nameOf(x.at)] || stays[nameOf(x.at)].size < 2 || stays[nameOf(x.at)].has(p.slug)); if (!asked.length) continue; const { dir } = refs[w]; const aside = join(dir, 'again'); let taken = false; let other = false; let loads = 0;
+    const w = Number(width); if (done.some((x) => x.slug === p.slug && x.width === w && x.error && !x.taken)) continue; const asked = all.filter((x) => !stays[nameOf(x.at)] || stays[nameOf(x.at)].size < 2 || stays[nameOf(x.at)].has(p.slug)); if (!asked.length) continue; const { dir } = refs[w]; const aside = join(dir, 'again'); let taken = false; let other = false; let loads = 0;
     while (!taken && loads < AGAIN_MAX) {
       loads += 1; rmSync(aside, { recursive: true, force: true }); const r = await capture(p, w, aside, { again: loads }); if (r.code !== 0 || (ACTION_WIDTHS.includes(w) && !actionRecord(join(aside, 'actions')))) continue;
       const x = newLoad(pages[w], read(aside), asked); if (x === 'other') other = true; const compare = await comparing(); if (x !== 'taken') { if (x === 'other' && isState(await ownPage(), p.url, dir, aside)) keepState(dir, aside, compare); continue; } taken = true;
@@ -778,7 +791,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { try { await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
