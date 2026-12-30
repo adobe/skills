@@ -6,6 +6,7 @@
  * Does a filter, a day choice or a tab of OUR page ever leave something? A list whose data was copied without the columns its filters ask for finds nothing,
  * whatever a visitor chooses. Every group of choices is tried until one leaves something in the box that holds the list and the control. On our own page only,
  * in a load of its own: nothing is sent, and what asks another host is stopped and said. A library: no CLI.
+ * It does not see a group in which only some choices are wrong: the first that leaves something ends the search. That stays with whoever looks by hand.
  */
 import { UNUSED, nameOf } from './actions-compare.mjs';
 import { lockChanges, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
@@ -98,9 +99,9 @@ export function installChoices() {
 const SCRIPT = withAnswers(installChoices);
 /** The controls of a record that opened something with choices in it, by name; `late`: buttons nobody had time for, which may do so. Pure. */
 export function whereChoices(record) {
-  const isDay = (l) => l.filter((c) => /^\d{1,2}$/.test(nameOf(c).trim()) || /\b\d{1,2}\b.*\b(19|20)\d\d\b/.test(c.says || '')).length >= DAYS; const deep = (l) => l.some((c) => c.kind === 'choice' || deep(c.inside || [])) || isDay(l);
+  const month = (l) => l.filter(isDay).length >= DAYS; const deep = (l) => l.some((c) => c.kind === 'choice' || deep(c.inside || [])) || month(l);
   const page = (record.controls || []).filter((c) => c.at !== 'header' && c.at !== 'footer'); const names = (l) => [...new Set(l.map(nameOf))].filter(Boolean);
-  return { openers: names(page.filter((c) => deep(c.inside || []) || (c.inside || []).some((x) => isDay(x.inside || [])))), late: names(page.filter((c) => c.kind === 'button' && c.unused === UNUSED.time)) };
+  return { openers: names(page.filter((c) => deep(c.inside || []) || (c.inside || []).some((x) => month(x.inside || [])))), late: names(page.filter((c) => c.kind === 'button' && c.unused === UNUSED.time)) };
 }
 /** On the page the check has just used: is there anything to try? What it says costs nothing, a load of its own does. Of the `late` buttons those count that are
  * not one of many alike (a list of places with a button each); those that say they open a panel come first: many a "Filters" says nothing. */
@@ -173,18 +174,26 @@ export async function tryChoices(open, where, { go, max = CHOICES_MAX, ms = CHOI
 }
 
 const quote = (t) => `"${String(t).slice(0, 60)}"`;
+const isDay = (c) => /^\d{1,2}$/.test(nameOf(c).trim()) || /\b\d{1,2}\b.*\b(19|20)\d\d\b/.test(c.says || '');
+/** What a used control of a record brought is part of a list: a link, or a picture that is no icon. */
+const showed = (c) => ((c.did && c.did.appeared) || []).some((r) => r.href || (/^(img|video|canvas|iframe)$/.test(r.k) && r.w >= 40 && r.h >= 40));
 /** The live record used the same choices, and none of them showed a link or picture either: then it is so there too. Pure. */
 export function noneOnLive(live, group) {
   const all = []; const walk = (l) => l.forEach((c) => { all.push(c); walk(c.inside || []); }); walk((live && live.controls) || []); const names = new Set(group.names || []); const same = all.filter((c) => names.has(nameOf(c)) && c.did);
-  return names.size > 0 && same.length >= names.size && same.every((c) => (c.did.gone || []).length > 0 && !(c.did.appeared || []).some((r) => r.href || r.k === 'image'));
+  return names.size > 0 && same.length >= names.size && same.every((c) => (c.did.gone || []).length > 0 && !showed(c));
+}
+/** A day of the live page's calendar was used and showed something. A site can have nothing in the days that were tried, so without this an empty calendar is no fault. Pure. */
+export function dayOnLive(live) {
+  const walk = (l) => { const days = l.filter(isDay); return (days.length >= DAYS && days.some(showed)) || l.some((c) => walk(c.inside || [])); }; return walk((live && live.controls) || []);
 }
 /** → { problems, notes } in the form of actions-compare.mjs. A fault only where every choice was tried. Pure. */
 export function judgeChoices(choices, live = null) {
-  const problems = []; const notes = []; if (!choices) return { problems, notes }; if (choices.error) notes.push({ control: ['filters and tabs'], what: 'not all tried', detail: choices.error });
+  const problems = []; const notes = []; if (!choices) return { problems, notes }; if (choices.error) notes.push({ control: ['filters and tabs'], said: true, what: 'not all tried', detail: choices.error });
   for (const g of choices.groups) {
-    const control = [g.by, g.group].filter(Boolean); if (g.left === 'none' && !noneOnLive(live, g)) problems.push({ control, what: 'finds nothing', detail: `none of its ${g.tried} ${g.kind === 'day' ? 'days' : 'choices'} leaves anything of the list${g.says ? `; it says ${quote(g.says)}` : ''}. Does the data have the column it asks for?` });
+    const control = [g.by, g.group].filter(Boolean); if (g.left === 'none' && g.kind === 'day' && !dayOnLive(live)) notes.push({ control, said: true, what: 'finds nothing, NOT JUDGED', detail: `none of ${g.tried} days leaves anything of the list${g.says ? `; it says ${quote(g.says)}` : ''}. The live page's record shows no day with a result either: that site may have nothing in these days. Choose a day on both` });
+    else if (g.left === 'none' && !noneOnLive(live, g)) problems.push({ control, what: 'finds nothing', detail: `none of its ${g.tried} ${g.kind === 'day' ? 'days' : 'choices'} leaves anything of the list${g.says ? `; it says ${quote(g.says)}` : ''}. Does the data have the column it asks for?` });
     else if (g.left === 'open' && !/^no choice changed|^there was no list/.test(g.why || '') && !(g.choices < 2 && g.kind === 'box') && !(g.why === FIELD && !g.by)) // one box alone is a consent, and a form with a field to write in is a form, no filter
-      notes.push({ control, what: 'not all tried', detail: `whether it ever finds something is not known: ${g.why}` });
+      notes.push({ control, said: true, what: 'not all tried', detail: `whether it ever finds something is not known: ${g.why}` });
   }
   for (const t of choices.tabs) notes.push({ control: [t.tab], what: 'is empty', detail: `the other tabs beside it show something, this one says ${quote(t.says)}. Look at it on the live page's picture` });
   return { problems, notes };

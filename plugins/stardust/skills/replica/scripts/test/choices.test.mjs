@@ -7,8 +7,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { tellNotes } from '../actions-compare.mjs';
 import { useActions } from '../actions-use.mjs';
-import { judgeChoices, noneOnLive, tryChoices, whereChoices, worthALoad } from '../choices.mjs';
+import { dayOnLive, judgeChoices, noneOnLive, tryChoices, whereChoices, worthALoad } from '../choices.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1500)}`); } };
 const group = (more) => ({ groups: [{ group: 'By type', by: 'Filters', kind: 'box', choices: 3, tried: 3, none: 3, left: 'none', says: 'No match', ...more }], tabs: [] });
@@ -20,6 +21,13 @@ await check('no fault where the live record shows the same: each of these choice
   const did = (appeared) => ({ gone: [{ k: 'text', t: 'Row' }], appeared }); const live = (a, b) => ({ controls: [{ text: 'A', did: a }, { text: 'B', did: b }] }); const g = { ...group().groups[0], names: ['A', 'B'] }; const empty = did([{ k: 'text', t: 'No match' }]);
   assert.equal(noneOnLive(live(empty, empty), g), true); assert.equal(noneOnLive(live(empty, did([{ k: 'text', t: 'Row 2', href: '/2' }])), g), false); assert.equal(noneOnLive(live(empty, undefined), g), false); assert.equal(noneOnLive(null, g), false);
   assert.equal(judgeChoices({ groups: [g], tabs: [] }, live(empty, empty)).problems.length, 0);
+});
+await check('a calendar in which no day finds anything: a fault only where a day of the live page showed something, else a note that says so', () => {
+  const day = (i, appeared) => ({ text: String(i + 1), says: `Friday, ${i + 1} January 2027`, kind: 'button', did: { gone: [], appeared } }); const month = (of) => ({ controls: [{ text: 'Choose a day', kind: 'button', inside: [{ text: 'Next month', kind: 'button', inside: Array.from({ length: 31 }, (_, i) => day(i, i === 14 ? of : [])) }] }] });
+  const g = group({ group: 'the days', by: 'Choose a day', kind: 'day', choices: 31, tried: 28, none: 28 }); const icon = { k: 'img', t: '', w: 16, h: 16 };
+  for (const live of [null, month([]), month([{ k: 'text', t: 'No match' }, icon])]) { const r = judgeChoices(g, live); assert.equal(r.problems.length, 0); assert.match(r.notes[0].what, /NOT JUDGED/); assert.match(r.notes[0].detail, /none of 28 days .* may have nothing in these days/); assert.match(tellNotes(r.notes)[0], /"Choose a day › the days" finds nothing, NOT JUDGED: /); }
+  for (const live of [month([{ k: 'text', t: 'A walk', href: '/w' }]), month([{ k: 'img', t: '', w: 300, h: 200 }])]) { const r = judgeChoices(g, live); assert.deepEqual([r.problems.map((p) => p.what), r.notes.length], [['finds nothing'], 0]); assert.match(r.problems[0].detail, /none of its 28 days/); }
+  const pages = { controls: ['1', '2', '3'].map((text) => ({ text, kind: 'button', did: { appeared: [{ k: 'text', t: 'Row', href: '/r' }] } })) }; assert.equal(dayOnLive(pages), false); // the numbers of a list's pages are no days
 });
 await check('which panels are looked into: those that held choices, not a menu nor a form', () => { const c = (text, inside, more) => ({ text, kind: 'button', inside, ...more }); assert.deepEqual(whereChoices({ controls: [c('Filters', [{ kind: 'choice', text: '' }]), c('Send', [{ kind: 'field' }]), c('Menu', [{ kind: 'choice' }], { at: 'header' }), c('Later', undefined, { unused: 'no time left' })] }), { openers: ['Filters'], late: ['Later'] }); });
 

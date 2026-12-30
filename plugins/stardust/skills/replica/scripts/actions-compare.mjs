@@ -356,7 +356,8 @@ export const ONCE_MORE = 'has to be used on the live page once more'; const EMPT
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
 const DRAWN = 'drawn differently'; const EDGES = 'shows controls that start or end elsewhere'; const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
-export function tellNotes(notes) {
+export function tellNotes(notes) { return [...tellActions(notes), ...notes.filter((n) => n.said).map(sayAction)]; } // what another module notes and wants said
+function tellActions(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
   const names = (list) => some(list.map((n) => `"${n.control.join(' › ')}"`), 20, ', '); const u = notes.filter((n) => n.what === UNCLEAR); const g = notes.filter((n) => n.what === ALONE); const e = notes.filter((n) => n.what === EMPTIES); const h = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.choice}`);
   const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
