@@ -1,5 +1,6 @@
 /**
- * Drawings (WebGL) come out as with a graphics chip where Chrome does the chip's work in software (live-session.mjs DRAW_ARGS), on both sides alike.
+ * skills/stardust/scripts/lib/shader-limits.mjs — owns how the limits in a page's shaders are read, on both sides alike.
+ * Drawings (WebGL) come out as with a graphics chip where Chrome does the chip's work in software (live-session.mjs DRAW_ARGS).
  * GLSL leaves clamp(x, low, high) open when low is above high. Chips give min(max(x, low), high), the software gives `low`, and a page whose shader has its limits the wrong
  * way round shows its drawing to every visitor and an empty place to us. So that formula, the standard's own, is written into the shader before the page hands it over.
  * Left as it is: limits that are two numbers in the right order, a clamp that cannot be read with certainty, a shader that brings its own. One that does not compile afterwards is

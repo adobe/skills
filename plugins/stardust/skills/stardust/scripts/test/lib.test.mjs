@@ -36,14 +36,14 @@ const LIB = join(HERE, '..', 'lib');
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 
-check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs, design-files.mjs and live-stop.mjs (read when called)', () => {
+check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs, design-files.mjs, live-stop.mjs and shader-limits.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'findings.mjs', 'foundation.mjs', 'kinds.mjs', 'live-stop.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'findings.mjs', 'foundation.mjs', 'kinds.mjs', 'live-stop.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'shader-limits.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
     assert.match(src.slice(0, 2500), /\bOwns?\b|\bowns\b|one copy/, `${f}: says what it owns`);
-    if (!['resolve.mjs', 'da-token.mjs', 'sizing.mjs', 'tokens.mjs', 'design-files.mjs', 'live-stop.mjs'].includes(f)) assert.ok(!/from 'node:(fs|child_process)'/.test(src), `${f}: no I/O modules`);
+    if (!['resolve.mjs', 'da-token.mjs', 'sizing.mjs', 'tokens.mjs', 'design-files.mjs', 'live-stop.mjs', 'shader-limits.mjs'].includes(f)) assert.ok(!/from 'node:(fs|child_process)'/.test(src), `${f}: no I/O modules`);
   }
 });
 
