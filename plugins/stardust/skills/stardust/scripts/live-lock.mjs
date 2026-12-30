@@ -8,6 +8,8 @@
  *                       read is stopped and listed. Call it after the page is loaded and the cookie question is answered, before the first press.
  *   mayPress(target)    the names. A control that sends a form, buys, books, votes, follows is not pressed at all.
  *
+ * Not covered: what a page sends through a WebSocket is listed, not stopped, and a GET at the site's own host passes unless its address says that it acts.
+ *
  * Every script that presses on a page of the source goes through both. A library: no CLI. The lock is for our own hands: it does not hide who we are
  * and opens nothing that is closed.
  */
