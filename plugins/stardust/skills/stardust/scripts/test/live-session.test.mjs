@@ -293,6 +293,7 @@ await checkAsync('pageDenial: a read past the probe deadline is a failed read â€
 // status/headers a reload answers with.
 const LIVE_URL = 'https://www.example.com/';
 const GOTO_STATE_ROOT = mkdtempSync(join(tmpdir(), 'live-goto-tests-'));
+process.chdir(GOTO_STATE_ROOT); // no project: started where a folder stardust/ is, in the plugin too, its loads would be written down there
 const gotoLive = (page, url, options = {}) => session.gotoLive(page, url, {
   ...options,
   throttle: { stateRoot: GOTO_STATE_ROOT, paceMs: 0, maxParallel: 0, now: () => 1000, ...options.throttle },
@@ -1053,6 +1054,20 @@ await checkAsync('gotoLive: a clean navigation after a hold counts toward recove
     assert.equal(state.adaptive.successes, 1);
     assert.equal(state.adaptive.answered, true);
   } finally { rmSync(stateRoot, { recursive: true, force: true }); }
+});
+await checkAsync('adaptive throttle: our own pages refuse nobody: a load that ran out of time there slows nothing down, an answer that asks for less does; a source hosted there is a source', async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), 'live-own-')); const dir = mkdtempSync(join(tmpdir(), 'own-project-')); const was = process.cwd(); const OURS = 'https://main--x--y.aem.page/a';
+  const options = { stateRoot, paceMs: 1000, maxParallel: 2 }; const page = { waitForTimeout: async () => {} }; const late = async () => { throw Object.assign(new Error('page.goto: Timeout 60000ms exceeded.'), { name: 'TimeoutError' }); };
+  const pace = (url) => { try { return JSON.parse(readFileSync(join(session.liveHostStateDir(url, { stateRoot }), 'throttle.json'), 'utf8')).adaptive; } catch { return {}; } };
+  mkdirSync(join(dir, 'stardust')); fs.writeFileSync(join(dir, 'stardust/state.json'), JSON.stringify({ site: { originUrl: 'https://main--shop--z.aem.live/' } })); process.chdir(dir);
+  try {
+    await stderrOf(async () => {
+      for (const url of [OURS, 'https://main--shop--z.aem.live/b']) { await session.recordLiveNavigationSuccess(url, options); for (let n = 0; n < 2; n += 1) await assert.rejects(session.runLiveNavigation(page, url, late, { ...options, paceMs: 1 }), /Timeout/); await session.recordLiveBotSignal(url, options); }
+      assert.ok(!pace(OURS).signalSeen, JSON.stringify(pace(OURS))); assert.equal(pace('https://main--shop--z.aem.live/b').signalSeen, true);
+      await session.runLiveNavigation(page, OURS, async () => ({ url: () => OURS, status: () => 429, headers: () => ({}) }), options);
+    });
+    assert.equal(pace(OURS).signalSeen, true); assert.equal(pace(OURS).paceMs, 2000);
+  } finally { process.chdir(was); rmSync(stateRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); }
 });
 await checkAsync('adaptive throttle: TTL expiry clears answered and hold before transport classification', async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), 'live-answered-ttl-'));
@@ -2221,6 +2236,6 @@ await checkAsync('the loads of a project\'s live pages are counted in it: not ou
   } finally { process.chdir(was); }
 });
 
-rmSync(GOTO_STATE_ROOT, { recursive: true, force: true });
+process.chdir(tmpdir()); rmSync(GOTO_STATE_ROOT, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nlive-session: all ${checks} checks passed`);
 process.exit(failed ? 1 : 0);
