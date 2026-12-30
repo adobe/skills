@@ -6,6 +6,7 @@
  */
 /* eslint-disable no-console, max-len, object-curly-newline */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +33,11 @@ await t.check('a card that changes by itself, still on ours: right against the d
   const x = t.record('card'); assert.ok(states('card'), r.out); assert.ok(base('card').other, 'compared with the load that shows the same design'); assert.equal(x.pass, false, r.out); assert.ok(x.reasons.some((y) => /turns by itself every 3 s on the live page, ours never does/.test(y)), JSON.stringify(x.reasons)); assert.equal(x.pixelPass, true);
 });
 await t.check('ours changes it too: it passes, whichever design is seen', () => assert.equal(t.record('turner').pass, true, r.out));
-await t.check('another design at every visit, and nothing that changes it: it passes, and a line says to look', () => { assert.equal(t.record('visit').pass, true, r.out); assert.match(said, /REPAIR visit — [^\n]*another of its 3 designs in the other load/); assert.match(said, /visit: 1440: compared with a second state[^\n]*\(the load of [\d :-]+ UTC, not the one of/); });
+await t.check('another design at every visit, and nothing that changes it: ours is right against the load that shows its design, a line says to look, and it passes once somebody has read the script', async () => {
+  const x = t.record('visit'); assert.equal(x.pixelPass, true, r.out); assert.equal(x.reasons.length, 1, x.reasons.join('\n')); assert.match(x.reasons[0], /it stood still.*not-seen\.mjs --page visit/); assert.doesNotMatch(r.out, /visit fails again\. The live page is looked at again for:[^\n]*stood still/);
+  assert.match(said, /REPAIR visit — [^\n]*another of its 3 designs in the other load/); assert.match(said, /visit: 1440: compared with a second state[^\n]*\(the load of [\d :-]+ UTC, not the one of/);
+  t.put('live.txt', 'the server chooses the design'); execFileSync(process.execPath, ['stardust/scripts/replica/not-seen.mjs', '--page', 'visit', '--name', x.unseen[0].name, '--script', 'live.txt', '--words', 'the server chooses', '--why', 'one design for each visit'], { cwd: t.cwd }); const again = await t.run('--only', 'visit'); assert.equal(t.record('visit').pass, true, again.out);
+});
 await t.check('a load with the words of another site is no state', () => { assert.ok(!states('mail'), r.out); assert.equal(t.record('mail').pass, false); });
 await t.check('a load that did not come up whole is no state', () => { assert.ok(!states('half'), r.out); assert.equal(t.record('half').pass, false); });
 t.end();

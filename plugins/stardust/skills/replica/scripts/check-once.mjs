@@ -453,7 +453,7 @@ export function widthResult(row, read) {
 }
 /**
  * A page that fails again, before the second look at its live page: what of it no look can change, and what is looked at again. Final are: all reasons of a width
- * that waits for no look; what only our page can cause (too wide, a hand-made mask, the smoothing of type); and a missing text, a changed word, a link or an alt
+ * that waits for no look; what only our page can cause (too wide, a hand-made mask, the smoothing of type), and what waits for an answer (not-seen.mjs); and a missing text, a changed word, a link or an alt
  * text that is the same at three widths or more, for each width is a load of its own of the live page. Not one with a number in it, one the live page is
  * known to change (`changing`: texts), nor at a width where some texts came late (`late`). In doubt: looked at again. Pure. → { now, again: [{ what, widths }] }
  */
@@ -463,9 +463,9 @@ export function finalNow(widths, waits, { changing = [], late = [] } = {}) {
   const count = new Map(); for (const [w, r] of fails) if (!late.map(Number).includes(w)) for (const what of new Set(partsOf(r).map((x) => x.what))) count.set(what, (count.get(what) || 0) + 1);
   for (const [w, r] of fails) {
     const sure = !waiting.has(w);
-    const parts = partsOf(r); const ours = /^(overflow \+|masks\.json )/; const smooth = (r.content || []).filter((c) => c.kind === 'smoothing').map((c) => say.smoothing(c));
+    const parts = partsOf(r); const ours = /^(overflow \+|masks\.json )/; const never = (r.content || []).filter((c) => c.kind === 'smoothing' || c.noLook).map((c) => say[c.kind](c));
     for (const x of parts) put(sure || (count.get(x.what) >= 3 && !late.map(Number).includes(w) && !/\d/.test(x.text) && !changing.some((t) => t.includes(x.text) || x.text.includes(t))) ? 'now' : 'again', x.what, w);
-    for (const x of r.reasons) if (!/^missing text \d|^and \d+ more content/.test(x) && !parts.some((y) => y.what === x)) put(sure || ours.test(x) || smooth.includes(x) ? 'now' : 'again', x, w);
+    for (const x of r.reasons) if (!/^missing text \d|^and \d+ more content/.test(x) && !parts.some((y) => y.what === x)) put(sure || ours.test(x) || never.includes(x) ? 'now' : 'again', x, w);
   }
   return Object.fromEntries(Object.entries(by).map(([k, m]) => [k, [...m].map(([what, ws]) => ({ what, widths: ws }))]));
 }
@@ -2084,7 +2084,7 @@ function notAsked(r, base, snap) {
  */
 async function rightAgainst(o, r, base, state) {
   const w = o.width; const ours = join(tableDir(o, w), o.slug, 'eds.png'); const snap = readJson(join(state, 'live-snapshot.json')); if (!existsSync(ours) || !snap || (readJson(join(state, 'baseline.json')) || {}).stable === false) return false;
-  if ([...(r.missing || []), ...(r.content || [])].length && notAsked(r, base, snap).length < [...(r.missing || []), ...(r.content || [])].length) return false;
+  const asked = [...(r.missing || []), ...(r.content || []).filter((p) => !p.noLook)]; if (notAsked(r, base, snap).length < asked.length) return false; // noLook: no load of the live page says anything about it
   const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href); const { COMPARES, room, withBrowser: place } = await import('./run-queue.mjs'); const { realDeps } = await import(pathToFileURL(join(HERE, 'reference.mjs')).href); const need = gateAll.compareBytes([join(state, 'baseline.png'), ours].map(realDeps.size)); const out = join(state, 'ours-diff.png'); let px = null;
   await place(async () => { const c = await run('node', [join(HERE, 'pixel-compare.mjs'), join(state, 'baseline.png'), ours, '--out', out, '--threshold', String(o.threshold), '--offset-max', 'published', '--json', '--timeout', '300', '--tint', String(TINT), '--spots', '--no-pass-picture']); try { px = JSON.parse(c.out); } catch { px = null; } }, { dir: COMPARES, slots: 2, takes: need > gateAll.COMPARE_LARGE ? 2 : 1, fits: () => { const free = room(); return free === null || free > need; } });
   rmSync(out, { force: true }); return !!px && !px.error && gateAll.verdict({ pixel: px }, { threshold: o.threshold, heightTol: HEIGHT_TOL, clipOn: false, contentOn: false }).pixelOnlyPass;
