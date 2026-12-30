@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, inFrames, installActions, markStart, startNow, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 10; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
