@@ -184,10 +184,10 @@ A pass says less than it seems: the colours are compared roughly, and beside a v
 Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
 
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
-Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the first box that
-causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. Where the rows
+Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the box that
+causes most of it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. Where the rows
 fit and most of the difference lies inside pictures that are a part of a pixel higher or lower than on the live page, it says that: a probable cause. The source's own rule for
-the frame follows where the saved styles give it (also in the page file, "## Pictures"): build it that way from the start. A second one names pictures that ours draws from a file of
+the frame follows where the saved styles give it: build it that way. A second one names pictures that ours draws from a file of
 another width than the live page, a third those that show another part of themselves (`object-position`, or a file the source cuts first). Both stand only where
 the difference lies mostly in pictures or a spot lies in one. The page file has it all before you build: `file 400w 750w (A)`, the list and its `sizes` in "## Pictures".
 

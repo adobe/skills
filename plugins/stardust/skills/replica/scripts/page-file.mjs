@@ -163,7 +163,7 @@ export function stackKeys(side) {
 }
 const LISTS = 4; // lists of copies that are written out per page
 /** → { text, items, counts }: the page file. */
-export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null, frames = [], rings = [] } = {}) {
+export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen = null, rings = [] } = {}) {
   const { items, counts, unitOf, units: itemUnits } = itemsOf(sides, { shared }); const types = new Map(); const widths = sides.map((s) => s.width); let short = 0;
   const letter = (at) => { const t = typeOf(at); if (!types.has(t)) types.set(t, `t${types.size + 1}`); return types.get(t); };
   const colours = (at) => { const v = at.map((e) => (e && e.on && e.said ? hex(e.said.bg) || 'none' : null)); return v.every((x) => x === null || x === 'none') ? '' : ` bg ${row(v)}`; };
@@ -214,7 +214,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     const bg = colours(at); const deco = at.some((x) => x && x.on && x.said && (x.flags & 16) && !x.said.bg); lines.push({ it, line: `${line}${bg}${deco ? ' DECO' : ''}${state} @ ${box}${stacked(it)}` });
   }
   const html = `stardust/current/pages/${slug}.html`; const listed = [...offers].sort(([, a], [, b]) => (a.letter || '~').localeCompare(b.letter || '~'));
-  const pictures = [...(listed.length ? ['The source offers copies of these pictures and the browser chose. From a copy of another width every edge in them differs: give ours the same widths (srcset "…?width=768 768w, …") and sizes.', ...listed.filter(([, l]) => l.letter).map(([k, l]) => `${l.letter}: ${l.n} picture${l.n > 1 ? 's' : ''}, ${k}`), ...(listed.length > LISTS ? [`${listed.length - LISTS} more lists: srcset and sizes in ${html}`] : [])] : []), ...frames];
+  const pictures = [...(listed.length ? ['The source offers copies of these pictures and the browser chose. From a copy of another width every edge in them differs: give ours the same widths (srcset "…?width=768 768w, …") and sizes.', ...listed.filter(([, l]) => l.letter).map(([k, l]) => `${l.letter}: ${l.n} picture${l.n > 1 ? 's' : ''}, ${k}`), ...(listed.length > LISTS ? [`${listed.length - LISTS} more lists: srcset and sizes in ${html}`] : [])] : [])];
   const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
     `Made from the frozen captures at ${widths.join(', ')} px. One element per line, in the order of the page, indented below the element that holds it. "## n" starts a part of this file, not of the page.`,
     `After "@": its box, x,y,width,height in px from the page's top left corner, to 0.1 px, one per width (${widths.join(' | ')}): x,y alone = the size given last, "-" = not drawn there. t1, t2 … = its type, listed below ("=" the same as the width before).`,
@@ -440,19 +440,19 @@ export function savedSheets(html, base, files) {
 /**
  * The rule by which the source gives its pictures their height, where that is a number of its own (a padding of 75.8 %, an aspect-ratio, a height) that comes to within 3 px of the
  * file's shape: from the file alone ours would be a part of a pixel higher or lower, and that shows in every edge. Said for a kind of frame that stands three times or more on the page,
- * and only where the rule read from the sheets gives the height that was measured; else nothing. → [line]. Pure.
+ * and only where the rule read from the sheets gives the height that was measured; else nothing. → the lines of the first such frame. Pure.
  */
 export function pictureFrames({ sides, units, sheets, height }) {
   const k = sides.findIndex((s) => s.width >= 768); const side = sides[Math.max(0, k)]; if (!side) return []; const { els } = side; const holds = new Map(); const content = els.filter((e) => e.on && e.said && (e.own || e.said.nat || (isPicture(e) && e.tag !== 'picture')));
   for (const e of content) for (let p = e; p; p = els[p.parent]) holds.set(p, (holds.get(p) || 0) + 1);
   const kinds = new Map(); for (const e of content) if (e.tag === 'img' && e.said.nat && !e.chrome && !e.state && e.box[2] >= 100) { let f = e; for (let p = els[e.parent]; p && !/^(body|main)$/.test(p.tag) && holds.get(p) === 1; p = els[p.parent]) f = p; const [w, h] = e.said.nat.split('x').map(Number); if (f !== e && Math.abs((e.box[2] * h) / w - f.box[3]) < 3) { let way = ''; for (let p = e; p !== f; p = els[p.parent]) way = ` ${p.tag}${way}`; const key = `${f.tag}.${f.sel.split('.')[1] || ''}${way}`; kinds.set(key, [...(kinds.get(key) || []), f]); } }
-  return [...kinds.values()].filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 2).flatMap((list) => {
+  return [...kinds.values()].filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 2).reduce((found, list) => {
+    if (found.length) return found;
     const shape = (e) => { let p = els[e.i]; while (p.tag !== 'img' || !p.said) p = els[p.i + 1]; const [w, h] = p.said.nat.split('x').map(Number); return [p.box[3], (p.box[2] * h) / w]; }; if (list.filter((f) => shape(f).some((h) => Math.abs(h - f.box[3]) >= 0.1)).length < list.length / 2) return []; // the frame has the file's shape: nothing to take over
     const some = [...new Map([...list].reverse().map((f) => [Math.round((1000 * f.box[3]) / f.box[2]), f])).values()].reverse().slice(0, 3); const of = (f) => stylesOf({ sides, units, tops: [units.find((u) => u.at[sides.indexOf(side)] === f)], sheets, height }).lines;
     const right = (f) => [...of(f).join('\n').matchAll(/(?:padding (?:0(?:px)? 0(?:px)? )?([\d.]+)%|aspect-ratio ([\d.]+)(?: ?\/ ?([\d.]+))?|[{;] height ([\d.]+)px)/g)].some(([, pad, a, b, px]) => Math.abs((pad ? (pad / 100) * f.box[2] : a ? (f.box[2] * (b || 1)) / a : Number(px)) - f.box[3]) < 0.1);
-    if (!some.every(right)) return []; const [first, ...rest] = some.map((f) => of(f)); const own = rest.map((l) => /padding [^;}]*?([\d.]+%)|aspect-ratio ([^;}|]+)|[{;] (height [\d.]+px)/.exec(l.join('\n'))).map((m) => (m ? m[1] || m[2] || m[3] : '').trim()).filter(Boolean);
-    return [`${list.length} pictures stand in a frame like this, whose height is a number of its own${own.length ? ` (the next: ${own.join(', ')})` : ''}. Take it over: from the file's shape alone ours are a part of a pixel off, and every edge in them differs.`, ...first];
-  });
+    return some.every(right) ? of(some[0]) : [];
+  }, []);
 }
 const cssFiles = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? cssFiles(join(d, f.name)) : f.name.endsWith('.css') ? [join(d, f.name)] : [])) : []);
 /** pictureFrames of a page that is frozen and saved, else []. Whatever is wrong with a record, nothing ends here. */
@@ -470,8 +470,8 @@ export function ringsOf(slug, snaps = load(slug, WIDTHS)) {
   } catch { return []; }
 }
 const frameLines = new Map();
-/** The first of them on one line, for a hint of check-once.mjs, or ''. Worked out once per page. */
-export function frameLine(slug) { if (!frameLines.has(slug)) { const l = framesOf(slug); const next = l.findIndex((x, i) => i && / pictures stand in a frame /.test(x)); frameLines.set(slug, l.slice(1, next < 0 ? undefined : next).map((x) => x.trim().replace(/ @ [-\d,.]+/, '').replace(/ \{ hovered[^}]*\}/g, '').replace(/ \*(?=[; ])/g, '')).join(' ')); } return frameLines.get(slug); }
+/** The same on one line, for a hint of check-once.mjs, or ''. Worked out once per page. */
+export function frameLine(slug) { if (!frameLines.has(slug)) { frameLines.set(slug, framesOf(slug).map((x) => x.trim().replace(/ @ [-\d,.]+/, '').replace(/ \{ hovered[^}]*\}/g, '').replace(/ \*(?=[; ])/g, '')).join(' ')); } return frameLines.get(slug); }
 /** page-file.mjs styles: prints one part. */
 function styles(slug, part, { widths, up, nth, shared }) {
   const snaps = load(slug, widths); const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const saved = `stardust/current/pages/${slug}.html`; if (!existsSync(saved)) { console.error(`page-file: ${saved} is not there: its style tags and links are needed`); return 2; }
@@ -520,7 +520,7 @@ async function main(argv) {
   if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map((s) => ({ ...readSide(s), copies: picturesBy(s, savedLists(slug)) })), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), frames: framesOf(slug, snaps), rings: ringsOf(slug, snaps) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map((s) => ({ ...readSide(s), copies: picturesBy(s, savedLists(slug)) })), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), rings: ringsOf(slug, snaps) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;
