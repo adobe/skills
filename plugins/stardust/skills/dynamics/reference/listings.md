@@ -67,6 +67,7 @@ first remedy, in this order:
    Per content type add its Tier-2 fields (`publishdate`, `category`, …) from § Listings
    contract; a `text` property (`select: main`, `value: textContent(el)`) when search excerpts
    are wanted; a `lang` property per locale tree (a scoped index per tree, locale-trees.md).
+   `attribute(el, 'className')` comes as a list in the JSON (`["a", "b"]`), not as the text `a b`.
 2. Commit and push the code branch (deploy's Code stage).
 3. Make sure the pages are published LIVE — the indexer reads live-published pages only; a
    preview-only tree gives an empty index.
