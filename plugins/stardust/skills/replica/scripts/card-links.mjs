@@ -3,40 +3,67 @@
  * skills/replica/scripts/card-links.mjs — a card whose picture leads nowhere on ours and opens the card's page on the live site.
  *
  * On many sites the whole card is a link. Ours stretches the link of the title over the card (`a::after { position: absolute; inset: 0 }`). A box between the link and
- * the card that is positioned, or holds what is positioned inside it in another way, ends that layer: then it covers the title only. The picture is right, the link is
+ * the card that is positioned, or holds what is positioned inside it in another way, ends that layer: then it covers the title only, or, where the layer is made larger and
+ * a box cuts it, a part of the card. Or there is no layer, and the title alone is the link. What counts is how much of the picture the link covers. The picture is right, the link is
  * there, its words and address are right, so no other question of the check sees it. It is read from the page as it stands, nothing is pressed
  * (and `pointer-events` says nothing here: it is off everywhere while the picture is taken).
- * Not seen: a picture that is lost only under the pointer. It is a line to repair, it fails nothing. Imported by check-once.mjs and close-run.mjs.
+ * Not seen: a picture that is lost only under the pointer, a small drawing that lies over the layer. It is a line to repair, it fails nothing. Imported by check-once.mjs and close-run.mjs.
  */
 const SHOWN = 3; // cards named in the line
 
-/** Runs IN THE PAGE: the stretched links whose layer ends before the middle of their card's picture, which is in no other link → [{ href, text, by, layer }]. */
+/**
+ * Runs IN THE PAGE: the links whose own box, or whose layer over the card (::before, ::after), leaves out more than a tenth of a picture of their card, one that is in no
+ * other link → [{ href, text, by, layer, dead: [[x, w, h, covered per cent], …] }]; without a layer `by` and `layer` are null. The card is the largest box around the link with no other address in it; beside a title that is a heading a link to the author or a topic does not end it, the next heading does.
+ */
 export function shortLayers() {
-  const PICTURE = 'img,video,svg'; const LEAST = 40; const num = parseFloat;
-  const boxOf = (e) => e.getBoundingClientRect(); const seen = (e) => e.checkVisibility({ visibilityProperty: true }); const nameOf = (e) => `${e.localName}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}`;
+  const PICTURE = 'img,video,svg'; const LEAST = 40; const COVERED = 0.9; const num = (v) => parseFloat(v) || 0;
+  const boxOf = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }; const seen = (e) => e.checkVisibility({ visibilityProperty: true }); const nameOf = (e) => `${e.localName}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}`;
   const holds = (e) => { const s = getComputedStyle(e); return s.position !== 'static' || [s.transform, s.filter, s.perspective, s.backdropFilter].some((v) => v && v !== 'none') || /transform|filter|perspective/.test(s.willChange) || /paint|layout|strict|content/.test(s.contain); };
-  const pictures = [...document.querySelectorAll(PICTURE)].filter((e) => { const b = boxOf(e); return b.width >= LEAST && b.height >= LEAST && seen(e) && !e.parentElement.closest('svg') && !e.closest('a[href],button') && getComputedStyle(e).cursor !== 'pointer'; }); if (!pictures.length) return [];
-  const out = [];
+  // the part of a box that is not cut off by a box around it: from = its own element, or the one that holds a drawn layer
+  const cut = (b, from, own) => {
+    let [l, t, r, d] = [b.x, b.y, b.x + b.w, b.y + b.h];
+    for (let e = own ? from : from.parentElement, out = !own && getComputedStyle(from).position === 'absolute'; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e); if (out && !holds(e)) continue; out = s.position === 'absolute'; if (s.position === 'fixed') break; if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const c = boxOf(e); l = Math.max(l, c.x); t = Math.max(t, c.y); r = Math.min(r, c.x + c.w); d = Math.min(d, c.y + c.h);
+    }
+    return { x: l, y: t, w: Math.max(0, r - l), h: Math.max(0, d - t) };
+  };
+  const pictures = [...document.querySelectorAll(PICTURE)].map((e) => ({ e, b: boxOf(e) })).filter(({ e, b }) => b.w >= LEAST && b.h >= LEAST && seen(e) && cut(b, e, false).w >= LEAST && !e.parentElement.closest('svg') && !e.closest('a[href],button') && getComputedStyle(e).cursor !== 'pointer'); if (!pictures.length) return [];
+  const share = (p, b) => (Math.max(0, Math.min(p.x + p.w, b.x + b.w) - Math.max(p.x, b.x)) * Math.max(0, Math.min(p.y + p.h, b.y + b.h) - Math.max(p.y, b.y))) / (p.w * p.h || 1);
+  const links = [];
   for (const a of document.querySelectorAll('a[href]')) {
-    const layer = ['::before', '::after'].map((p) => [p, getComputedStyle(a, p)]).find(([, s]) => s.content !== 'none' && s.content !== 'normal' && s.position === 'absolute'); if (!layer || !seen(a)) continue;
-    let by = a; while (by && !holds(by)) by = by.parentElement; if (!by || by === document.body || by === document.documentElement) continue;
-    const b = boxOf(by); if (num(layer[1].width) < b.width * 0.9 || num(layer[1].height) < b.height * 0.9) continue; // a drawing of its own, not a layer over the card
-    const over = (e) => { const p = boxOf(e); const [x, y] = [p.left + p.width / 2, p.top + p.height / 2]; return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; }; if (a.querySelector(PICTURE) || pictures.some(over)) continue;
-    // its card: the nearest box that holds a picture, as long as no other address is in it
-    let card = by.parentElement; while (card && card !== document.body && ![...card.querySelectorAll('a[href]')].some((x) => x.href !== a.href) && !pictures.some((e) => card.contains(e))) card = card.parentElement;
-    if (!card || card === document.body || [...card.querySelectorAll('a[href]')].some((x) => x.href !== a.href)) continue;
-    out.push({ href: a.href, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60), by: nameOf(by), layer: `${nameOf(a)}${layer[0]}` });
+    if (!seen(a)) continue; const drawn = ['::before', '::after'].map((p) => [p, getComputedStyle(a, p)]).find(([, s]) => s.content !== 'none' && s.content !== 'normal' && s.position === 'absolute');
+    let by = null; let over = boxOf(a);
+    if (drawn) {
+      by = a; while (by && !holds(by)) by = by.parentElement; if (!by || by === document.body || by === document.documentElement) by = null; const b = by && boxOf(by); const [w, h] = [num(drawn[1].width), num(drawn[1].height)];
+      if (!by || w < b.w * 0.9 || h < b.h * 0.9) by = null; // a drawing of its own, not a layer over the card
+      else over = cut({ x: b.x + by.clientLeft + num(drawn[1].left), y: b.y + by.clientTop + num(drawn[1].top), w, h }, by, true); // it can reach out of the box that holds it, or be cut by it
+    }
+    links.push({ a, href: a.href, by, over, layer: by && `${nameOf(a)}${drawn[0]}` });
+  }
+  const at = new Map(); links.forEach((l) => at.set(l.href, [...(at.get(l.href) || []), l])); const out = [];
+  for (const [href, same] of at) { // one of them is enough: a title over the whole card, "Read more" for itself
+    const told = new Set();
+    for (const { a, by, layer } of [...same].sort((x, y) => !!y.by - !!x.by)) {
+      const title = (x) => x.closest('h1,h2,h3,h4,h5,h6'); const other = (x) => x.href !== href && (!title(a) || title(x)); let card = null; for (let c = a.parentElement; c && c !== document.body && ![...c.querySelectorAll('a[href]')].some(other); c = c.parentElement) card = c; if (!card || told.has(card)) continue; told.add(card);
+      const dead = pictures.filter(({ e }) => card.contains(e)).map(({ e, b }) => ({ b, part: Math.max(...same.map((l) => share(cut(b, e, false), l.over))) })).filter((d) => d.part < COVERED).map(({ b, part }) => [b.x + window.scrollX, b.w, b.h, 100 * part].map(Math.round)); if (!dead.length) continue;
+      out.push({ href, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60), by: by && nameOf(by), layer, dead });
+    }
   }
   return out;
 }
-/** Of those the ones where a link to the same address holds a picture on the live page. els = readSide(snapshot).els; same = (address on live) → key, ours = (address on ours) → key. Pure. */
+/** Of those the ones where a link to the same address holds that picture on the live page: as large, as far to the right. els = readSide(snapshot).els; same = (address on live) → key, ours = (address on ours) → key. Pure. */
 export function deadPictures(short, els, { live, ours }) {
-  if (!(short || []).length) return []; const to = new Set();
-  for (const e of els) if (e && e.on && e.tag === 'a' && e.attrs.href) for (let i = e.i + 1; i <= e.end; i += 1) { const x = els[i]; if (x && x.on && /^(img|video|svg|canvas)$/.test(x.tag) && x.box[2] >= 40 && x.box[3] >= 40) { to.add(live(e.attrs.href)); break; } }
-  return short.filter((s) => to.has(ours(s.href)));
+  if (!(short || []).length) return []; const to = new Map(); const near = (p, q) => Math.abs(p[0] - q[0]) <= 8 && [1, 2].every((i) => Math.abs(p[i] - q[i]) <= Math.max(4, q[i] * 0.1));
+  for (const e of els) if (e && e.on && e.tag === 'a' && e.attrs.href) for (let i = e.i + 1; i <= e.end; i += 1) { const x = els[i]; if (x && x.on && /^(img|video|svg|canvas)$/.test(x.tag) && x.box[2] >= 40 && x.box[3] >= 40) { const k = live(e.attrs.href); to.set(k, [...(to.get(k) || []), [x.box[0], x.box[2], x.box[3]]]); } }
+  return short.flatMap(({ dead, ...s }) => { const l = dead.filter((p) => (to.get(ours(s.href)) || []).some((q) => near(p, q))); return l.length ? [{ ...s, part: Math.min(...l.map((p) => p[3])) }] : []; });
 }
 /** The lines of a page, one for each layer and the box that ends it, with the widths. Pure. */
 export function cardRepairs(widths = {}) {
-  const by = new Map(); for (const [w, r] of Object.entries(widths)) for (const c of r.cards || []) { const k = `${c.layer} ${c.by}`; const v = by.get(k) || by.set(k, { ...c, widths: new Set(), texts: new Set() }).get(k); v.widths.add(w); v.texts.add(c.text); }
-  return [...by.values()].map((v) => { const t = [...v.texts]; return `${[...v.widths].join(', ')}: the picture of ${t.length > 1 ? `${t.length} cards` : 'a card'} leads nowhere, on the live page it opens what the title opens: ${t.slice(0, SHOWN).map((x) => `"${x}"`).join(', ')}${t.length > SHOWN ? ` and ${t.length - SHOWN} more` : ''}. The layer ${v.layer} ends at ${v.by}, which is positioned (or has a transform, a filter): take that off it and position the card`; });
+  const by = new Map(); for (const [w, r] of Object.entries(widths)) for (const c of r.cards || []) { const k = `${c.layer} ${c.by}`; const v = by.get(k) || by.set(k, { ...c, widths: new Set(), texts: new Set() }).get(k); v.widths.add(w); v.texts.add(c.text); v.part = Math.min(v.part ?? 100, c.part ?? 0); }
+  return [...by.values()].map((v) => {
+    const t = [...v.texts]; const n = t.length > 1 ? `${t.length} cards` : 'a card'; const what = v.part ? `the link covers only a part (${v.part} %) of the picture of ${n}, on the live page all of it opens` : `the picture of ${n} leads nowhere, on the live page it opens`;
+    const why = v.layer ? `The layer ${v.layer} ends at ${v.by}, which is positioned (or has a transform, a filter) or cuts it: take that off it and position the card` : 'The link is as large as its words: stretch a layer of it over the card (::after, position: absolute, inset: 0) and position the card';
+    return `${[...v.widths].join(', ')}: ${what} what the title opens: ${t.slice(0, SHOWN).map((x) => `"${x}"`).join(', ')}${t.length > SHOWN ? ` and ${t.length - SHOWN} more` : ''}. ${why}`;
+  });
 }

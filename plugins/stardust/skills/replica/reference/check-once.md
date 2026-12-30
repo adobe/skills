@@ -199,8 +199,9 @@ by the check: a copy that is wrong only at another hour. Read the hours from the
 chooses the state and not the browser, say so in your report.
 
 **A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
-is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer: position
-the card, and nothing between it and the link. A picture that is lost only under the pointer is not seen: look at it by hand.
+is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:
+position the card, and nothing between it and the link. The line says so too when the link covers less than nine tenths of the picture,
+or only its own words. A picture that is lost only under the pointer is not seen: look at it by hand.
 
 **What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
 where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the
