@@ -2650,6 +2650,29 @@ for (const [name, args, env] of [['failed', [], EDS_FAIL], ['failed and pruned',
     } finally { done(); }
   });
 }
+for (const [name, waived] of [['without waives', {}], ['that waives capture', { waives: ['capture'] }]]) {
+  check(`--compare-only: an override ${name} never delivers an outdated page, whose measured content failure stands in the ledger`, () => {
+    const { root, out, gateAll, put, rows, done } = sandbox(['a'], { probes: true });
+    try {
+      const pages = join(root, 'stardust/rollout/coverage/pages.json');
+      put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: [{ slug: 'a', path: '/a', delivery: { status: 'deployed', deployedUrl: 'https://eds.example/a' } }] }));
+      const ledger = () => { // the real update-coverage --gate on the table this run wrote
+        const u = spawnSync(process.execPath, [join(HERE, '../../../rollout/scripts/update-coverage.mjs'), '--gate', join(out, 'summary.json')], { cwd: root, encoding: 'utf8' });
+        assert.equal(u.status, 0, u.stdout + u.stderr);
+        const { status, gate } = JSON.parse(readFileSync(pages, 'utf8')).pages[0].delivery; return [status, gate.pass, gate.reasons];
+      };
+      put('stardust/replica/gates/all-1440/overrides.json', JSON.stringify({ a: { verdict: 'accepted', reason: 'a tier shift', ...waived } }));
+      gateAll([], { STUB_BY_SLUG: JSON.stringify({ a: { 'content-presence': { missing: 2 } } }) });
+      const measured = ledger();
+      assert.deepEqual([rows().a.unwaived, measured], [['content'], ['failed', false, ['content MISSING 2 / HIDDEN 0']]]);
+      editCards(put);
+      const r = gateAll(['--compare-only']);
+      assert.deepEqual([r.status, rows().a.failing, rows().a.unwaived, rows().a.passWithOverride], [2, ['capture'], ['capture'], false]);
+      assert.deepEqual(ledger(), measured, 'no verdict: the ledger keeps the measured one');
+      assert.equal(JSON.parse(readFileSync(join(out, 'a/probes.json'), 'utf8')).content.totals.missing, 2);
+    } finally { done(); }
+  });
+}
 check('--compare-only after a job killed between a new EDS capture and its probes: an error row, never a pass on the old probe results', () => {
   const { out, gateAll, put, rows, done } = sandbox(['a'], { probes: true });
   try {

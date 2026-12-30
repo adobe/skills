@@ -62,7 +62,8 @@
  * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
  * The EDS capture of a page without a pass follows the same rule: eds.json records the URL and the local build inputs
  * it was taken with (`edsChanged`); one of them differs or is not on record → a new eds.png, the origin side kept.
- * --compare-only takes no capture: such a page is an error row, unless nothing is on record.
+ * --compare-only takes no capture: such a page is an error row no override waives, unless nothing is
+ * on record.
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -801,7 +802,8 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
   // an errored probe is a failing criterion no override waives ('probe' is not in WAIVABLE)
   const failing = [[!compared, 'capture'], [compared && !pixelPass, 'pixel'], [compared && !heightPass, 'height'], [clipPass === false, 'clip'], [contentPass === false, 'content'], [unitPass === false, 'units'], [fontReasons.length > 0, 'fonts'], [probeErrors.length > 0, 'probe']].filter(([f]) => f).map(([, c]) => c);
   const { waives } = overrideScope(override);
-  const unwaived = override ? failing.filter((c) => !waives.includes(c)) : failing;
+  // an outdated capture (--compare-only) can be retaken: nothing to waive, whatever the override says
+  const unwaived = override ? failing.filter((c) => !waives.includes(c) || (c === 'capture' && pixel.outdated)) : failing;
   return { originH, edsH, ...aligned, pixelPass: !!pixelPass, heightPass: !!heightPass, clipped, clipPass, clipAllowance: allowance, contentPass, contentNA, unitPass, pixelOnlyPass, pass, failing, unwaived, passWithOverride: pass || (!!override && !unwaived.length), fontsNotLoaded: fonts, fontChecksSkipped: skipped, probeErrors, reasons, notes };
 }
 // An unstable frozen reference: the origin's error, the pixel error and the row's reason, as one string.
@@ -1614,7 +1616,7 @@ async function main() {
     if (!eds.inputs && (!eds.url || eds.url === edsUrl(p))) continue; // no inputs on record: nothing proven
     const changed = edsChanged(eds, edsUrl(p), () => inputsFor(p));
     if (!changed.length) continue;
-    outdated.add(p.slug); rec(p, 'pixel', { error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });
+    outdated.add(p.slug); rec(p, 'pixel', { outdated: true, error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });
     log(`${p.slug} → ERROR ${results[p.slug].pixel.error}`);
   }
   const reused = new Set();
