@@ -53,9 +53,26 @@ mode (`--state`), a page present only in `state.json` gets `templateId` from its
 - **converting** — `deploy` is mid-flight on this page.
 - **deployed** — pushed to the branch preview; not yet verified.
 - **verified** — renders live (200, blocks decorate, no `about:error`).
-- **failed** — a delivery error; `error` carries the reason. Non-fatal to the run.
+- **failed** — a delivery error, or a failing gate width (`gate: …`); `error`
+  carries the reason. Non-fatal to the run.
 - **stale** — was deployed/verified, but `migrate` re-emitted the page (its
   `sourceHash` changed). Needs re-delivery.
+
+## Gate result (`delivery.gate`)
+
+Run `update-coverage.mjs --gate <table>` once per width. It records each row under
+`widths.<w>`. A later table replaces that width only, whatever host it measured.
+`pass` is the answer over the **recorded** widths: `false` when one fails, `null`
+when none fails but one has only a capture error, else `true`. `reasons` names
+the failing widths.
+
+- No file lists the widths a run must gate. A page measured at 1440 only can be
+  `verified` on that width, and so can a page with no row or with `pass: null`.
+- A failure stays until a `--gate` table passes its own width, also after a
+  re-delivery and when the run no longer gates that width.
+- A record without `widths` (an older version's) counts for the width in its
+  `table` path. It held the last table only. To recover a 1440 failure that a 360
+  table replaced, run `--gate` again on both summaries.
 
 ## Artifact type + fidelity tier (orthogonal to status)
 
@@ -162,8 +179,9 @@ adds no block and is always `convert: []`.
 ## Verify
 
 `verify.mjs` flips delivered pages to `verified` or `failed` based on: reachable
-(HTTP 200 / file present), no `about:error` in the body, and every internal
-`href="/…"` resolving to a known delivered path. Offline `--root <dir>` mode maps
+(HTTP 200 / file present), no `about:error` in the body, every internal
+`href="/…"` resolving to a known delivered path, and no failing gate width
+(§ Gate result). Offline `--root <dir>` mode maps
 each delivered path back to a file for testing against a local export.
 
 ## Optimize gate (findings lifecycle)

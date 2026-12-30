@@ -70,6 +70,19 @@
             "deployedAt": { "type": ["string", "null"], "format": "date-time" },
             "verifiedAt": { "type": ["string", "null"], "format": "date-time" },
             "error": { "type": ["string", "null"], "description": "Failure detail when status == failed." },
+            "gate": {
+              "type": "object",
+              "description": "The published-origin gate (replica gate-all.mjs), written by update-coverage.mjs --gate <table>, one table per width. A record from before `widths` holds the last table's fields at this level.",
+              "properties": {
+                "pass": { "type": ["boolean", "null"], "description": "Over the recorded widths: false = one fails, null = none fails but one has no verdict (a capture error), true = all pass." },
+                "reasons": { "type": "array", "items": { "type": "string" }, "description": "One per failing width: `<w>: <reasons>`." },
+                "widths": {
+                  "type": "object",
+                  "description": "The last recorded result per gate width in px, e.g. 1440.",
+                  "additionalProperties": { "type": "object", "required": ["pass"], "properties": { "pass": { "type": ["boolean", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } }, "override": { "type": ["string", "null"] }, "error": { "type": "string" }, "table": { "type": "string" }, "at": { "type": "string", "format": "date-time" } } }
+                }
+              }
+            },
             "pinned": {
               "type": "object",
               "description": "Delivered on its own track (replica first page first), written by update-coverage.mjs --gate <table> --pin: inventory never re-flags the row stale on a re-render; a page write --status pending|stale removes it.",
