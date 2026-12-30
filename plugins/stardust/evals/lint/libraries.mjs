@@ -39,6 +39,7 @@ export const LIBRARIES = {
   'replica/scripts/open-work.mjs': 'library: which page type can be built now and is not published, imported by run-bg; no CLI',
   'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
   'replica/scripts/reader-heads.mjs': 'library: headings for screen readers only that the live page has and ours lacks, imported by check-once; no CLI',
+  'replica/scripts/day-designs.mjs': 'library: a place of ours that follows the clock, looked at once at every hour, imported by check-once; no CLI',
   'replica/scripts/live-sheets.mjs': 'library: the style sheets of a live page, kept from the answers of its freeze, imported by stitch-shot, reference and page-file; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',

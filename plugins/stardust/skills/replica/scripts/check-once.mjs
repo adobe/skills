@@ -36,6 +36,7 @@ import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from
 import { hardSpaces, spacesLine } from './hard-spaces.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
 import { cardRepairs, deadPictures, shortLayers } from './card-links.mjs';
+import { dayLines, dayRepairs, lookAllDay, readsHour } from './day-designs.mjs';
 import { SHEETS_DIR, sheetsKept } from './live-sheets.mjs';
 import { headRepairs, headsInPage, lostHeads } from './reader-heads.mjs';
 import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
@@ -425,7 +426,7 @@ export function lostAgain(old, now, same) {
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.designs) r.designs = read.designs; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; if (read && read.cards && read.cards.length) r.cards = read.cards; if (read && read.heads && read.heads.length) r.heads = read.heads; if (read && read.spaces && read.spaces.length) r.spaces = read.spaces; if (read && read.steps && read.steps.length) r.steps = read.steps; // pictures that had not come when the page was read
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes; if (read && read.pictures) r.pictures = read.pictures; if (read && read.data) r.data = read.data; if (read && read.mark) r.mark = read.mark; if (read && read.designs) r.designs = read.designs; if (read && read.day) r.day = read.day; if (read && read.late) r.late = read.late; if (read && read.unsure) r.unsure = read.unsure; if (read && read.follows) r.follows = read.follows; if (read && read.cards && read.cards.length) r.cards = read.cards; if (read && read.heads && read.heads.length) r.heads = read.heads; if (read && read.spaces && read.spaces.length) r.spaces = read.spaces; if (read && read.steps && read.steps.length) r.steps = read.steps; // pictures that had not come when the page was read
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error], ...(row.lost ? { lost: row.lost } : {}), ...(row.away ? { away: true } : {}) };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -500,7 +501,7 @@ export function heightsAnyway(rows, blocksOf) {
   return rows.filter((r) => bad.includes(r) || (r.pass && blocksOf(r.slug).some((b) => touched.has(b)))).map((r) => heightLine(r.slug, r.widths)).filter(Boolean);
 }
 /** What is ours to repair and fails nothing: photos that came smaller than the live page's, one line each; data for search engines, and a menu that says where the visitor is, that the live page has and ours has not. → lines */
-export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows), ...headRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
+export const openRepairs = (rows) => [...[...dataRepairs(rows).map((d) => d.line), ...markRepairs(rows), ...headRepairs(rows)].map((l) => `REPAIR ${l}`), ...rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...dayRepairs(r.widths)].map((l) => `REPAIR ${r.slug} — ${l}`))];
 /** The page × width whose places are told (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
   const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
@@ -1384,6 +1385,18 @@ async function checkNow(o) {
       } finally { await b.close().catch(() => {}); }
     });
   };
+  /** Where the live page keeps several designs in one place and our code reads the hour: ours once at every hour of a day (day-designs.mjs), at the widest width up to 1440. A line, no fault. */
+  const days = new Map(); const allDay = async (slug, build, seen, got) => {
+    if (o.stage === 'prototype') return; const w = o.widths.filter((x) => x <= 1440).sort((a, b) => b - a)[0]; const { read, reused } = seen[w] || {}; if (!read || read.error || reused) return; if (days.has(slug)) { read.day = days.get(slug); return; }
+    const code = readsHour([...((got[w] || {}).code || [])].filter((f) => existsSync(f)).map((file) => ({ file, text: readFileSync(file, 'utf8') }))); if (!code.length) return; const { dir, base } = referenceOf(o, slug, w) || {}; const places = placesOf(dir && readJson(join(dir, 'live-snapshot.json'))); if (!places.length) return;
+    await browse(o, { step: 'every hour', slug, width: w }, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' });
+      try {
+        const { newPage, goto } = front; const open = async (clock) => { const page = await newPage(b, { viewport: { width: w, height: 900 }, locale: languageOf(o, slug, w), ...clockZone(clock) }); try { await front.uncounted(page.context(), build); await page.context().addInitScript({ content: clockScript(clock, build) }); await goto(page, build, { waitUntil: 'load', timeout: 30000 }); return page; } catch (e) { await page.context().close().catch(() => {}); throw e; } };
+        read.day = dayLines(await lookAllDay(open, places, code.map((c) => c.block).filter(Boolean), (base || {}).clock, () => tellChecks()), places, code); days.set(slug, read.day);
+      } catch (e) { read.notes = [...(read.notes || []), `ours could not be looked at at every hour: ${last(e.message.split('\n')[0])}`]; } finally { await b.close().catch(() => {}); }
+    });
+  };
   // the actions of a page are used again when what they are made of changed: its document, the fragments, scripts and styles it loads, the host
   const sum = (f) => gateAll.fileDigest(f) || 'not here'; const made = (build, doc, files) => ({ build, doc, files: Object.fromEntries(files.map((f) => [f, sum(f)])), key: gateAll.digest([ACTIONS_VERSION, build, doc, files.map((f) => [f, sum(f)])]) });
   const docOf = (build) => { const f = o.stage === 'prototype' ? null : docFile(build); return f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null; };
@@ -1592,7 +1605,7 @@ async function checkNow(o) {
     /** A width without its actions: → { read, measuredAt, ok: picture, text and links pass }. */
     const see = (w) => {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows, cards: old.cards, heads: old.heads, designs: old.designs, steps: old.steps, spaces: old.spaces }; if (!again) kept += 1; } else if (got[w]) {
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, pictures: old.pictures, late: old.late, data: old.data, mark: old.mark, unsure: old.unsure, follows: old.follows, cards: old.cards, heads: old.heads, designs: old.designs, day: old.day, steps: old.steps, spaces: old.spaces }; if (!again) kept += 1; } else if (got[w]) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
@@ -1627,7 +1640,7 @@ async function checkNow(o) {
     // on it from its first check on: their repair takes as long as that of the pictures
     const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
     const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
-    await watchOurs(slug, build, seen);
+    await watchOurs(slug, build, seen); await allDay(slug, build, seen, got);
     const wait = [];
     for (const w of o.widths) {
       const old = prev.widths[w]; const { read, measuredAt } = seen[w]; const compared = wants(w) && (acts.get(`${slug} ${w}`) === 'still' || used.has(`${slug} ${w}`)); if (compared && !again && !used.has(`${slug} ${w}`)) actsKept += 1;

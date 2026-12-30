@@ -220,6 +220,11 @@ drawn and no more than 1 % of the picture changed. It proves nothing (on a busy 
 still): the page file and the check name the place, look at it by hand on the live page. A sentence in the report does not settle it. A design that stays for more than
 30 s is not noticed. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
 
+**A place that follows the visitor's clock** is compared at the hour of the frozen picture only. Where the live page keeps several
+designs in one place and our code reads the hour, the check opens ours once at every hour, without a live load, and names as REPAIR
+when two are seen on each other, with the hours and our rule that keeps one on, when none is seen, or when a block that reads the
+hour shows the same all day. It fails nothing. Whether the other designs look like the live ones it cannot say: tell the owner.
+
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
 links, goes elsewhere, does not close, opens more than 8 px from its place, or has a text that ends past the screen there and not on the live page. The menus of a header that several pages
