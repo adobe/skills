@@ -1,11 +1,11 @@
 # Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
 
-Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls: `../../replica/reference/handoff-contract.md` § 4.
 
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
-- `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest`; exit 3 = token halt
+- `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest`; 3 = token
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
 - `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-file <f>]`; 3 = token, 4 = 429
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
@@ -35,9 +35,9 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
 - `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --dynamics]`; 3 = no page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
-- `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
-- `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
-- `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist: `[--dry-run]`
+- `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height --max-bytes --min-share --offset]`
+- `migrate/migrate.mjs` — page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
+- `qa/from-knowledge.mjs` — knowledge → template map, 404 list: `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
 - `replica/by-hand.mjs` — hand comparison: `--did <kinds> --widths <px>`
@@ -51,6 +51,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/diff-report.mjs` — diff % per block, HTML: `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
+- `replica/font-fallback.mjs` — substitute fonts: `[--write styles/styles.css]`
 - `replica/foundation-freeze.mjs` — frozen foundation: `freeze [--paths a,b]`; `check`
 - `replica/check-once.mjs` — THE check: `[--only <slugs>] --eds-host <h>`; `freeze`; `recheck`
 - `replica/close-run.mjs` — may the run end: `--source <url> --live <host>`

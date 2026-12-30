@@ -48,17 +48,7 @@ More generally: self-host the variant whose axes match what the prototype loaded
 curl -sSL -o fonts/<name>-700.woff2 \
   "https://cdn.jsdelivr.net/npm/@fontsource/<name>@latest/files/<name>-latin-700-normal.woff2"
 ```
-Static `@fontsource` packages also do **not** publish a "Fallback" `@font-face`, so you must **compute** the metric-override values yourself (principle 3) from the woff2 with fonttools:
-```python
-from fontTools.ttLib import TTFont
-f = TTFont("fonts/<name>-400.woff2"); upm=f['head'].unitsPerEm; hhea=f['hhea']; os2=f['OS/2']
-arial = dict(upm=2048, xavg=904)  # Arial reference (use Times metrics for a serif brand)
-size_adjust = (os2.xAvgCharWidth/upm) / (arial['xavg']/arial['upm'])
-adj = upm*size_adjust
-print(f"size-adjust:{size_adjust*100:.2f}% ascent-override:{hhea.ascent/adj*100:.2f}% "
-      f"descent-override:{abs(hhea.descent)/adj*100:.2f}% line-gap-override:{hhea.lineGap/adj*100:.2f}%")
-```
-Apply those to the `<brand>-fallback` `@font-face` exactly as in principle 3.
+Static `@fontsource` packages do **not** publish a "Fallback" `@font-face`. `replica/font-fallback.mjs --write styles/styles.css` measures the values from the font files, one per weight and style, and writes the `<brand>-fallback` faces of principle 3 (it works for variable fonts too).
 
 **3. Deferred `fonts.css` with a metric-matched `-fallback` `@font-face` — the stock boilerplate mechanism, aimed at your brand.**
 The brand font must NOT render at first paint — and under vanilla EDS it can't: the brand `@font-face` lives in `styles/fonts.css`, which `loadFonts()` loads after first paint (immediately on desktop/repeat views, in `loadLazy` otherwise). Until it lands, the stack's SECOND family renders — so make that second family a metric-matched local face, declared in `styles/styles.css` following the boilerplate's own `roboto-fallback` convention:

@@ -60,8 +60,10 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 
 - **Code** is the repository: `blocks/<name>/<name>.{js,css}`, `styles/`, `fonts/`, `scripts/`, `head.html`. No build
   step. Pushing a branch puts it on `https://<branch>--<repo>--<org>.aem.page` within a minute. Never edit
-  `scripts/aem.js`. A fallback `@font-face` lists a Linux font beside the usual one (`local('Arial'), local('Liberation
-  Sans')`): the browser that checks the page has no Arial, and a face it cannot load fails the page. Register the
+  `scripts/aem.js`. The substitutes that stand until the fonts are there (`<font>-fallback`) come from
+  `replica/font-fallback.mjs --write styles/styles.css`, as soon as the fonts stand in `styles/fonts.css`: it measures them
+  from the files, one per weight, so that nothing moves when the real font arrives. Never guess the numbers. It lists a
+  Linux font beside the usual one: the browser that checks the page has no Arial, and a face it cannot load fails the page. Register the
   source's fonts under the source's own names, letter for letter: what another company draws into the page (reviews, a
   shop) asks for them by name, and gets a wider or narrower fallback where the name is yours.
 - **Content** is one document per page in DA, kept locally as `content/<path>.html`: a `<body>` with an empty
