@@ -2161,11 +2161,11 @@ export function noteCloser(said) {
  * layout) so no :hover-styled element under the cursor captures hovered.
  * `notes`: on a page of ours, the words of the notes that were closed on the live page. Then only those are closed, by
  * their words, whatever class ours gives them; a note the live page did not have stays. null = by class, as on a live page.
- * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed],
+ * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed], stuck: [those that show and whose control closed nothing],
  * looks: [when it looked], seen: [{ what: 'extra' | 'consent' | 'note', at: when it was found }] } (times in ms).
  */
 export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
-  await beingDrawn(page); const dismissed = { extra: [], consent: null, marketing: [], notes: [], looks: [Date.now()], seen: [] };
+  await beingDrawn(page); const dismissed = { extra: [], consent: null, marketing: [], notes: [], stuck: [], looks: [Date.now()], seen: [] };
   if (notes === null && typeof page.url === 'function') await refuseBlockPage(page, page.url()); // nothing of a CAPTCHA is pressed
 
   for (const sel of extra) {
@@ -2215,8 +2215,9 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
       const btn = (await page.evaluateHandle(noteCloser, said).catch(() => null))?.asElement(); if (!btn) continue;
       try {
         const at = Date.now(); await btn.click({ timeout: 3000 }); await page.waitForTimeout(300);
-        if (!(await btn.isVisible().catch(() => false))) { dismissed.notes.push(said); dismissed.marketing.push(`its words: "${said.slice(0, 40)}"`); dismissed.seen.push({ what: 'note', at }); acted += 1; }
+        if (!(await btn.isVisible().catch(() => false))) { dismissed.notes.push(said); dismissed.marketing.push(`its words: "${said.slice(0, 40)}"`); dismissed.seen.push({ what: 'note', at }); acted += 1; continue; }
       } catch { /* covered: it stays, and shows in the picture */ }
+      if (!dismissed.stuck.includes(said)) dismissed.stuck.push(said);
     }
     return acted;
   };
@@ -2231,6 +2232,7 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
     acted = await sweep();
   }
 
+  dismissed.stuck = dismissed.stuck.filter((n) => !dismissed.notes.includes(n));
   // park the mouse (rule 10): a dismissal click leaves the virtual cursor at
   // the button's coordinates; anything :hover-styled under it captures hovered.
   const vp = page.viewportSize();

@@ -174,7 +174,7 @@
  * after the dismissal sweeps), freeze ('applied' | 'failed: <msg>'), fontsFailed ([] | the dead faces' families |
  * null + fontCheck "failed: <msg>"), fixedLayers ('once', the count, late = those
  * that appeared after scroll 0), heightChange ({ initial, final[, capped] } — only
- * when the document's height changed during the capture), timers (only with --hold-timers), closedNotes (their words)
+ * when the document's height changed during the capture), timers (only with --hold-timers), closedNotes (their words), stuckNotes (those that stayed open: their control closed nothing)
  * and overlays ([{ what, after, at }]: what was closed, not there yet at second `after` and found at second `at`), at }. Removed when a capture starts, written
  * with the PNG — a failed or refused capture leaves none. A --freeze-baseline
  * capture writes baseline.json instead (HELP § Origin baseline), fixedLayers included.
@@ -1068,9 +1068,12 @@ async function dismissAndLog(page, url, opts, settled = false) {
   // overlays are not timed third-party scripts, they render immediately.
   // --still: a timed pop-up of our own page is a timer it announced; one that was closed on the live page and is not there yet is waited for, once, after the settle
   const left = opts.notes && opts.notes.filter((n) => !(opts.closed || []).includes(n));
+  // at the bottom of the page a header that leaves on the way down has hidden its note: it is looked for at the top, where the picture shows it
+  const y = settled && left && left.length ? await page.evaluate(() => { const at = window.scrollY; window.scrollTo(0, 0); return at; }) : 0; if (y) { await frames(page); await page.waitForTimeout(150); }
   const d = await dismissOverlays(page, { ...(opts.rest ? { settleMs: 0 } : {}), extra, notes: left, lateWindowMs: left ? (settled && left.length ? liveSession.NOTE_MS : 0) : livePage(url, opts) && !opts.still && !opts.whenStill ? SWEEP_MS : 0 });
   if (opts.rest && d.consent) await opts.rest(); // --still: what the answer sets off, until the page is still, and at most as long as on a live page
-  opts.closed = [...new Set([...(opts.closed || []), ...d.notes])];
+  if (y) { await page.evaluate((at) => window.scrollTo(0, at), y); await frames(page); }
+  opts.closed = [...new Set([...(opts.closed || []), ...d.notes])]; opts.unclosed = d.stuck; for (const n of d.stuck) console.error(`stitch-shot: the note "${n.slice(0, 60)}" stays open, its control to close it did nothing`);
   opts.came = [...(opts.came || []), ...cameWhen(d, opts.loadedAt, opts.looked)]; opts.looked = d.looks;
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
   for (const sel of d.extra) console.log(`overlay dismissed via extra selector ${sel}`);
@@ -1719,7 +1722,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
