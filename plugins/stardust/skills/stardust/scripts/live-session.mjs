@@ -47,7 +47,7 @@
  * bot signal cuts the host to one in flight and doubles its pace up to 15000 ms;
  * signals are an edge challenge, a denial page, any 429 (Retry-After honoured
  * up to 120 s), a 503 with Retry-After, or a timeout or connection error after
- * that host has answered;
+ * that host has answered (on our own pages, isOurs, only the 429 and the 503);
  * each 50 clean navigations halves the pace down to its configured floor, then
  * one more such window restores the configured parallelism, and a host's
  * backoff is forgotten STARDUST_LIVE_STATE_TTL_MS after its last signal (0
@@ -413,9 +413,13 @@ async function updateAdaptiveThrottle(url, update, options = {}) {
   return result;
 }
 
-/** Record one host bot signal and return its effective shared throttle. */
+/**
+ * Record one host bot signal and return its effective shared throttle. Our own pages (isOurs) refuse nobody: a slow load or an odd page there is no signal, only an
+ * answer that asks for less (429, 503 with Retry-After: kind 'asked'). Counted as one, a few loads that ran out of time put every later check of our pages 15 s apart.
+ */
 export async function recordLiveBotSignal(url, options = {}) {
   const host = liveHost(url);
+  if (options?.kind !== 'asked' && isOurs(url)) return { backedOff: false };
   let retryAfterMs;
   const state = await updateAdaptiveThrottle(url, (shared, {
     observedAt, appliedAt, paceMs, maxParallel,
@@ -682,7 +686,7 @@ export async function runLiveNavigation(page, url, navigate, options = {}) {
           recordedLiveResponses.add(response);
           try { Object.defineProperty(response, 'liveSignalRecorded', { value: true }); }
           catch { /* immutable responses retain the mark in recordedLiveResponses */ }
-          await recordLiveBotSignal(url, { ...options, retryAfterMs });
+          await recordLiveBotSignal(url, { ...options, retryAfterMs, kind: 'asked' });
         }
       }
     } catch (error) { warnSharedThrottle(liveHost(url), error); }

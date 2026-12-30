@@ -76,6 +76,8 @@ export async function settle(page, { passes = 4, step = 400, dwell = 250, emptyS
   return { docH, passes: Math.min(i + 1, passes), pendingImgs };
 }
 
+/** How long the network of our page may take to be quiet after its load. */
+export const QUIET_MS = 10000;
 /**
  * Navigate (fail-loud live-session contract: a challenge throws BotChallengeError, a 404 build is measured
  * with a warning), dismiss overlays, settle. `warmup` visits another URL first in the same context.
@@ -86,7 +88,10 @@ export async function visit(page, url, { warmup = null, settle: settleOpts = {},
     await gotoLive(page, warmup, { waitUntil: 'domcontentloaded', timeoutMs, settleMs: 0, solveWindow, httpError: 'measure' });
     await page.waitForTimeout(2500);
   }
-  const resp = await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), timeoutMs, settleMs: 0, solveWindow, httpError });
+  // our page is there when it is loaded and its blocks are; a film, a tag or a widget that keeps asking for something never lets the network be quiet, and it holds nothing up for long
+  const quiet = defaultWaitUntil(url) === 'networkidle';
+  const resp = await gotoLive(page, url, { waitUntil: quiet ? 'load' : defaultWaitUntil(url), timeoutMs, settleMs: 0, solveWindow, httpError });
+  if (quiet) await page.waitForLoadState('networkidle', { timeout: QUIET_MS }).catch(() => {});
   await page.waitForTimeout(2500);
   if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) ? 4000 : 0 }); } catch (e) { if (e.notDrawn) throw e; } }
   const s = await settle(page, settleOpts);
