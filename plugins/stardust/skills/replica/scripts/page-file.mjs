@@ -8,8 +8,8 @@
  *          Every text, picture, control and coloured box of the page, in its order: words, address, type, and its box at every width.
  *          Its head says what is not in it, and the command for that. What the header and the footer share with other pages is left out: --all has it
  *        node page-file.mjs off <slug> <url of our page> [--all] [--widths …]
- *          → what sits elsewhere, looks different, is missing or too much, in the order of the page, one line for all widths, the first
- *          LINES of them (--all: every one). Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
+ *          → what sits elsewhere, looks different, is missing or too much, or is another copy or part of its picture, in the order of the page, one line for all widths; of
+ *          more than LINES the largest (--all: every one). Opens our page once per width, side by side in one browser. It helps to find a cause; the judge is check-once.mjs
  *        node page-file.mjs off <slug> <slug> … <our host> [--all] [--widths …]
  *          → the same of several pages in one browser: what is off alike on two or more of them comes first, once, with its pages
  *        node page-file.mjs styles <slug> <part> [--up <n>] [--nth <n>] [--widths …]
@@ -23,12 +23,13 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLarge, LARGEST, looksSoft, picturesBy, savedLists } from './picture-size.mjs';
+import { spacesApart, textOf } from './hard-spaces.mjs';
+import { isLarge, LARGEST, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
 import { stylesOf } from './page-styles.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
-const NEAR = { text: 1.5, picture: 1 }; // px: the record's text lines are whole px
+const NEAR = { text: 1.5, picture: 1, icon: 2 }; // px: the record's text lines are whole px
 const INLINE = new Set('a abbr b bdi br cite code data del dfn em font i ins kbd label mark q s small span strong sub sup time u var wbr'.split(' '));
 const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim(); const num = (v) => String(Math.round(v * 10) / 10);
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -61,7 +62,7 @@ export function readSide({ width, elements, nodes, landmarks = [], dom }) {
     const s = e.said; const alike = !s || (s.fs === top.said.fs && s.lh === top.said.lh && s.ff === top.said.ff);
     if (whole && alike && (!e.on || e.box[2] < top.box[2] - 1)) e.within = top.i;
   }
-  return { width, els };
+  return { width, els, dom };
 }
 const file = (address) => { let a = String(address || ''); if (!a) return ''; if (a.startsWith('data:')) return cut(a, 30); try { const u = new URL(a, 'https://x'); a = u.searchParams.get('url') || u.pathname; } catch { /* as it stands */ } return basename(a.split('?')[0]) || a; };
 const sourceOf = (e) => e.attrs.src || e.attrs['data-src'] || (e.attrs.srcset || e.attrs['data-srcset'] || e.attrs.poster || '').trim().split(/[\s,]+/)[0] || '';
@@ -238,10 +239,31 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
 }
 
 // ---- what is off in ours --------------------------------------------------------------------------------------------------
-/** The drawn texts and pictures of one side, with the place of their words (not of their box: a padding on another element moves nothing). */
-function partsOf(side, textBoxes) {
+const ICON = 100; const NEARBY = 48; // px: a picture that is no larger is an icon; so far from where its text puts it an icon is still the same one
+/**
+ * In our page, after the elements are read: the icons and drawings that no picture element draws, from a mask, a background picture or an icon font, on an element or its ::before / ::after
+ * → [[number of the element, '' | 'before' | 'after', file, width | null, height | null, its own box?]]. most = px, a background behind more than that is no icon but the ground of a box. The browser does not tell where a ::before stands.
+ */
+export function cssIconsInPage(most) {
+  const out = []; const file = (t) => { const m = /url\(["']?([^"')]+)/.exec(t || ''); return m && (m[1].startsWith('data:') ? 'data:' : m[1].split(/[?#]/)[0].split('/').pop()); }; const px = (v) => (/^[\d.]+px$/.test(v) ? parseFloat(v) : null);
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) walk(el.shadowRoot); const n = window.__sdIndex.get(el); const b = el.getBoundingClientRect(); if (n === undefined || !b.width || !b.height || /^(img|svg|video|iframe|picture)$/i.test(el.tagName) || el.closest('svg') || (el.checkVisibility && !el.checkVisibility())) continue;
+    for (const way of ['', 'before', 'after']) {
+      const s = getComputedStyle(el, way ? `::${way}` : null); if (way && (s.content === 'none' || s.content === 'normal' || s.display === 'none' || s.visibility === 'hidden')) continue;
+      const mask = file(s.maskImage || s.webkitMaskImage); const back = /no-repeat/.test(s.backgroundRepeat) || !way ? file(s.backgroundImage) : null; const own = way && (file(s.content) || (/[\uE000-\uF8FF]/.test(s.content) && 'a sign of an icon font')); const name = mask || back || own; if (!name) continue;
+      const [w, h] = way ? [px(s.width), px(s.height)] : [b.width, b.height]; if (w === 0 || h === 0 || (!way && (w <= 2 || h <= 2)) || (!way && !mask && h > most)) continue; const boxed = !way && (!!mask || w <= most); out.push([n, way, name, way || boxed ? w : null, way || boxed ? h : null, boxed]);
+    }
+  } }; walk(document); return out;
+}
+/** The drawn texts and pictures of one side, with the place of their words (not of their box: a padding on another element moves nothing). icons = cssIconsInPage. */
+function partsOf(side, textBoxes, icons = [], pictures = []) {
+  // a picture larger than its frame is cut off for the element table: what the frame leaves of it is on the page. A neighbour that looks in from the side is not meant
+  const { els } = side; const kept = new Map(pictures.filter((p) => p.shown && els[p.n]).map((p) => [p.n, p])); for (const [n, { shown: [x, , w] }] of kept) { const e = els[n]; if (e.state === 'cut off' && ((x > e.box[0] + 1 && x + w < e.box[0] + e.box[2] - 1) || Math.abs(w - e.box[2]) <= 1)) e.state = ''; } const drawn = icons.filter(([n]) => els[n] && els[n].on && !els[n].state).map(([n, way, name, w, h, boxed]) => { const e = els[n]; const [x, y, bw, bh] = e.box; return { e, pic: true, css: true, boxed, key: 'picture|', name: `picture ${name}, drawn by CSS`, w, h, at: way === 'after' ? e.end + 0.9 : e.i + 0.5, l: x, t: y, r: x + bw, b: y + bh }; });
+  const parts = elementParts(side, textBoxes).map((p) => (p.pic && kept.has(p.e.i) ? { ...p, shown: kept.get(p.e.i).shown } : p)); return drawn.length ? [...parts.map((p) => ({ ...p, at: p.e.i })), ...drawn].sort((a, b) => a.at - b.at) : parts; // eslint-disable-line no-use-before-define
+}
+function elementParts(side, textBoxes) {
   const { els } = side; const say = (node) => kidsOf(node).map((c) => (typeof c === 'string' ? c : c[0] === 'br' ? ' ' : c[2] >= 0 && els[c[2]].on && els[c[2]].within !== undefined ? say(c) : ' ')).join('');
-  return els.filter((e) => e.on && e.said && !e.state && e.within === undefined && (e.own || (isPicture(e) && e.tag !== 'picture'))).map((e) => {
+  return els.filter((e) => e.on && e.said && !e.state && e.within === undefined && (e.own || (isPicture(e) && e.tag !== 'picture' && e.box[2] > 2 && e.box[3] > 2))).map((e) => {
     const [x, y, w, h] = e.box; const pic = isPicture(e); if (pic) return { e, pic, key: `picture|${flat(e.attrs.alt || e.attrs['aria-label']).toLowerCase()}`, name: `picture ${file(sourceOf(e)) || e.sel}`, l: x, t: y, r: x + w, b: y + h };
     const words = flat(e.node ? say(e.node) : e.own); const lines = textBoxes.filter((b) => b.x + b.w / 2 >= x && b.x + b.w / 2 <= x + w && b.y + b.h / 2 >= y && b.y + b.h / 2 <= y + h); const rows = []; for (const b of lines) if (!rows.some((r) => Math.abs(r - (b.y + b.h / 2)) < b.h / 2)) rows.push(b.y + b.h / 2);
     const ink = lines.length ? { l: Math.min(...lines.map((b) => b.x)), t: Math.min(...lines.map((b) => b.y)), r: Math.max(...lines.map((b) => b.x + b.w)), b: Math.max(...lines.map((b) => b.y + b.h)) } : { l: x, t: y, r: x + w, b: y + h };
@@ -249,48 +271,92 @@ function partsOf(side, textBoxes) {
     return { e, flow, key: words.toLowerCase(), name: `"${cut(words, 50)}"`, rows: rows.length, ...ink };
   });
 }
+const small = (p) => p.r - p.l <= ICON && p.b - p.t <= ICON; const iconLike = (p) => p.pic && (p.css || small(p) || (p.e.tag === 'svg' && p.key === 'picture|')); // a drawing without a name is known by its place too, however large
+/** Can they be the same: a drawing larger than an icon only at about its size; of an icon nobody asks that, a wrong size is named. */
+const alikeIn = (l, o) => { const [w, h] = [l.r - l.l, l.b - l.t]; const [v, k] = o.css && !o.boxed ? [o.w, o.h] : [o.r - o.l, o.b - o.t]; const near = (a, b) => b === null || (small(l) ? Math.max(a, b) <= 3 * Math.min(a, b) + 8 : Math.abs(a - b) <= Math.max(8, 0.1 * a)); return near(w, v) && near(h, k) && (small(l) || v !== null); };
+/**
+ * Icons have no words to know them by, and ours are often drawn another way (a file, a mask, a ::before): the same icon stands at the same place beside the same text. pairs = the texts
+ * found on both sides. An icon far from there is the same one where as many stand between the same two texts. → [[live, ours]]. Pure.
+ */
+function sameIcons(L, O, pairs) {
+  const texts = pairs.filter(([l]) => !l.pic); const fromL = new Map(texts.map(([l], i) => [l, i])); const fromO = new Map(texts.map(([, o], i) => [o, i])); const taken = new Set([...pairs.flat()]);
+  const free = (list) => list.filter((p) => iconLike(p) && !taken.has(p)); const [ls, os] = [free(L), free(O)]; if (!ls.length || !os.length) return []; const out = []; const take = (l, o) => { out.push([l, o]); taken.add(l); taken.add(o); };
+  const gap = (a0, a1, b0, b1) => Math.max(0, a0 - b1, b0 - a1); const centre = (p) => [(p.l + p.r) / 2, (p.t + p.b) / 2]; const near = [];
+  for (const l of ls) {
+    const [x, y] = centre(l); const by = texts.map(([a, b]) => ({ a, b, d: gap(l.l, l.r, a.l, a.r) + gap(l.t, l.b, a.t, a.b) })).sort((p, q) => p.d - q.d).slice(0, 3);
+    const places = by.length ? by.map(({ a, b }) => [x >= a.r ? b.r + x - a.r : b.l + x - a.l, y >= a.b ? b.b + y - a.b : (b.t + b.b - a.t - a.b) / 2 + y]) : [[x, y]];
+    for (const o of os) { if (!alikeIn(l, o)) continue; const d = Math.min(...places.map(([px, py]) => { const [ox, oy] = centre(o); return o.css && !o.boxed ? gap(px, px, o.l, o.r) + gap(py, py, o.t, o.b) : Math.hypot(px - ox, py - oy); })); if (d <= NEARBY) near.push({ l, o, d }); }
+  }
+  for (const { l, o } of near.sort((p, q) => p.d - q.d)) if (!taken.has(l) && !taken.has(o)) take(l, o);
+  const between = (list, from) => { const m = new Map(); let last = -1; for (const p of list) { if (from.has(p)) last = from.get(p); else if (iconLike(p) && !taken.has(p)) m.set(last, [...(m.get(last) || []), p]); } return m; };
+  const [a, b] = [between(L, fromL), between(O, fromO)]; for (const [k, l] of a) if ((b.get(k) || []).length === l.length && l.every((p, i) => alikeIn(p, b.get(k)[i]))) l.forEach((p, i) => take(p, b.get(k)[i]));
+  return out;
+}
 const signed = (v) => `${v > 0 ? '+' : ''}${num(v)}`;
 /** One width: → { facts: [{ e, kind, value }], extra: [names], pairs }. e = the source's element. A move that everything below shares is said once, where it starts. Pure. */
 export function offAt(live, ours) {
-  const L = partsOf(live.side, live.textBoxes); const O = partsOf(ours.side, ours.textBoxes); const pairs = align(L.map((p) => p.key), O.map((p) => p.key)).map(([i, j]) => [L[i], O[j]]);
+  const L = partsOf(live.side, live.textBoxes); const O = partsOf(ours.side, ours.textBoxes, ours.icons, ours.pictures); const known = (p) => !p.css && !(p.key === 'picture|' && iconLike(p)); const [A, B] = [L.filter(known), O.filter(known)]; const pairs = align(A.map((p) => p.key), B.map((p) => p.key)).map(([i, j]) => [A[i], B[j]]);
   const usedL = new Set(pairs.map(([l]) => l)); const usedO = new Set(pairs.map(([, o]) => o));
-  for (const l of L) if (!usedL.has(l)) { const o = O.find((x) => !usedO.has(x) && x.key === l.key); if (o) { pairs.push([l, o]); usedL.add(l); usedO.add(o); } }
-  const facts = []; const say = (e, kind, value) => facts.push({ e, kind, value }); const all = (list) => ` ${list.filter((p) => !p.pic).map((p) => p.key).join(' ')} `; const [inL, inO] = [all(L), all(O)]; let split = 0;
-  for (const l of L) if (!usedL.has(l)) { if (!l.pic && inO.includes(l.key)) split += 1; else say(l.e, 'missing', ''); }
-  const extra = O.filter((o) => !usedO.has(o) && (o.pic || !inL.includes(o.key))).map((o) => o.name);
+  for (const l of A) if (!usedL.has(l)) { const o = B.find((x) => !usedO.has(x) && x.key === l.key); if (o) { pairs.push([l, o]); usedL.add(l); usedO.add(o); } }
+  const facts = []; const say = (e, kind, value, size) => facts.push({ e, kind, value, size }); const area = (p) => (p.r - p.l) * (p.b - p.t); const moves = (p, v) => area(p) * Math.min(1, Math.abs(v) / 10);
+  for (const [l, o] of sameIcons(L, O, pairs)) { usedL.add(l); usedO.add(o); if (!o.css || o.boxed) pairs.push([l, o]); else for (const [kind, v] of [['width', o.w && o.w - (l.r - l.l)], ['height', o.h && o.h - (l.b - l.t)]]) if (Math.abs(v || 0) > NEAR.picture) say(l.e, kind, `${signed(v)} px`, moves(l, v)); }
+  const all = (list) => ` ${list.filter((p) => !p.pic).map((p) => p.key).join(' ')} `; const [inL, inO] = [all(L), all(O)]; let split = 0;
+  for (const l of L) if (!usedL.has(l)) { if (!l.pic && inO.includes(l.key)) split += 1; else say(l.e, 'missing', '', area(l)); }
+  const extra = O.filter((o) => !usedO.has(o) && !o.css && (o.pic || !inL.includes(o.key))).map((o) => ({ name: o.name, size: area(o) }));
+  // ours in its frame, where that is what stands there on the source: the source's record does not say what a frame leaves of its pictures
+  for (const pair of pairs) { const [l, o] = pair; if (o.shown) { const far = (w, h) => Math.abs(w - (l.r - l.l)) + Math.abs(h - (l.b - l.t)); const [x, y, w, h] = o.shown; if (far(w, h) < far(o.r - o.l, o.b - o.t)) pair[1] = { ...o, framed: true, l: x, t: y, r: x + w, b: y + h }; } }
   pairs.sort(([a], [b]) => a.t - b.t || a.l - b.l); let moved = 0; const dy = pairs.map(([l, o]) => o.t - l.t);
   pairs.forEach(([l, o], i) => {
-    const near = l.pic ? NEAR.picture : NEAR.text; const d = dy[i] - moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`); }
-    if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`); return; }
-    const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`);
-    if (l.rows !== o.rows) say(l.e, 'lines', `${o.rows}, source ${l.rows}`);
-    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b)) say(l.e, kind, `${f(b)}, source ${f(a)}`);
-    for (const [words, s] of l.flow) { const t = o.flow.get(words); if (t && hex(t.color) !== hex(s.color)) say(l.e, `colour of "${cut(words, 30)}"`, `${hex(t.color)}, source ${hex(s.color)}`); }
+    const near = l.pic ? (iconLike(l) ? NEAR.icon : NEAR.picture) : NEAR.text; const d = dy[i] - moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`, 4 * Math.abs(d) * live.side.width); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`, moves(l, d)); }
+    if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`, moves(l, v));
+      const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q);
+      if (shape && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l)); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
+    const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`, moves(l, x));
+    if (l.rows !== o.rows) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
+    for (const [kind, f] of [['size', (s) => `${s.fs}/${s.lh || 'normal'}`], ['weight', (s) => s.fw], ['family', (s) => s.ff], ['colour', (s) => hex(s.color)], ['case', (s) => s.tt]]) if (f(a) !== f(b)) say(l.e, kind, `${f(b)}, source ${f(a)}`, area(l) / 2);
+    for (const [words, s] of l.flow) { const t = o.flow.get(words); if (t && hex(t.color) !== hex(s.color)) say(l.e, `colour of "${cut(words, 30)}"`, `${hex(t.color)}, source ${hex(s.color)}`, area(l) / 10); }
   });
   return { facts, extra, split, pairs: pairs.length };
 }
 const offLine = ({ name, sel, facts }) => (sel ? `${name} (${sel}): ${facts.join('; ')}` : `${facts.join('; ')}: ${name}`);
-/** All widths → { lines, compared }: one line per element, in the order of the page. live, ours = [{ side, textBoxes }] in the same order of widths. Pure. */
+const NAMES = 6; const SPACES = 30;
+/** Lines for rows; the same change of copy on several pictures is one line: it is repaired in one place. all = every name. Pure. */
+export function offLines(rows, all = true) {
+  const by = new Map(); const copyOf = (x) => x.facts.findIndex((f) => /^copy /.test(f)); for (const x of rows) { const i = copyOf(x); if (i >= 0) by.set(x.facts[i], [...(by.get(x.facts[i]) || []), x]); }
+  const out = []; const done = new Set(); for (const x of rows) {
+    const i = copyOf(x); const same = i >= 0 ? by.get(x.facts[i]) : []; const size = (y, k) => y.sizes?.[k] || 0; if (same.length < 2) { out.push({ line: offLine(x), size: x.facts.reduce((s, _, k) => s + size(x, k), 0) }); continue; }
+    if (x.facts.length > 1) out.push({ line: offLine({ ...x, facts: x.facts.filter((_, k) => k !== i) }), size: x.facts.reduce((s, _, k) => s + (k === i ? 0 : size(x, k)), 0) });
+    if (!done.has(x.facts[i])) { done.add(x.facts[i]); const names = same.map((y) => y.name.replace(/^picture /, '')); out.push({ line: `${x.facts[i]}: ${same.length} pictures: ${(all ? names : names.slice(0, NAMES)).join(', ')}${all || names.length <= NAMES ? '' : ` and ${names.length - NAMES} more`}`, size: same.reduce((s, y) => s + size(y, copyOf(y)), 0) }); }
+  }
+  return out;
+}
+/** All widths → { lines, rows, compared }: one line per element, in the order of the page; sizes = of each fact how many px of the page it changes, about, for the order when a list is cut. live, ours = [{ side, textBoxes }] in the same order of widths. Pure. */
 export function offList(live, ours) {
   const units = unite(live.map((x) => x.side)); const unitOf = live.map(() => new Map()); units.forEach((u, n) => { u.n = n; u.at.forEach((e, k) => { if (e) unitOf[k].set(e, u); }); });
-  const found = new Map(); const extra = new Map(); const split = new Set(); const compared = []; const at = (m, k, w) => m.set(k, [...(m.get(k) || []), w]);
-  live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map() }); const { kinds } = found.get(u); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); } for (const n of r.extra) at(extra, n, w); });
+  const found = new Map(); const extra = new Map(); const split = new Set(); const sizes = new Map(); const compared = []; const at = (m, k, w) => m.set(k, [...(m.get(k) || []), w]);
+  live.forEach((l, k) => { const w = l.side.width; const r = offAt(l, ours[k]); compared.push(r.pairs); if (r.split) split.add(`${r.split} at ${w}`); for (const f of r.facts) { const u = unitOf[k].get(f.e); if (!found.has(u)) found.set(u, { e: f.e, name: partsOf({ els: live[k].side.els }, l.textBoxes).find((p) => p.e === f.e).name, kinds: new Map() }); const { kinds } = found.get(u); if (!kinds.has(f.kind)) kinds.set(f.kind, new Map()); at(kinds.get(f.kind), f.value, w); const s = sizes.get(u) || sizes.set(u, new Map()).get(u); s.set(f.kind, (s.get(f.kind) || 0) + f.size); } for (const { name: n, size } of r.extra) { at(extra, n, w); sizes.set(n, (sizes.get(n) || 0) + size); } });
   const every = (ws) => (ws.length === live.length ? '' : ` at ${ws.join(' ')}`);
-  const rows = [...found].sort(([a], [b]) => a.n - b.n).map(([, { e, name, kinds }]) => ({ name, sel: e.sel, facts: [...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`) }));
-  for (const [n, ws] of extra) rows.push({ name: n, facts: [`only in ours${every(ws)}`] });
-  return { lines: rows.map(offLine), rows, compared, split: [...split] };
+  const rows = [...found].sort(([a], [b]) => a.n - b.n).map(([u, { e, name, kinds }]) => ({ name, sel: e.sel, sizes: [...kinds.keys()].map((kind) => sizes.get(u).get(kind)), facts: [...kinds].map(([kind, v]) => `${kind}${[...v].map(([value, ws]) => `${value ? ` ${value}` : ''}${every(ws)}`).join(',')}`) }));
+  for (const [n, ws] of extra) rows.push({ name: n, facts: [`only in ours${every(ws)}`], sizes: [sizes.get(n)] });
+  // a line does not break at a hard space; one at the end of a text is said only where that text has another number of lines here
+  if (live[0]?.side.dom && ours[0]?.side.dom) {
+    const words = (t) => flat(String(t).replace(/&nbsp;/g, ' ')).toLowerCase(); const wrapped = [...found].filter(([, { kinds }]) => kinds.has('lines')).flatMap(([u]) => live.map((l, k) => (u.at[k] ? words(partsOf({ els: l.side.els }, l.textBoxes).find((p) => p.e === u.at[k])?.key || '') : '')));
+    const apart = spacesApart(textOf(live[0].side.dom), textOf(ours[0].side.dom)).filter(({ says, end }) => !end || wrapped.some((t) => t.includes(words(says))));
+    for (const here of [false, true]) { const l = [...new Set(apart.filter((x) => x.here === here).map((x) => `"${x.says}"`))]; if (l.length) rows.push({ name: `${l.slice(0, SPACES).join(', ')}${l.length > SPACES ? ` and ${l.length - SPACES} more` : ''}`, facts: [`${l.length} hard space${l.length > 1 ? 's' : ''} (&nbsp;) ${here ? 'too much' : 'missing'}`], sizes: [24 * live[0].side.width * l.length] }); }
+  }
+  return { lines: offLines(rows).map((x) => x.line), rows, compared, split: [...split] };
 }
 /**
- * Several pages, [{ slug, rows }] → { alike: what is off in the same way on two or more of them, one line per finding, the most pages first, pages: [{ slug, rows }] with the rest }.
+ * Several pages, [{ slug, rows }] → { alike: what is off in the same way on two or more of them, one line per finding, the largest first, pages: [{ slug, rows }] with the rest }.
  * Counted by the element's name in the source; a missing or additional text is alike only where it is the same text. Pure.
  */
 export function offAlike(pages) {
   const by = new Map(); const keyIn = (x, fact) => (x.sel && !/^missing/.test(fact) ? `${x.sel}: ${fact}` : offLine({ ...x, facts: [fact] }));
-  for (const { slug, rows } of pages) for (const x of rows) for (const fact of x.facts) { const k = keyIn(x, fact); if (!by.has(k)) by.set(k, { x, fact, on: new Map() }); const { on } = by.get(k); on.set(slug, [...(on.get(slug) || []), x.name]); }
+  for (const { slug, rows } of pages) for (const x of rows) for (const [i, fact] of x.facts.entries()) { const k = keyIn(x, fact); if (!by.has(k)) by.set(k, { x, fact, on: new Map(), size: 0 }); by.get(k).size += x.sizes?.[i] || 0; const { on } = by.get(k); on.set(slug, [...(on.get(slug) || []), x.name]); }
   const shared = new Map([...by].filter(([, { on }]) => on.size > 1)); const count = ({ on }) => [...on.values()].flat().length;
   return {
-    alike: [...shared].sort(([, a], [, b]) => b.on.size - a.on.size || count(b) - count(a)).map(([k, { x, fact, on }]) => `${new Set([...on.values()].flat()).size === 1 ? offLine({ ...x, facts: [fact] }) : `${k}, first at ${x.name}`} · on ${on.size} pages: ${[...on].map(([slug, l]) => `${slug}${l.length > 1 ? ` (${l.length})` : ''}`).join(', ')}`),
-    pages: pages.map(({ slug, rows }) => ({ slug, rows: rows.map((x) => ({ ...x, facts: x.facts.filter((fact) => !shared.has(keyIn(x, fact))) })).filter((x) => x.facts.length) })),
+    alike: [...shared].sort(([, a], [, b]) => b.size - a.size || b.on.size - a.on.size || count(b) - count(a)).map(([k, { x, fact, on }]) => `${new Set([...on.values()].flat()).size === 1 ? offLine({ ...x, facts: [fact] }) : `${k}, first at ${x.name}`} · on ${on.size} pages: ${[...on].map(([slug, l]) => `${slug}${l.length > 1 ? ` (${l.length})` : ''}`).join(', ')}`),
+    pages: pages.map(({ slug, rows }) => ({ slug, rows: rows.map((x) => { const own = x.facts.map((fact) => !shared.has(keyIn(x, fact))); return { ...x, facts: x.facts.filter((_, i) => own[i]), ...(x.sizes ? { sizes: x.sizes.filter((_, i) => own[i]) } : {}) }; }).filter((x) => x.facts.length) })),
   };
 }
 
@@ -309,22 +375,22 @@ async function ourSides(asks, got) {
   const tool = (f) => import([`../../diff/scripts/${f}`, `../diff/${f}`].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
   const [{ openBrowser, openPage, visit }, { clipInventoryInPage, inPage, morePrelude }, { snapshotTableInPage }] = [await tool('measure-live.mjs'), await tool('clip-probe.mjs'), await tool('live-snapshot-capture.mjs')];
   const browser = await openBrowser();
-  const read = async (url, width) => {
+  const read = async (url, width, timeoutMs) => {
     const { ctx, page } = await openPage(browser, { width, stateUrl: url });
     try {
-      const v = await visit(page, url, { httpError: 'measure', dismiss: false, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
-      const t = await page.evaluate(inPage(snapshotTableInPage, {})); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
-      return { side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes };
+      const v = await visit(page, url, { httpError: 'measure', timeoutMs, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
+      const t = await page.evaluate(inPage(snapshotTableInPage, {})); const icons = await page.evaluate(cssIconsInPage, ICON); const pictures = await page.evaluate(picturesInPage, 1500); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
+      return { side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes, icons, pictures };
     } finally { await ctx.close(); }
   };
   const jobs = asks.flatMap(({ widths }, n) => widths.map((w, k) => ({ n, k, w }))); const sides = asks.map(({ widths }) => ({ left: widths.length, at: [] }));
+  const again = []; const one = async (job, ms, last) => {
+    const { n, k, w } = job; const s = sides[n]; try { if (!s.error) s.at[k] = await read(asks[n].url, w, ms); } catch (e) { if (!last && !/ answered \d+$/.test(e.message)) { again.push(job); return; } s.error = e; }
+    s.left -= 1; if (!s.left) { got(n, s.error || s.at); s.at = null; }
+  };
   try {
-    await Promise.all(Array.from({ length: TABS }, async () => {
-      while (jobs.length) {
-        const { n, k, w } = jobs.shift(); const s = sides[n]; try { if (!s.error) s.at[k] = await read(asks[n].url, w); } catch (e) { s.error = e; }
-        s.left -= 1; if (!s.left) { got(n, s.error || s.at); s.at = null; }
-      }
-    }));
+    await Promise.all(Array.from({ length: TABS }, async () => { while (jobs.length) await one(jobs.shift(), 30000, false); }));
+    for (const job of again) await one(job, 90000, true); // what did not come beside the others comes alone
   } finally { await browser.close(); }
 }
 
@@ -400,15 +466,16 @@ async function main(argv) {
     const slugs = names.slice(1, -1); const to = names.length > 2 ? names.at(-1) : ''; if (!slugs.length || !/^https?:/.test(to)) return usage('off needs <slug> <url of our page>, or several slugs and our host'); const several = slugs.length > 1; if (several && new URL(to).pathname !== '/') return usage(`off of several pages needs our host alone, not ${to}: each page's path is the source's`);
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
     const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); const results = [];
-    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const live = load(slugs[n], asks[n].widths).map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
-    const { alike, pages } = several ? offAlike(results) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} more: --all`); }; const off = results.some((x) => x.rows.length);
+    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const live = load(slugs[n], asks[n].widths).map((s) => ({ side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
+    const { alike, pages } = several ? offAlike(results) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: --all`); }; const off = results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
     if (alike.length) { console.log(`\nOff alike on several pages: ${alike.length}. Repair these first, in what the pages share.\n${cutAt(alike).map((l) => `- ${l}`).join('\n')}`); more(alike); }
     for (const [n, x] of results.entries()) {
-      if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const own = pages[n].rows.map(offLine); const { lines, compared, split } = x;
+      if (several) console.log(''); if (x.error) { console.log(`${x.slug}: NOT compared: ${x.error}`); continue; } const found = offLines(pages[n].rows, all); const own = (all || found.length <= LINES ? found : found.sort((a, b) => b.size - a.size)).map((y) => y.line); const { lines, compared, split } = x;
       console.log(`${x.slug}: ${lines.length ? `${lines.length} texts and pictures are off${own.length < lines.length ? `, ${lines.length - own.length} of them only as said above` : ''}` : 'nothing is off'}; compared ${asks[n].widths.map((w, k) => `${compared[k]} at ${w}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''}${several ? '' : ' Not compared: colours of boxes, borders, background pictures.'}`);
-      if (own.length) console.log(`${several ? '' : `${legend}\n`}${cutAt(own).map((l) => `- ${l}`).join('\n')}`); more(own);
+      if (own.length) console.log(`${several ? '' : `${legend}\n`}${!all && own.length > LINES ? `The ${LINES} largest of ${own.length}, the largest first:\n` : ''}${cutAt(own).map((l) => `- ${l}`).join('\n')}`); more(own);
     }
+    const lost = results.filter((x) => x.error); if (several && lost.length) console.log(`\nNOT compared, ask again for them: ${lost.map((x) => x.slug).join(', ')}. Nothing above is about them.`);
     return results.some((x) => x.error) ? 1 : off ? 2 : 0;
   }
   if (names[0] === 'styles' && names.length !== 3) return usage('styles needs <slug> <part>'); const part = names[0] === 'styles' ? names.pop() : null; if (part !== null) names.shift(); else if (way.up || way.nth > 1) return usage('--up and --nth go with styles');
