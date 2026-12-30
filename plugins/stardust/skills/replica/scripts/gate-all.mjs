@@ -62,8 +62,8 @@
  * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
  * The EDS capture of a page without a pass follows the same rule: eds.json records the URL and the local build inputs
  * it was taken with (`edsChanged`); one of them differs or is not on record → a new eds.png, the origin side kept.
- * --compare-only takes no capture: such a page is an error row no override waives, unless nothing is
- * on record.
+ * --compare-only takes no capture: such a page is an error row no override waives, unless nothing is proven (nothing on
+ * record, another --content-dir, inputs that cannot be resolved or read).
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -989,10 +989,10 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     return shared;
   };
   const blockDigest = (name) => {
-    if (!blockOf.has(name)) { stats.blocks += 1; let d = null; try { d = of([`blocks/${name}/`]); } catch { d = null; } blockOf.set(name, d); }
+    if (!blockOf.has(name)) { stats.blocks += 1; blockOf.set(name, of([`blocks/${name}/`])); }
     return blockOf.get(name);
   };
-  return Object.assign((p) => {
+  const read = (p) => {
     stats.content += 1;
     const unresolved = [];
     if (stage === 'prototype') {
@@ -1000,7 +1000,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       if (!proto || !isFile(proto)) return { content: null, blocks: {}, shared: null, unresolved: [`page content cannot be resolved: no prototype file${proto ? ` at ${proto}` : ''}`] };
       const html = readFileSync(at(proto), 'utf8');
       const linked = [...new Set([...html.matchAll(/\b(?:href|src)\s*=\s*["']([^"'#?]+)/g)].map((m) => m[1]).filter((u) => !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(u)).map((u) => (u.startsWith('/') ? u.slice(1) : join(dirname(proto), u))))].filter(isFile).sort();
-      return { content: digest([proto, ...linked].map((f) => [f, fileDigest(at(f))])), blocks: {}, shared: null, unresolved };
+      return { content: digest([proto, ...linked].map((f) => [f, digest(readFileSync(at(f)))])), blocks: {}, shared: null, unresolved };
     }
     const row = rows.get(p.slug) || {};
     let path;
@@ -1023,7 +1023,10 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const named = [...(Array.isArray(row.blocks) ? row.blocks : []), ...(delivered ? [...readFileSync(at(delivered), 'utf8').matchAll(/<div[^>]*\bclass\s*=\s*["']\s*([A-Za-z0-9_-]+)/g)].map((m) => m[1]) : [])];
     const blocks = {};
     for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
-    return { content: digest(files.map((f) => [f, fileDigest(at(f))])), blocks, shared: sharedD, unresolved };
+    return { content: digest(files.map((f) => [f, digest(readFileSync(at(f)))])), blocks, shared: sharedD, unresolved };
+  };
+  return Object.assign((p) => {
+    try { return read(p); } catch (e) { return { content: null, blocks: {}, shared: null, unresolved: [`build inputs cannot be read: ${e.message}`] }; }
   }, { stats });
 }
 /**
@@ -1467,7 +1470,7 @@ async function main() {
     const inputs = inputsFor(p); // read before the shot: a file edited during it counts as a change
     const s = await stitch('eds', edsUrl(p), out, ['--build'], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
-    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...(inputs.unresolved.length ? {} : { inputs: inputEntries(inputs) }), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
+    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...(inputs.unresolved.length ? {} : { contentDir: opts.contentDir, inputs: inputEntries(inputs) }), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
     log(`eds ${p.slug} → ${r.instrument}${r.error ? ` ERROR ${r.error}` : ''}`);
   }
@@ -1613,7 +1616,8 @@ async function main() {
   if (opts.compareOnly) for (const p of pages) {
     const eds = readJsonSafe(join(dir(p), 'eds.json'));
     if (refused.has(p.slug) || !eds || eds.error) continue;
-    if (!eds.inputs && (!eds.url || eds.url === edsUrl(p))) continue; // no inputs on record: nothing proven
+    // nothing proven: no inputs on record, inputs of another --content-dir, or inputs that cannot be resolved or read now
+    if ((!eds.url || eds.url === edsUrl(p)) && (!eds.inputs || eds.contentDir !== opts.contentDir || inputsFor(p).unresolved.length)) continue;
     const changed = edsChanged(eds, edsUrl(p), () => inputsFor(p));
     if (!changed.length) continue;
     outdated.add(p.slug); rec(p, 'pixel', { outdated: true, error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });

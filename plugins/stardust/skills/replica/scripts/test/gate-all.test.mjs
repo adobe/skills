@@ -2673,6 +2673,43 @@ for (const [name, waived] of [['without waives', {}], ['that waives capture', { 
     } finally { done(); }
   });
 }
+for (const [name, migrated] of [['', false], [', its migrated HTML found', true]]) {
+  check(`--compare-only without the --content-dir of the capture measures the page: nothing is proven${name}`, () => {
+    const { root, gateAll, put, rows, done } = sandbox(['a']);
+    try {
+      put('deploy/content/a.html', readFileSync(join(root, 'content/a.html'), 'utf8')); rmSync(join(root, 'content'), { recursive: true });
+      if (migrated) { put('stardust/migrated/a.html', '<main>a</main>'); const st = join(root, 'stardust/state.json'); const d = JSON.parse(readFileSync(st, 'utf8')); d.pages[0].migratedPath = 'stardust/migrated/a.html'; writeFileSync(st, JSON.stringify(d)); }
+      gateAll(['--content-dir', 'deploy/content'], EDS_FAIL);
+      gateAll(['--compare-only'], EDS_FAIL);
+      assert.deepEqual([rows().a.pct, rows().a.error], [12.18, null]);
+      put('deploy/content/a.html', '<main>edited</main>'); gateAll(['--compare-only', '--content-dir', 'deploy/content'], EDS_FAIL);
+      assert.match(rows().a.error, /old EDS capture: page content changed/);
+    } finally { done(); }
+  });
+}
+for (const [name, file] of [['content file', 'content/a.html'], ['migrated HTML', 'stardust/migrated/a.html'], ['block file', 'blocks/cards/cards.css']]) {
+  check(`--compare-only with a ${name} that cannot be read measures every page: nothing is proven, and the run ends with its summary`, () => {
+    const { root, gateAll, put, rows, done } = sandbox(['a', 'b']);
+    try {
+      put('stardust/migrated/a.html', '<main>a</main>');
+      put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: [{ slug: 'a', path: '/a', source: { migratedHtml: 'stardust/migrated/a.html' } }] }));
+      gateAll([], EDS_FAIL);
+      chmodSync(join(root, file), 0o000);
+      const r = gateAll(['--compare-only'], EDS_FAIL);
+      assert.equal(r.status, 2, r.stderr); assert.deepEqual([rows().a.pct, rows().a.error, rows().b.pass], [12.18, null, true]);
+    } finally { chmodSync(join(root, file), 0o644); done(); }
+  });
+}
+check('a content file that cannot be read does not end a capturing run: the page is captured, its capture and its pass are not reused', () => {
+  const { root, out, gateAll, shots, done } = sandbox(['a', 'b']);
+  try {
+    chmodSync(join(root, 'content/a.html'), 0o000);
+    assert.equal(gateAll().status, 0); assert.equal(edsOf(out, 'a').inputs, undefined);
+    const r = gateAll(['--skip-existing']);
+    assert.equal(r.status, 0, r.stderr); assert.deepEqual(shots().filter((u) => u.includes('eds.')), ['https://eds.example/a']);
+    assert.match(r.stdout, /a → recorded pass not reused \(build inputs cannot be read: /);
+  } finally { chmodSync(join(root, 'content/a.html'), 0o644); done(); }
+});
 check('--compare-only after a job killed between a new EDS capture and its probes: an error row, never a pass on the old probe results', () => {
   const { out, gateAll, put, rows, done } = sandbox(['a'], { probes: true });
   try {
