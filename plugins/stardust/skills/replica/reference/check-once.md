@@ -188,7 +188,8 @@ Where most of the difference goes away once strips of the page may move by 1 or 
 causes it and both heights. Take the live height, best in the one rule that all such boxes share. The hint changes no verdict. Where the rows
 fit and most of the difference lies inside pictures that are a part of a pixel higher or lower than on the live page, it says that: a probable cause. The source's own rule for
 the frame follows where the saved styles give it (also in the page file, "## Pictures"): build it that way from the start. A second one names pictures that ours draws from a file of
-another width than the live page: every letter in them has other edges then. It says which widths the live page loads.
+another width than the live page, a third those that show another part of themselves (`object-position`, or a file the source cuts first). Both stand only where
+the difference lies mostly in pictures or a spot lies in one. The page file has it all before you build: `file 400w 750w (A)`, the list and its `sizes` in "## Pictures".
 
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
 live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it

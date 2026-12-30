@@ -1,10 +1,11 @@
 /* eslint-disable no-restricted-syntax, max-len, object-curly-newline, no-nested-ternary */
+import { existsSync, readFileSync } from 'node:fs';
 /**
  * skills/replica/scripts/picture-size.mjs — which photos look softer from the platform's 750 px copy than on the source, and which of ours still do.
  *
  * The one place for that rule: page-file.mjs says ASK FOR 2000 by it, check-once.mjs looks by it whether ours was loaded large enough, and lists what is
  * not as REPAIR (it fails no page), close-run.mjs names what is still open. And which pictures are drawn from another copy than on the live page, wider or
- * narrower: a hint beside the percentage of a page that fails (copyHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
+ * narrower, or cut at another place: hints beside the percentage of a page that fails (copyHint, cropHint). And whether ours are a part of a pixel higher or lower (heightHint). A picture here: { nat: "2400x1600" (its own file), box: [x, y, w, h] }.
  */
 export const LARGEST = 2000; // px: the widest copy the platform makes
 const widthOf = (nat) => Number(String(nat || '').split('x')[0]) || 0;
@@ -19,13 +20,44 @@ export function fileWidth(loaded, srcsets, nat) {
   for (const s of srcsets.filter(Boolean)) for (const [, u, n, unit] of s.matchAll(/(\S+)\s+([\d.]+)([wx])(?=\s*(?:,|$))/g)) if (nameIn(u) === loaded) return unit === 'w' ? Number(n) : Math.round(widthOf(nat) * Number(n));
   return srcsets.some((s) => /\s[\d.]+[wx]\s*(,|$)/.test(s || '')) ? Number((/[?&](?:w|wid|width)=(\d+)/.exec(loaded) || /-(\d+)x\d+\.\w+$/.exec(loaded) || [])[1]) || null : null; // a long srcset is cut in the record
 }
-/** The pictures a frozen page shows, in page order: [{ src, alt, nat, box, px, sizes }]; px = how wide the loaded file is where that is not what `nat` says, 0 = nobody can tell. */
-export function livePictures({ elements, nodes, dom, probes } = {}) {
-  const attrs = {}; const sets = {}; const stack = dom ? [[dom, []]] : [];
-  while (stack.length) { const [n, over] = stack.pop(); const kids = n.slice(3).filter(Array.isArray); if (n[2] >= 0 && n[0] === 'img') { attrs[n[2]] = n[1] || {}; sets[n[2]] = [...over, (n[1] || {}).srcset]; } const own = n[0] === 'picture' ? kids.filter((k) => k[0] === 'source').map((k) => (k[1] || {}).srcset) : []; for (const k of kids) stack.push([k, own]); }
+const CUT = 512; // characters: the record keeps no more of a list of copies, the saved page has all of it
+const lists = new Map();
+/** The long lists of copies in the saved page of the source, for livePictures. Read once per page; [] where it is not saved. */
+export function savedLists(slug) {
+  if (!lists.has(slug)) { const f = `stardust/current/pages/${slug}.html`; const plain = (t) => t.replace(/&quot;/g, '"').replace(/&#(?:39|x27);/g, "'").replace(/&amp;/g, '&'); lists.set(slug, existsSync(f) ? [...new Set([...readFileSync(f, 'utf8').matchAll(/srcset\s*=\s*(?:"([^"]{512,})"|'([^']{512,})')/gi)].map((m) => plain(m[1] || m[2])))] : []); }
+  return lists.get(slug);
+}
+/** The widths a list of copies offers ("… 400w, … 750w" → [400, 750]). Pure. */
+export const offered = (list) => [...new Set([...String(list || '').matchAll(/\S\s+(\d+)w(?=\s*(?:,|$))/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
+/** How wide a place the browser reckons with: `sizes`, for a window of `width` px. null = it cannot be told (calc(), em, a condition of another kind). Pure. */
+export function reckoned(sizes, width, place) {
+  for (const part of String(sizes || '100vw').split(',').map((t) => t.trim())) {
+    if (part === 'auto') return place; const m = /^(?:\((min|max)-width:\s*([\d.]+)px\)\s*)?([\d.]+)(px|vw)$/.exec(part); if (!m) return null;
+    if (!m[1] || (m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]))) return m[4] === 'px' ? Number(m[3]) : (Number(m[3]) * width) / 100;
+  }
+  return width;
+}
+/** Does a <source> hold for a window of `width` px? null = it cannot be told: a condition on something else. Pure. */
+export function holds({ media, type }, width) {
+  if (type && !/^image\/(webp|avif|jpe?g|png|gif|svg\+xml)$/i.test(type.trim())) return false; if (!media || /^(all|screen)$/i.test(media.trim())) return true; let yes = true;
+  for (const part of media.trim().split(/\s+and\s+/i)) { if (/^(only\s+)?screen$/i.test(part)) continue; const m = /^\(\s*(min|max)-width\s*:\s*([\d.]+)(px|em|rem)\s*\)$/i.exec(part); if (!m) return null; const at = Number(m[2]) * (m[3] === 'px' ? 1 : 16); yes = yes && (m[1].toLowerCase() === 'min' ? width >= at : width <= at); }
+  return yes;
+}
+/** The pictures a frozen page shows, in page order: [{ src, alt, nat, box, px, sizes, all, at, fit }]; px = how wide the loaded file is where that is not what `nat` says, 0 = nobody can tell; at = the part of it that is kept in view, where the element itself says it. `more` = savedLists, for a list the record has cut. */
+export const livePictures = (snapshot, more) => [...picturesBy(snapshot, more).values()]; // eslint-disable-line no-use-before-define
+/** The same, each under the number of its element: Map. Pure. */
+export function picturesBy({ elements, nodes, dom, probes, width } = {}, more = []) {
+  const attrs = {}; const sets = {}; const given = {}; const stack = dom ? [[dom, []]] : [];
+  while (stack.length) { const [n, over] = stack.pop(); const kids = n.slice(3).filter(Array.isArray); if (n[2] >= 0 && n[0] === 'img') { attrs[n[2]] = n[1] || {}; sets[n[2]] = [...over, n[1] || {}].map((a) => a.srcset); given[n[2]] = [...over, { srcset: (n[1] || {}).srcset, sizes: (n[1] || {}).sizes }]; } const own = n[0] === 'picture' ? kids.filter((k) => k[0] === 'source').map((k) => k[1] || {}) : []; for (const k of kids) stack.push([k, own]); }
   const loaded = (((probes || {}).visualDiff || [])[0]?.metrics?.images || []).map((i) => ({ name: i.src, nat: i.natural, size: i.rendered }));
   const file = (i, n, w, h) => { const same = loaded.filter((l) => l.nat === n.nat && Math.abs(widthOf(l.size) - w) <= 1 && Math.abs(Number(String(l.size).split('x')[1]) - h) <= 1); const stem = nameIn((attrs[i] || {}).src).replace(/\.\w+$/, ''); const own = same.length === 1 ? same[0] : same.find((l) => stem && l.name.includes(stem)); return own ? fileWidth(own.name, sets[i] || [], n.nat) : null; };
-  return Object.entries(nodes || {}).filter(([, n]) => n.nat).map(([i, n]) => { const [, , , , x, y, w, h] = elements.rows[i]; const a = attrs[i] || {}; const px = file(i, n, w, h); const unsure = !px && (sets[i] || []).some((t) => /\s(\d+w|(?!1x)[\d.]+x)\s*(,|$)/.test(t || '')); return { src: a.src || a['data-src'] || (a.srcset || '').trim().split(/[\s,]+/)[0] || '', alt: n.ia || '', nat: n.nat, box: [x, y, w, h], ...(px && px !== widthOf(n.nat) ? { px } : unsure ? { px: 0 } : {}), ...(px && a.sizes ? { sizes: a.sizes } : {}) }; });
+  // worked out as the browser does it: the first <source> that holds, else the <img>; of its list the narrowest copy that fills the place
+  const worked = (i, w, nat) => {
+    if (!width) return null; let one = null; for (const g of given[i] || []) { const yes = holds(g, width); if (yes === null) return null; if (yes && g.srcset) { one = g; break; } } if (!one) return null;
+    const all = offered(one.srcset.length < CUT ? one.srcset : more.find((t) => t.startsWith(one.srcset))); const want = all.length ? reckoned(one.sizes, width, w) : null; if (want) return { px: all.find((v) => v >= want) || all.at(-1), all, sizes: one.sizes };
+    const once = /(?:^|,)\s*([^\s,]\S*)\s+1x\s*(?=,|$)/.exec(one.srcset) || /(?:^|,\s)\s*(\S+)\s*(?=,\s|$)/.exec(one.srcset); return all.length || !once ? null : { px: Number((/[?&](?:w|wid|width)=(\d+)/.exec(once[1]) || [])[1]) || widthOf(nat) }; // of a copy without a measure the browser says the file's own size
+  };
+  return new Map(Object.entries(nodes || {}).filter(([, n]) => n.nat).map(([i, n]) => { const [, , , , x, y, w, h] = elements.rows[i]; const a = attrs[i] || {}; const guess = worked(i, w, n.nat); const px = file(i, n, w, h) || guess?.px; const at = (/object-position:\s*([^;]+)/.exec(a.style || '') || [])[1]; const unsure = !px && (sets[i] || []).some((t) => /\s(\d+w|(?!1x)[\d.]+x)\s*(,|$)/.test(t || '')); return [Number(i), { src: a.src || a['data-src'] || (a.srcset || '').trim().split(/[\s,]+/)[0] || '', alt: n.ia || '', nat: n.nat, box: [x, y, w, h], ...(px && px !== widthOf(n.nat) ? { px } : unsure ? { px: 0 } : {}), ...(px && (guess?.sizes || a.sizes) ? { sizes: guess?.sizes || a.sizes } : {}), ...(guess?.all ? { all: guess.all } : {}), ...(at ? { at: at.trim() } : {}), ...(n.of ? { fit: n.of } : {}) }]; }));
 }
 
 /** In our page: the same of every picture that has a size, `px` = how wide the copy is that was loaded. Loads nothing; waits for what is on its way, `waitMs` at most. */
@@ -37,7 +69,7 @@ export async function picturesInPage(waitMs = 1500) {
     // with "750w" or "2x" in its srcset the browser gives naturalWidth in another measure: then only the address can say it, and only of one that came: before that it is the address of the fallback
     const measured = [...(e.parentElement?.localName === 'picture' ? e.parentElement.querySelectorAll('source') : []), e].some((s) => /\s[\d.]+[wx]\s*(,|$)/.test(s.getAttribute('srcset') || '')); const src = e.currentSrc || e.src;
     const px = !measured || !e.naturalWidth ? e.naturalWidth : Number((/[?&]width=(\d+)/.exec(src) || [])[1]) || 0;
-    return { src, alt: (e.alt || '').replace(/\s+/g, ' ').trim().slice(0, 60), px, box: [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height] };
+    const css = getComputedStyle(e); return { fit: css.objectFit, at: css.objectPosition, shape: e.naturalHeight ? e.naturalWidth / e.naturalHeight : 0, src, alt: (e.alt || '').replace(/\s+/g, ' ').trim().slice(0, 60), px, box: [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height] };
   });
 }
 
@@ -74,14 +106,34 @@ export function pictureRepairs(widths = {}) {
 /**
  * The hint for a page that fails for its pixels: the pictures that show the same and are drawn from another copy, so every letter in them has other edges. Not a
  * finding: the verdict stays. A srcset, not one fixed copy: a fine screen needs the wide one. Measured on five long pages: another copy changes about 2 % of the pixels of the
- * pictures; below COPY_SHARE of the page (0.1 points) nothing is said. page = { width, height } of the live page. → text or null. Pure.
+ * pictures; below COPY_SHARE of the page (0.1 points) nothing is said. compared = pixel-compare's answer. page = { width, height } of the live page. → text or null. Pure.
  */
 const COPY_SHARE = 0.05;
-export function copyHint(live = [], ours = [], page = {}) {
+const mostly = (p) => p.share >= 0.5 && p.share >= 1.5 * p.area;
+/** Where the comparison itself points at a picture: what differs lies mostly inside pictures, or a spot lies in this one. Without that a hint would stand on nearly every page of some sites, and name no cause. Pure. */
+const pointsAt = (px) => (p) => !!px && !px.pass && ((!!px.pictures && mostly(px.pictures)) || (px.spots || []).some((s) => s.x < p.box[0] + p.box[2] && s.x + s.w > p.box[0] && s.y < p.box[1] + p.box[3] && s.y + s.h > p.box[1]));
+export function copyHint(live = [], ours = [], page = {}, compared = null) {
   const px = (p) => p.px ?? widthOf(p.nat); const want = (p) => Math.min(px(p), LARGEST);
-  const l = samePhotos(live, ours).filter(([p, o]) => px(p) > 0 && o.px > 0 && !/\.svg(\?|$)/.test(p.src + o.src) && Math.abs(want(p) - o.px) > 0.02 * want(p)); if (!l.length || l.reduce((n, [p]) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null;
+  const l = samePhotos(live, ours).filter(([p]) => pointsAt(compared)(p)).filter(([p, o]) => px(p) > 0 && o.px > 0 && !/\.svg(\?|$)/.test(p.src + o.src) && Math.abs(want(p) - o.px) > 0.02 * want(p)); if (!l.length || l.reduce((n, [p]) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null;
   const [p, o] = l[0]; const w = want(p); const place = Math.round(p.box[2]);
   return `hint: the copies can be one cause: ${l.length === 1 ? 'a picture is' : `${l.length} pictures are`} drawn from a file of another width than on the live page, and every edge in ${l.length === 1 ? 'it' : 'them'} differs. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${px(p)} px wide there, ${o.px} here, in a place of ${place} px. Let the browser choose as there: srcset with "…?width=${w} ${w}w"${w < LARGEST ? ` and "…?width=${LARGEST} ${LARGEST}w"` : ''} (one entry for each width the live page loads), sizes "${p.sizes && p.sizes.length < 60 ? p.sizes : `${place}px`}"`;
+}
+
+const middle = (at) => { const m = /^([\d.]+)% ([\d.]+)%$/.exec(at === 'center' ? '50% 50%' : at || '50% 50%'); return m ? [Number(m[1]), Number(m[2])] : null; };
+/**
+ * The hint for a page that fails: pictures that fill the same place and show another part of themselves. Either another part is kept in view (`at`: known of the live page only
+ * where the element says it), which counts only across the side that is cut; or the file has another shape, the source cuts it before it sends it. Not a finding. → text or null. Pure.
+ */
+export function cropHint(live = [], ours = [], page = {}, compared = null) {
+  const shape = (nat) => { const [w, h] = String(nat).split('x').map(Number); return h ? w / h : 0; }; const r = (v) => Math.round(v * 100) / 100; const off = [];
+  for (const [p, o] of samePhotos(live, ours).filter(([q]) => pointsAt(compared)(q))) {
+    const [there, here] = [shape(p.nat), o.shape]; const box = p.box[2] / p.box[3]; if (!there || !here || p.fit !== 'cover' || Math.abs(o.box[3] - p.box[3]) > 0.03 * p.box[3] || /\.svg(\?|$)/.test(p.src + o.src)) continue; // eslint-disable-line no-continue
+    const parts = []; if (Math.abs(there / here - 1) > 0.03) parts.push(`its file is ${r(there)} times as wide as high there, ${r(here)} here: the source cuts it before it sends it`);
+    const [a, b] = [p.at && middle(p.at), middle(o.at)]; const k = there > box ? 0 : 1; if (a && b && o.fit === 'cover' && Math.abs(there / box - 1) > 0.02 && Math.abs(a[k] - b[k]) > 2) parts.push(`object-position ${p.at} there, ${o.at} here`);
+    if (parts.length) off.push({ p, parts });
+  }
+  if (!off.length || off.reduce((n, { p }) => n + p.box[2] * p.box[3], 0) < COPY_SHARE * page.width * page.height) return null; const [{ p, parts }] = off;
+  return `hint: ${off.length === 1 ? 'a picture shows' : `${off.length} pictures show`} another part of ${off.length === 1 ? 'itself' : 'themselves'} than on the live page. The first, "${(p.alt || short(p.src)).slice(0, 50)}" at y ${Math.round(p.box[1])}: ${parts.join('; ')}`;
 }
 
 /**
@@ -89,7 +141,7 @@ export function copyHint(live = [], ours = [], page = {}) {
  * page, by less than 2 px. The browser draws a picture on whole pixels: half a pixel more and all its edges stand elsewhere, though nothing after it moves. → text or null. Pure.
  */
 export function heightHint(px, live = [], ours = []) {
-  const p = px && !px.pass && px.pictures; const pct = p && (px.aligned?.used ? px.aligned.pct : px.pct); if (!p || p.share < 0.5 || p.share < 1.5 * p.area || pct > 3 * px.threshold) return null; // far above the limit something larger is wrong: rows that are missing move the pictures too
+  const p = px && !px.pass && px.pictures; const pct = p && (px.aligned?.used ? px.aligned.pct : px.pct); if (!p || !mostly(p) || pct > 3 * px.threshold) return null; // far above the limit something larger is wrong: rows that are missing move the pictures too
   const all = samePhotos(live, ours); const off = all.filter(([l, o]) => { const d = Math.abs(l.box[3] - o.box[3]); return d >= 0.1 && d < 2; }); if (off.length < 4 || off.length < all.length / 2) return null;
   const [l, o] = off.reduce((m, x) => (Math.abs(x[0].box[3] - x[1].box[3]) > Math.abs(m[0].box[3] - m[1].box[3]) ? x : m)); const h = (b) => Math.round(b.box[3] * 100) / 100;
   return `hint: ${Math.round(100 * p.share)} % of what differs lies inside pictures, which cover ${Math.round(100 * p.area)} % of the page, and ${off.length} of ${all.length} pictures are up to ${Math.round(100 * Math.abs(h(l) - h(o))) / 100} px higher or lower than on the live page: probably the cause, for every edge in them is then drawn elsewhere. The most, "${(l.alt || short(l.src)).slice(0, 50)}" at y ${Math.round(l.box[1])}: ${h(l)} px high there, ${h(o)} here. Look for the one rule that gives the picture and its frame their height`;
