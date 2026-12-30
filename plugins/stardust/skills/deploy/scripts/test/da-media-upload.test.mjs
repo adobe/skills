@@ -230,7 +230,7 @@ await check('a row another uploader wrote to the shared ledger survives this run
   }
 });
 await check('two runs at once on one ledger, different files: the slower one keeps the row the other changed, and the next run skips that file (#1069)', async () => {
-  for (const n of ['one', 'two']) { mkdirSync(join(proj, n)); writeFileSync(join(proj, n, `${n}.png`), randomBytes(60)); }
+  for (const n of ['one', 'two']) { mkdirSync(join(proj, n)); writeFileSync(join(proj, n, `${n}.png`), picture(60)); }
   const file = join(proj, 'shared-ledger.json');
   const rows = () => JSON.parse(readFileSync(file, 'utf8'));
   const args = (n) => ['--scope', 'both', '--dir', n, '--ledger', 'shared-ledger.json'];
@@ -250,7 +250,7 @@ await check('two runs at once on one ledger, different files: the slower one kee
 });
 await check('a ledger damaged on disk during a run is written again with every row the run read, the changed ones on top; the next save writes only the changed ones again (#1069)', async () => {
   mkdirSync(join(proj, 'six')); // the ledger is saved after the fifth file and at the end
-  for (let i = 1; i <= 6; i += 1) writeFileSync(join(proj, 'six', `s${i}.png`), randomBytes(60));
+  for (let i = 1; i <= 6; i += 1) writeFileSync(join(proj, 'six', `s${i}.png`), picture(60));
   const file = join(proj, 'damaged-ledger.json');
   const row = { status: 'failed', file: 'two/two.png' };
   writeFileSync(file, JSON.stringify({ 'media/both/two.png': row, 'media/both/s1.png': { status: 'failed', file: 'six/s1.png' } }));
@@ -289,7 +289,7 @@ await check('a row is saved once: a file this run saved as failed and another ru
   let saved; let other; let uploaded;
   duringPut.set('s5.png', async () => {
     saved = late();
-    writeFileSync(join(proj, 'six', 'late.png'), randomBytes(60));
+    writeFileSync(join(proj, 'six', 'late.png'), picture(60));
     other = await run([...manifestOf('late.json', ['late.png']), '--ledger', 'once-ledger.json']);
     uploaded = late();
   });
@@ -304,7 +304,7 @@ await check('a row is saved once: a file this run saved as failed and another ru
 await check('a row that changes again after a save is saved again (#1072 review)', async () => {
   const file = join(proj, 'again-ledger.json');
   let saved;
-  duringPut.set('s5.png', async () => { saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(join(proj, 'six', 'late.png'), randomBytes(60)); });
+  duringPut.set('s5.png', async () => { saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(join(proj, 'six', 'late.png'), picture(60)); });
   await run([...manifestOf('again.json', ['late.png', 's1.png', 's2.png', 's3.png', 's4.png', 's5.png', 'late.png']), '--ledger', 'again-ledger.json']);
   duringPut.clear(); rmSync(join(proj, 'six', 'late.png'), { force: true });
   assert.equal(saved?.['media/saves/late.png'].status, 'failed');
