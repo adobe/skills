@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { ONCE_MORE, RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
+import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, heldOf, recordActions } from './actions-use.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -526,6 +526,11 @@ async function detail(o) {
 export function hintSeconds(pages, widths, browsers) { return Math.min(21600, Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
 /** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
 export function freezeHintSeconds(pages, widths, browsers, again = 0) { return Math.min(21600, 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
+/** How many controls of these pages nobody compared because the time was up, on the live page or on ours: one line, or ''. Those pages can pass. rows = [{ slug, widths }]. Pure. */
+export function noTimeLine(rows) {
+  const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, n: ((x.actions || {}).notes || []).filter((y) => y.detail && y.detail.endsWith(UNUSED.time)).length }))).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
+  return `${l.reduce((s, x) => s + x.n, 0)} control(s) not compared, no time left: ${l.slice(0, 6).map((x) => `${x.slug} ${x.w} px (${x.n})`).join(', ')}${l.length > 6 ? ` and ${l.length - 6} more` : ''}. Nobody knows whether ours do the same there: use the ones that matter by hand, and say the number in the report`;
+}
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : r.owed ? ' owed' : ' ✗'}`);
   const ws = s._provenance.widths;
@@ -533,7 +538,7 @@ export function formatSummary(s) {
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
     ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...againText(s.again || []).flatMap((l) => [`${l[0].toUpperCase()}${l.slice(1)}.`, '']), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
-    ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...s.rows.map((r) => spacesLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Hint, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
+    ...(noTimeLine(s.rows) ? [`${noTimeLine(s.rows)}.`, ''] : []), ...s.rows.map((r) => heightLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Height, fails nothing: ${l}`, '']), ...s.rows.map((r) => spacesLine(r.slug, r.widths)).filter(Boolean).flatMap((l) => [`Hint, fails nothing: ${l}`, '']), ...[...openRepairs(s.rows), ...(s.featureRepairs || [])].flatMap((l) => [l, '']), ...(s.features || []).flatMap((l) => [`Does not work: ${l}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.entries(r.widths || {}).flatMap(([w, x]) => [...(x.notes || []), ...tellNotes((x.actions || {}).notes || []).map((n) => `${w}: ${n}`)].map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -1716,7 +1721,7 @@ async function checkNow(o) {
   if (o.stage !== 'prototype') { const own = (slug) => Object.keys((chosen.has(slug) && inputs(chosen.get(slug)).blocks) || {}).filter((b) => !/^(header|footer|fragment)$/.test(b)); const tall = heightsAnyway(pages, own); tall.slice(0, 3).forEach((l) => console.log(`while you repair it: ${l} than on the live page. Fails nothing, needs no check of its own`)); if (tall.length > 3) console.log(`… and ${tall.length - 3} more such pages in ${join(out, 'summary.md')}`); }
   // the same for its texts: here for a page that is repaired anyway
   const hard = pages.filter((r) => !r.pass && !r.owed && !r.lost).map((r) => spacesLine(r.slug, r.widths)).filter(Boolean); hard.slice(0, 5).forEach((l) => console.log(`hint: ${l}`)); if (hard.length > 5) console.log(`… and ${hard.length - 5} more such pages in ${join(out, 'summary.md')}`);
-  const open = openNotes(pages);
+  if (noTimeLine(pages)) console.log(noTimeLine(pages)); const open = openNotes(pages);
   open.slice(0, 10).forEach((l) => console.log(l)); if (open.length > 10) console.log(`… and ${open.length - 10} more such lines in ${join(out, 'summary.md')}`);
   const mend = [...openRepairs(pages), ...features.repairs, ...(byHand ? blockRepairs() : [])]; mend.slice(0, 10).forEach((l) => console.log(l)); if (mend.length) console.log(`${mend.length} line(s) to REPAIR${mend.length > 10 ? `, all in ${join(out, 'summary.md')}` : ''}: they fail no page. Do this before you check all pages once more, in one go with what else changes in that code: a change of a shared block after that check makes every page due again`);
   if (o.stage !== 'prototype' && !byHand && wasSaid()) console.log(handNow());

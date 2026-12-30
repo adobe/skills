@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { noTimeLine, heightsAnyway, finalLine, finalNow, OWED, textRead, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, ownPart, signsDropped, lookAgain, needsLook, openNotes, pictured, lostAgain, lostPicture, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import { repairsOf } from '../../../dynamics/scripts/used.mjs';
 import { heightLine, stepsOff } from '../drift.mjs';
 import * as gateAll from '../gate-all.mjs';
@@ -349,6 +349,11 @@ check('actions: a problem fails the width and asks for a second look, a note doe
   // a script is repaired without a pixel changing: a round when it still fails, one more check when it does not
   const old = { ...bad, fails: 1 }; assert.equal(roundsUsed(old, bad), 1); assert.equal(roundsUsed(old, of({ key: 'k2', problems: [p], notes: [] })), 2);
   assert.match(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k1', problems: [p] } } }), /it draws what it drew/); assert.equal(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k2', problems: [] } } }), null);
+});
+check('noTimeLine: controls the time was up for are counted, most first; other notes are not, and nobody fails for it', () => {
+  const late = { control: ['Menu'], what: 'not compared', detail: 'not used on the live page: no time left' }; const other = { ...late, detail: "not used on the live page: another company's" }; const page = (slug, w, notes) => ({ slug, widths: { [w]: { pass: true, actions: { problems: [], notes } } } });
+  assert.equal(noTimeLine([page('a', 360, [other]), { slug: 'b' }, { slug: 'c', widths: { 768: { pass: true } } }]), '');
+  assert.match(noTimeLine([page('a', 360, [late, other]), page('b', 1440, [late, { ...late, what: 'not found here' }])]), /^3 control\(s\) not compared, no time left: b 1440 px \(2\), a 360 px \(1\)\. /);
 });
 console.log(failed ? `\ncheck-once: ${failed} check(s) failed` : '\ncheck-once: all checks passed');
 process.exit(failed ? 1 : 0);
