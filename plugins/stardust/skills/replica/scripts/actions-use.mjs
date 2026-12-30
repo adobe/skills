@@ -3,13 +3,14 @@
  * skills/replica/scripts/actions-use.mjs
  *
  * Uses every action of an open page once and records what each one does: menus first, then all others. Nothing is typed, no form
- * is sent, no page is left. The same code runs on the live page (stitch-shot --actions, after the reference is saved) and on ours
+ * is sent, no page is left, and nothing is changed for the site: what buys, books or votes is not pressed, and a request that is not shown to be a read
+ * is stopped (live-lock.mjs). The same code runs on the live page (stitch-shot --actions, after the reference is saved) and on ours
  * (check-once, after a page was read); actions-compare.mjs compares the two records. A library: no CLI.
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { armScript, inFrames, installActions, markStart, startNow, withAnswers } from './actions-in-page.mjs';
+import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, isArrow, isDot, nameOf, sayLeft, sayStart, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 11; // a record of another version is not compared: raise it when what is recorded changes
@@ -45,11 +46,17 @@ export const stillShows = (first, second) => { const said = (d) => { const w = d
 export const heldOf = (r, way = []) => (r ? (r.inside || r.controls || []).flatMap((c) => { const w = [...way, nameOf(c)]; return [...(c.did?.mouse === 'on' ? [w.join(' › ')] : []), ...heldOf({ inside: c.inside }, w)]; }) : []);
 const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y: Math.min(...rows.map((r) => r.y)), r: Math.max(...rows.map((r) => r.x + r.w)), b: Math.max(...rows.map((r) => r.y + r.h)) } : null);
 
-/** The second lock, on the network: a request that carries a form is stopped, from any frame and any window. → the addresses asked for. */
-async function lockForms(page) {
-  const asked = []; await page.context().addInitScript({ content: armScript }); await inFrames(page, armScript);
-  await page.context().route('**/*', (route) => { const q = route.request(); if (q.isNavigationRequest() && q.method() !== 'GET') { asked.push(q.url().slice(0, 200)); return route.abort('aborted'); } return route.fallback(); });
-  return asked;
+/** Both locks: no form leaves its page, in any frame, and on the network nothing passes that is not shown to be a read. → the second one. */
+async function lockForms(page, ours) { await page.context().addInitScript({ content: armScript }); await inFrames(page, armScript); return lockChanges(page, { ours }); }
+const barred = (c) => !!c.facts && !!whyNot(c.facts); // what is not pressed for what it says: it may be pointed at, where that opens a menu
+/**
+ * An answer that was stopped: where nothing followed, nobody saw what the control does, and it counts as not used. An address that three controls or more asked, each of which did
+ * show something or most of all that were pressed, or that the page asks by itself, is the site's own counting: it says nothing about any of them.
+ */
+function settleStopped(controls, own) {
+  const all = []; let pressed = 0; const walk = (l) => l.forEach((c) => { if (c.did && c.did.by !== 'hover') pressed += 1; if (c.did?.stopped) all.push(c); walk(c.inside || []); }); walk(controls);
+  const by = new Map(); const shows = new Map(); for (const c of all) for (const a of c.did.stopped) { by.set(a, (by.get(a) || 0) + 1); if (!c.did.none) shows.set(a, (shows.get(a) || 0) + 1); } const counts = (a) => own.has(a) || shows.get(a) >= 3 || (by.get(a) >= 3 && by.get(a) >= 0.6 * pressed);
+  for (const c of all) { c.did.stopped = c.did.stopped.filter((a) => !counts(a)); if (!c.did.stopped.length) delete c.did.stopped; else if (c.did.none && !c.did.unclear) { c.unused = UNUSED.stopped; c.stopped = c.did.stopped; delete c.did; delete c.after; } }
 }
 
 /**
@@ -57,9 +64,9 @@ async function lockForms(page) {
  * shot(name) → saves a picture of the window. earlier(header, width) → the page that has used the same header already, or null: its menus
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
- * suffice for is used in as much time again, a slider's dots first. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
+ * suffice for is used in as much time again, a slider's dots first. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  */
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   const start = Date.now(); let limit = limitMs; let attempts = 0; let away = 0; let reopened = 0; const spare = () => Math.min(away, limitMs / 4) + Math.min(reopened, limitMs / 2); const left = () => (quit ? 0 : (attempts < tries ? Math.max(limit, 2 * limitMs) : limit) + spare() - (Date.now() - start)); const mouse = width >= MOUSE_FROM;
@@ -70,7 +77,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // every change of the address, also one that is taken back: { ms, to, after: the control before it, how: pressed, pointed at or closing }. A fact, no verdict
   const addresses = []; let touched = [null, null]; let last = from; page.on('framenavigated', (f) => { if (f !== page.mainFrame() || f.url() === last) return; last = f.url(); const u = new URL(last); if (addresses.length < 60) addresses.push({ ms: Date.now() - start, to: (u.pathname + u.search + u.hash).slice(0, 200), after: touched[0], how: touched[1] }); });
   const act = (name, ...args) => (quit && name === 'point' ? Promise.resolve(null) : page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]));
-  const asked = await lockForms(page); let nav = null; let popup = null; let used = 0; let rest;
+  const lock = await lockForms(page, ours); const requestOf = (r) => `${r.method} ${r.to}`; let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
   const main = page.mainFrame();
   await page.route('**/*', (route) => { const q = route.request(); if (q.isNavigationRequest() && q.frame() === main && q.method() === 'GET') { nav = q.url(); return route.abort('aborted'); } return route.fallback(); });
@@ -114,7 +121,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const comes = async () => { for (let i = 0; i < 5 && !quit; i += 1) { await sleep(400); await see(); } };
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
   const press = async (c, path = []) => {
-    const first = !path.length; if (quit) return null; const who = { way: wayOf(path, c), href: c.href, id: c.id }; ways.set(c.id, who); const onOther = () => quit && quit.by.id !== c.id;
+    const first = !path.length; if (quit) return null; const who = { way: wayOf(path, c), href: c.href, id: c.id, barred: barred(c) }; const since = lock.requests.length; lock.begin(who.way); ways.set(c.id, who); const onOther = () => quit && quit.by.id !== c.id;
     if (await act('bring', c.id)) { await act('glance'); await sleep(350); }
     delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
     for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
@@ -126,6 +133,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       await sleep(first ? 260 : 120); const d = changes(a, await still(1500), restless); if (d.path && pathOf(d.path) !== pathOf(a.state.path)) await comes(); if (quit) return null;
       if (d.appeared.filter((r) => r.k === 'text' || r.k === 'field').length >= 2 || (c.kind === 'hover' && d.appeared.length)) return { by: 'hover', d };
     }
+    if (who.barred) { c.lies = true; c.barred = true; return null; }
     p = await act('point', c.id) || p; await click(p, who); await sleep(60); const link = await page.evaluate(() => window.__sdActions?.stopped?.()); if (link && !link.its && !nav) nav = link.to; let d = changes(a, await still(), restless); let by = 'press';
     for (let i = 0; i < 3 && nothing(d) && !nav && !popup; i += 1) { // some answer only after a second
       await sleep(500); d = changes(a, await see(), restless); if (!nothing(d)) { by = 'press, late'; d = changes(a, await still(), restless); }
@@ -148,7 +156,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !runs && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
     let left = {}; if (!mouse && d.appeared.length && !nav && !popup && !jumps(d) && !isArrow(c) && !isDot(c)) { const from = Date.now(); left = await leave(c, a, d, p, [...path, c].map(nameOf).join(' › ')); away += Date.now() - from; }
-    return { by, d, unclear, settled, runs, asks, ...left };
+    const stopped = [...new Set(waitedFor(lock.requests.slice(since)).map(requestOf))].slice(0, 6); return { by, d, unclear, settled, runs, asks, ...(stopped.length ? { stopped } : {}), ...left };
   };
   // closed: what the action had shown is gone again, and what it had hidden is back
   const isRest = (s, d) => {
@@ -160,10 +168,10 @@ export async function useActions(page, { width, shot = async () => null, earlier
    * pointed at leads away when it is pressed. There a press in an empty place is the last try. → did it close? 'press' = only by pressing it again; 'link' = no, and it is such a link
    */
   const back = async (id, d) => {
-    if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href; touched = [who.way, 'closing'];
+    if (quit) return false; const who = ways.get(id) || { way: '' }; const link = !!who.href || !!who.barred; touched = [who.way, 'closing'];
     await page.keyboard.press('Escape').catch(() => {}); await park(); let s = await still(1500); if (isRest(s, d)) return true;
     const p = link ? null : await act('point', id); if (p) { await click(p, who); await park(); s = await still(1500); if (isRest(s, d)) return 'press'; }
-    for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); s = await still(1500); if (isRest(s, d)) return true; }
+    for (const c of (await controls(d.appeared.map((x) => x.id))).filter((x) => CLOSE.test(nameOf(x)) && !x.foreign && !x.href && !barred(x) && !FORMS.includes(x.kind))) { const q = await act('point', c.id); if (!q) continue; await click(q, { way: `${who.way} › ${nameOf(c)}` }); await park(); s = await still(1500); if (isRest(s, d)) return true; }
     if (link) { const q = quit ? null : await act('empty', boxOf(d.appeared.filter((r) => r.k !== 'layer'))); if (q) { await click(q, { way: 'an empty place' }); await park(); s = await still(1500); if (isRest(s, d)) return true; } }
     rest = s; return link && 'link';
   };
@@ -171,7 +179,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const uncover = async () => {
     if (quit) return; await page.keyboard.press('Escape').catch(() => {}); await still(900);
     for (const c of await controls()) {
-      if (!CLOSE.test(nameOf(c)) || c.foreign || c.href) continue; const p = await act('point', c.id);
+      if (!CLOSE.test(nameOf(c)) || c.foreign || c.href || barred(c)) continue; const p = await act('point', c.id);
       if (p) { await click(p, { way: nameOf(c) }); await park(); rest = await still(1500); return; }
     }
     rest = await see();
@@ -179,21 +187,21 @@ export async function useActions(page, { width, shot = async () => null, earlier
   /** One level up in a menu whose levels replace each other: its own back entry, which often bears the name of the level above. */
   const levelUp = async (path) => {
     const names = path.map((p) => nameOf(p).toLowerCase()); const say = (c) => nameOf(c).toLowerCase(); const above = names[names.length - 1];
-    const ways = (await controls()).filter((c) => !c.foreign && c.id !== path[0].id && (BACK.test(say(c)) || names.includes(say(c)))).sort((p, q) => (say(q) === above) - (say(p) === above) || p.y - q.y);
+    const ways = (await controls()).filter((c) => !c.foreign && !barred(c) && !FORMS.includes(c.kind) && c.id !== path[0].id && (BACK.test(say(c)) || names.includes(say(c)))).sort((p, q) => (say(q) === above) - (say(p) === above) || p.y - q.y);
     for (const c of ways.slice(0, 4)) { const p = await act('point', c.id); if (!p) continue; const a = await see(); await click(p, { way: wayOf(path, c), href: c.href }); if (!nothing(changes(a, await still(1500), restless))) return true; }
     return false;
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [], settled = false, runs = false, mouse: at = null }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [], settled = false, runs = false, stopped = null, mouse: at = null }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(at ? { mouse: at } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12) } : {}), ...(settled ? { settled } : {}), ...(stopped ? { stopped } : {}), ...(at ? { mouse: at } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
   // a long list whose entries nobody can reach: after three of them the others are not tried
   const missed = new Map(); const reached = (c, yes) => missed.set(c.among, yes ? -99 : (missed.get(c.among) || 0) + 1);
-  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) && !c.free ? (c.loose && !c.inForm ? UNUSED.choice : UNUSED.form) : quit ? UNUSED.left : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
+  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) && !c.free ? (c.loose && !c.inForm ? UNUSED.choice : UNUSED.form) : barred(c) && !(mouse && (c.at === 'header' || c.kind === 'hover')) ? UNUSED.changes : quit ? UNUSED.left : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
 
   // a text that only has the hand of the entry it stands in: where one of a list was used and only led away, its neighbours come after everything else, each used
   // as ever. When the time runs out it is then never a button that was not used. Not in a narrow window: there one level of a menu takes the place of the other
@@ -230,7 +238,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       if (!r && !c.lies) { // behind another panel: the way there once more
         const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, path).catch(() => null) : null;
       }
-      if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = UNUSED.reach; return; }
+      if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; return; }
       used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) return;
       c.n = out.indexOf(c) + 1; c.did.picture = await shot(`${path.map((p) => p.n).join('-')}-${c.n}`);
@@ -249,6 +257,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return; delete c.unused; attempts += 1; alive(); let r = null;
     try { r = await press(c); if (!r && !c.lies && await act('here', c.id)) { await uncover(); r = await press(c); } } catch (e) { c.unused = e.message.split('\n')[0].slice(0, 160); }
     if (!r && quit) { c.unused = UNUSED.left; return; }
+    if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
     const { d } = r; used += 1; c.did = result(r); if (r.asks) unsure.push({ c, path: [], use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); } }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) c.did.picture = await shot(String(c.n));
@@ -315,14 +324,15 @@ export async function useActions(page, { width, shot = async () => null, earlier
     const unstopped = (v) => page.evaluate((x) => { if (window.__sdActions) window.__sdActions.free = x; }, v); await unstopped(true); delete c.did; await use(); await unstopped(false).catch(() => {});
     if (quit || !c.did) { delete c.unused; Object.assign(c, was); } if (quit) c.unsure = true; // whether it opens something here nobody saw
   }
+  settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   const lost = quit ? unusedOf(tried, UNUSED.left) : 0;
   const sent = (await inFrames(page, () => window.__sdActions?.sent || [], [])).flat();
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
+    late: lateOf(tried), restless: moving, forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost } } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, among, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */
@@ -338,14 +348,15 @@ export function actionsText(r, { header = false } = {}) {
   const out = [`# What a visitor can use${header ? ' in the header' : ''}: ${r.url} at ${r.width} px`, '', `${mine.length} controls${header ? '' : `, ${r.used} uses on the whole page`}. Places are px in the page: left, top, width × height. Pictures are beside this file.`];
   if (!header && r.start) out.push(`**This record does not start as the page's picture shows it**: ${r.start.slice(0, 4).map(sayStart).join('; ')}. What its arrows did is told from there: build the start the picture shows.`);
   if (r.left) out.push(`**${sayLeft(r)}**`);
+  const no = (r.requests || []).filter((x) => !x.through).length; if (no && !header) out.push(`${no} request(s) were stopped, since nobody could show that they only read: "requests" in record.json. Never let one through by hand on the live site.`);
   if (r.header.same && (header || others)) out.push(`The header is the one of "${r.header.same}": its menus were used there, see that page's actions/header.md.`); else if (!header && others) out.push(`The ${others} controls of the header are in header.md.`);
   out.push('');
   const nameAt = (c) => ({ name: nameOf(c), x: c.x - Math.round(c.w / 2), y: c.y - Math.round(c.h / 2) });
   const read = (c, pad) => { // → { its line, and below it: the words that appear, the controls among them }
     const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`); const { name, x: left, y: top } = nameAt(c);
-    const did = c.unused ? `not used: ${c.unused}` : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
+    const did = c.unused ? (c.kind === 'send' ? 'form, not pressed: what the page says to an empty form is not known, read it in its code' : `not used: ${c.unused}${c.stopped ? ` (stopped: ${c.stopped.join(', ')})` : ''}`) : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
-      d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
+      d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '', d.stopped ? `stopped: ${d.stopped.join(', ')}, what shows then may be its failure` : '',
     ].filter(Boolean).join('; ');
     const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
     const all = d ? say(d.appeared) : []; const words = [...all.slice(0, 80), ...(all.length > 80 ? [`… and ${all.length - 80} more, in record.json`] : [])].map((t) => `${pad}  - ${t}`); const inside = (c.inside || []).map((x) => read(x, `${pad}    `));

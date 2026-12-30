@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, max-len, object-curly-newline, no-await-in-loop, no-restricted-syntax */
+/**
+ * The uses of a page change nothing for its site: what is not pressed for its name, what is pressed and stopped on the network, what the record and the
+ * comparison say of it. A real Chrome, and a server that writes down what reaches it.
+ *   node test/actions-lock.test.mjs
+ */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { watchScript } from '../actions-in-page.mjs';
+import { actionsText, useActions } from '../actions-use.mjs';
+import { UNUSED, compareActions, nameOf, sayAction, tellNotes } from '../actions-compare.mjs';
+
+let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1600)}`); } };
+const reached = []; const server = createServer((q, r) => {
+  const u = new URL(q.url, 'http://x'); const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }; if (u.pathname !== '/' && q.method !== 'OPTIONS') reached.push(`${q.method} ${u.pathname}`);
+  if (u.pathname !== '/') { r.writeHead(200, { ...cors, 'content-type': 'application/json' }); r.end('{"list":["Boat","Cabin"]}'); return; }
+  r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title>${PAGE(u.searchParams.get('f') || '')}</html>`);
+});
+await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`; const copy = `http://localhost:${server.address().port}`;
+const PAGE = (f) => `<style>body{margin:0;font:16px/24px sans-serif}header{height:60px;padding:10px 40px}.p{display:none;position:absolute;top:60px;left:0;width:500px;background:#eee}#bk:hover .p{display:block}main{padding:40px}button{min-width:60px;min-height:30px;display:block;margin:6px}[hidden]{display:none}</style>
+  <header><div id="bk"><button type="button">Book</button><div class="p"><p>Rooms and cabins</p><p>For a day or a week</p></div></div></header>
+  <main><h1>Shop</h1>${f === 'bare' ? '' : '<button id="cart">Add to basket</button>'}<button id="icon"><svg width="24" height="24"><rect width="24" height="24"/></svg></button><button id="more">More about it</button><p id="m" hidden>It is made of wood</p>
+  <button id="sea">Only sea</button><ul id="l"><li>Boat</li><li>Hut</li></ul><button id="like">Good one</button><p id="n" hidden>Thank you for that</p><button id="dead">Quiet</button>
+  <form method="post" action="/send"><input type="email" placeholder="Your mail"><button>Keep me posted</button></form></main>
+  <script>const $=(i)=>document.getElementById(i);const post=(u)=>fetch('${base}'+u,{method:'POST',body:'x=1'});fetch('${base}/count',{method:'POST',body:'load'});const count=()=>{fetch('${base}/count',{method:'POST',body:'press'})};
+  document.addEventListener('click',count);if($('cart'))$('cart').onclick=()=>post('/cart');$('icon').onclick=()=>post('/fav');$('more').onclick=()=>{navigator.sendBeacon('${base}/seen','1');$('m').hidden=!$('m').hidden};
+  $('sea').onclick=()=>post('/filter').then((r)=>r.json()).then((d)=>{$('l').innerHTML='<li>'+d.list[0]+'</li>'},()=>{$('l').innerHTML='<li>Something went wrong</li>'});
+  $('like').onclick=()=>post('/vote').then(()=>{$('n').hidden=false})</script>`;
+let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions-lock (no browser: ${e.message.split('\n')[0]})`); process.exit(0); }
+const use = async (origin, f = '', options = {}) => {
+  const c = await newContext(browser, { viewport: { width: options.width || 1440, height: 900 } }); await c.addInitScript({ content: watchScript(false) }); const p = await c.newPage(); await p.goto(`${origin}/?f=${f}`, { waitUntil: 'networkidle' }); reached.length = 0;
+  const r = await useActions(p, { width: 1440, ...options }); await new Promise((ok) => { setTimeout(ok, 300); }); await c.close(); return { r, got: [...reached], of: (n) => r.controls.find((x) => nameOf(x) === n) };
+};
+const live = await use(base); const place = (h) => new URL(h, base).pathname; const icon = (r) => r.controls.find((c) => c.kind === 'button' && !nameOf(c));
+
+await check('a whole use of the page sends nothing: neither by a button that says so, nor by one without a name, nor by a beacon', () => assert.deepEqual(live.got, []));
+await check('what the name says is not pressed; a menu word of that name is pointed at, and shows its menu', () => {
+  assert.equal(live.of('Add to basket').unused, UNUSED.changes); assert.equal(live.of('Book').did.by, 'hover'); assert.ok(live.of('Book').did.appeared.some((x) => x.t === 'Rooms and cabins')); assert.ok(!live.r.requests.some((x) => x.to.endsWith('/cart')));
+});
+await check('a press whose request was stopped and after which nothing came is not used: which request, is said; what the page sends with every press says nothing', () => {
+  assert.equal(icon(live.r).unused, UNUSED.stopped); assert.deepEqual(icon(live.r).stopped, [`POST ${base}/fav`]); assert.equal(live.of('Good one').unused, UNUSED.stopped); assert.equal(live.of('Quiet').did.none, true); assert.ok(!live.of('Quiet').did.stopped);
+  assert.ok(live.of('More about it').did.appeared.some((x) => x.t === 'It is made of wood')); assert.ok(!live.of('More about it').did.stopped); assert.deepEqual(live.of('Only sea').did.stopped, [`POST ${base}/filter`]);
+});
+await check('every such request is in the record, with its method, its address, the control and that it was stopped', () => {
+  const r = live.r.requests; for (const [m, to] of [['POST', '/fav'], ['POST', '/seen'], ['POST', '/filter'], ['POST', '/vote'], ['POST', '/count']]) assert.ok(r.some((x) => x.method === m && x.to === base + to && x.after !== null && x.through === false), to);
+});
+await check('the button of a form is not pressed, and the text says that its answer is not known', () => { const c = live.of('Keep me posted'); assert.equal(c.unused, UNUSED.form); const t = actionsText(live.r); assert.match(t, /\*\*Keep me posted\*\* .*form, not pressed: what the page says to an empty form is not known/); assert.match(t, /\*\*Add to basket\*\* .*not used: would change something/); assert.match(t, /\(stopped: POST [^\n]*\/fav\)/); });
+await check('on a copy of ours its own host is free and the live site is not; what could not be tried is neither right nor wrong, and is told', async () => {
+  const ours = await use(copy, '', { ours: base }); assert.deepEqual(ours.got, []); const a = compareActions(live.r, ours.r, { place }); assert.equal(a.problems.map(sayAction).join('\n'), ''); const t = tellNotes(a.notes).join('\n'); assert.match(t, /action\(s\) NOT TRIED, neither right nor wrong: .*Add to basket/); assert.match(t, /Good one/);
+});
+await check('a button that is not on ours is missing all the same', async () => { const ours = await use(copy, 'bare', { ours: base }); assert.match(compareActions(live.r, ours.r, { place }).problems.map(sayAction).join('\n'), /^action "Add to basket" missing$/); });
+await check('where nobody points, a word of that name is not used at all', async () => { const phone = await use(base, '', { width: 360 }); assert.equal(phone.of('Book').unused, UNUSED.changes); assert.deepEqual(phone.got, []); });
+await browser.close(); server.close(); console.log(`\nactions-lock: ${failed ? `${failed} check(s) failed` : 'all checks passed'}`); process.exit(failed ? 1 : 0);
