@@ -4,7 +4,7 @@
  * about our page, so the same player is started on the source's page in the same session: only the same refusal there proves that nobody can fix it
  * here, and a person has to press play once. For dynamics-check's video-plays.
  */
-import { goto } from './lib.mjs';
+import { consentAnswer, goto, liveLock } from './lib.mjs';
 import { whenReady } from './press.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -30,12 +30,17 @@ export async function onSource(ctx, url, player, open = []) {
   try {
     await goto(page, url, { waitUntil: 'domcontentloaded', timeout: 60000 });
     const find = async () => { for (const el of await page.locator('iframe').elementHandles()) if (playerOf(await el.getAttribute('src'), page.url()) === player) return el; return null; };
-    let el = await until(4000, find); for (const s of el ? [] : [open].flat()) { await page.click(s, { timeout: 8000 }); el = await until(2500, find); if (el) break; }
+    let el = await until(4000, find); const { lockChanges, mayPress } = await liveLock(); const answered = await consentAnswer(page); await lockChanges(page);
+    for (const s of el ? [] : [open].flat()) {
+      const at = page.locator(s).first(); if (answered && !await at.isVisible().catch(() => false)) continue; // the cookie question's own button, pressed already
+      await at.waitFor({ state: 'visible', timeout: 8000 }); const may = await mayPress(at); if (!may.ok) return { why: `${s} is not pressed on ${url}: ${may.why}` };
+      await at.click({ timeout: 8000 }); el = await until(2500, find); if (el) break;
+    }
     if (!el) return { why: `${player} is not on ${url} as it loads: name what opens it there in sourceTrigger` };
     await el.scrollIntoViewIfNeeded().catch(() => {}); const frame = await until(3000, () => el.contentFrame()); if (!frame) return { why: `${player} did not load on ${url}` };
     const time = () => frame.evaluate(() => { const v = document.querySelector('video'); return v && !v.paused ? v.currentTime : null; }).catch(() => null);
     const plays = async () => { const a = await time(); await settle(800); return a !== null && await time() > a; };
-    for (const press of [async () => {}, async () => { await whenReady(el); await el.click({ timeout: 5000 }); }, () => frame.evaluate(() => (document.querySelector('button[class*="play" i], button[aria-label*="play" i]') || document.querySelector('video') || document.body).click())]) {
+    for (const press of [async () => {}, async () => { await whenReady(el); await el.click({ timeout: 5000 }); }, async () => { const b = await frame.evaluateHandle(() => document.querySelector('button[class*="play" i], button[aria-label*="play" i]') || document.querySelector('video') || document.body); if ((await mayPress(b)).ok) await b.evaluate((x) => x.click()); }]) {
       await press().catch(() => {}); const said = await until(3500, async () => { const words = refusalIn(await textOf(frame)); return words ? { words } : await plays() && { plays: true }; }); if (said) return said;
     }
     return { why: `${player} neither played on ${url} nor said why` };

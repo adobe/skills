@@ -149,7 +149,8 @@ node stardust/scripts/diff/chrome-compare.mjs stardust/chrome/header-contract.js
 
 The explorer hovers (desktop), clicks and keys every header control and records each opened state (links,
 headings, crop, `aria-expanded`, focus, scroll lock, motion, close paths), nested levels within `--max-states 400
---max-depth 4`, search typeahead and submit, and the header scrolled; its summary line sizes the work. The comparer
+--max-depth 4`, and the header scrolled; on a live site it types into no search field and
+presses nothing that sends, adds or buys (listed as not pressed: compare those by hand from the markup); its summary line sizes the work. The comparer
 exits 2 on a missing control or state (hover rebuilt as click included), panel links, keyboard, close paths or
 scroll lock; `replica` adds open-state crops (2 %), motion (max(80 ms, 25 %)) and scroll states. **Only the site
 owner clears a finding**: `stardust/chrome/header-decisions.json` (`{ decisions: [{ finding, decision, reason, by,

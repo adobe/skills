@@ -1392,17 +1392,19 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // dot resets BOTH sides to slide 1 — transitions are already frozen, so
     // the reset is instant and symmetric; no-op on pages without the
     // convention. Took the residual 4% → 0.8% in the field.
-    await page.evaluate(() => {
-      const dot = document.querySelector('.slick-dots li:first-child button');
-      if (dot) {
-        dot.click();
+    const dot = page.locator('.slick-dots li:first-child button').first(); const { lockChanges, mayPress } = await import(new URL('live-lock.mjs', BROWSER).href);
+    if (await dot.count() && (await mayPress(dot)).ok) {
+      const lock = await lockChanges(page); // for this press only: what the page loads later is part of the picture
+      await dot.evaluate((el) => {
+        el.click();
         // slick can re-arm its autoplay interval on interaction, and the
         // chunk loop below is long — clear timers again after the click so
         // nothing mutates mid-capture.
         let id = window.setTimeout(() => {}, 0);
         while (id-- > 0) { window.clearTimeout(id); window.clearInterval(id); }
-      }
-    });
+      });
+      await pause(500, { quiet: 100 }); await lock.release();
+    }
     const embeds = await coverEmbeds(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     const films = await coverFilms(page, bytes);

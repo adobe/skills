@@ -152,7 +152,9 @@ export const CONSENT_ACCEPT = [
   '[id*="accept-all" i]', '[id*="acceptAll" i]', 'button[aria-label*="accept" i]', 'button[title*="accept all" i]',
 ].join(', ');
 
-/** The cookie question of a page of ours, answered with the shared pass, and not kept for another browser. → was there one? */
+/** What may be pressed on the source's page (stardust/scripts/live-lock.mjs). */
+export const liveLock = async () => { await frontDoor(); return import(new URL('live-lock.mjs', BROWSER).href); };
+/** The cookie question of a page, answered with the shared pass, and not kept for another browser. → was there one? */
 export const consentAnswer = async (page) => !!await (await frontDoor()).acceptConsent(page, undefined, { settleMs: 300, saveState: false }).catch(() => null);
 
 /** accept consent (so tags fire), settle, scroll (lazy bands/tags), settle again */

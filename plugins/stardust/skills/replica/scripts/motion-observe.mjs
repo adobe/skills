@@ -99,12 +99,13 @@ if (!BROWSER) {
   process.exit(1);
 }
 const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, checkLanding, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
+const { lockChanges, mayPress, sayStopped } = await import(new URL('live-lock.mjs', BROWSER).href);
 
 const HELP = `motion-observe — runtime motion observation (implement only what fired)
 
 Usage: node motion-observe.mjs <url> <out.json> [options]
   --width <px>      viewport width (default 1440)
-  --click <sel>     widget control to poke (repeatable)
+  --click <sel>     widget control to poke (repeatable). One that sends, adds, buys or votes is not pressed: the record and stderr say why
   --hover <sel>     element family to hover-diff (repeatable)
   --consent <sel>   extra consent-accept selector (clicked, not removed)
   --dismiss <sel,…> extra overlay-dismiss selectors
@@ -298,7 +299,7 @@ async function main() {
     // read fade-vs-translate, duration, and indicator mechanics (slick
     // magic-dots animate left/transform on the li). Sampling covers the slick
     // conventions plus the clicked control's own widget container.
-    const widgetSamples = [];
+    const widgetSamples = []; const lock = opts.clicks.length ? await lockChanges(page) : null; // nothing a press asks for may change something there
     for (const sel of opts.clicks) {
       const found = await page.evaluate((s) => {
         const el = document.querySelector(s);
@@ -308,6 +309,8 @@ async function main() {
       }, sel);
       if (!found) { widgetSamples.push({ sel, error: 'not found' }); continue; }
       await page.waitForTimeout(800);
+      const may = await mayPress(page.locator(sel).first());
+      if (!may.ok) { console.error(`motion-observe: ${sel} NOT PRESSED: ${may.why}`); widgetSamples.push({ sel, error: `not pressed: ${may.why}` }); continue; }
       await page.evaluate((s) => document.querySelector(s).click(), sel);
       const frames = [];
       for (let t = 0; t < 4; t += 1) {
@@ -335,6 +338,7 @@ async function main() {
       }
       widgetSamples.push({ sel, frames });
     }
+    if (lock && sayStopped(lock)) console.error(`motion-observe: ${sayStopped(lock)}`);
 
     // ---- hover diffs: only a measured change justifies a hover rule in the
     // prototype (:hover rules lifted from CSS are routinely dead at runtime).
