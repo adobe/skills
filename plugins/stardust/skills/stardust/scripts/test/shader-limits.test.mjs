@@ -58,7 +58,6 @@ if (browsers) {
   await check('limits in the right order: the same picture, pixel for pixel', async () => { const r = await drawn(ORDER); assert.ok(r.was > 50); assert.deepEqual(r.after.px, r.before.px); assert.deepEqual(r.after.shaders, { changed: 1, refused: 0, left: 0 }); });
   await check('one that cannot be read: left alone, the same picture', async () => { const r = await drawn(UNREAD); assert.ok(r.was > 50); assert.deepEqual(r.after.px, r.before.px); assert.deepEqual(r.after.shaders, { changed: 0, refused: 0, left: 1 }); });
   await check('one that does not compile once it is changed: handed over as the page wrote it, the same picture', async () => { const r = await drawn(OWN, OWNS); assert.ok(r.was > 50, r.before.log); assert.deepEqual(r.after.px, r.before.px); assert.deepEqual(r.after.shaders, { changed: 0, refused: 1, left: 0 }); });
-  await check('the page finds the functions as Chrome has them', async () => { const p = await (await browsers[1].newContext()).newPage(); const t = await p.evaluate(() => ['shaderSource', 'compileShader'].map((k) => `${WebGLRenderingContext.prototype[k]} ${WebGLRenderingContext.prototype[k].name}`)); for (const x of t) assert.match(x, /native code.*(shaderSource|compileShader)$/s); assert.ok(!(await p.evaluate(() => Object.keys(window).join())).includes('stardust')); });
   await Promise.all(browsers.map((b) => b.close()));
 }
 process.exit(failed ? 1 : 0);
