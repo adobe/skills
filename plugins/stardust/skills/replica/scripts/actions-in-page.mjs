@@ -119,7 +119,7 @@ export function installActions() {
   const styleOf = (e) => {
     let c = styles.get(e);
     if (!c) { const s = getComputedStyle(e); const none = s.display === 'contents'; // no box of its own: it holds nothing and cuts nothing
-      c = none ? { position: 'static', x: 'visible', y: 'visible', path: 'none', clip: 'auto', cursor: s.cursor, back: s.backgroundColor } : { position: s.position, x: s.overflowX, y: s.overflowY, path: s.clipPath, clip: s.clip, cursor: s.cursor, back: s.backgroundColor }; styles.set(e, c); }
+      c = none ? { position: 'static', x: 'visible', y: 'visible', path: 'none', boxed: false, clip: 'auto', cursor: s.cursor, back: s.backgroundColor } : { position: s.position, x: s.overflowX, y: s.overflowY, path: s.clipPath, boxed: /^inset\([^-]*\)/.test(s.clipPath) || (s.display !== 'inline' && /paint|content|strict/.test(s.contain)), clip: s.clip, cursor: s.cursor, back: s.backgroundColor }; styles.set(e, c); }
     return c;
   };
   const NONE = [0, 0, 0, 0];
@@ -138,8 +138,8 @@ export function installActions() {
     let r = around(e); const s = styleOf(e);
     if (s.path !== 'none' && /inset\((100|50)%|inset\([^)]* 100%/.test(s.path)) r = NONE;
     else if (s.position === 'absolute' && /^rect\((0|1)px,? (0|1)px,? (0|1)px/.test(s.clip)) r = NONE;
-    else if (s.x !== 'visible') {
-      const b = e.getBoundingClientRect(); const cut = meet(r, [b.left, b.top, b.right, b.bottom]); const some = cut[2] - cut[0] > 2 && cut[3] - cut[1] > 2;
+    else if (s.x !== 'visible' || s.y !== 'visible' || s.boxed) { // cut off sideways, in height (overflow-y: clip leaves the other one visible), or both
+      const b = e.getBoundingClientRect(); const wide = s.x === 'visible' && !s.boxed; const high = s.y === 'visible' && !s.boxed; const cut = meet(r, [wide ? -1e7 : b.left, high ? -1e7 : b.top, wide ? 1e7 : b.right, high ? 1e7 : b.bottom]); const some = cut[2] - cut[0] > 2 && cut[3] - cut[1] > 2;
       // what a visitor reaches by scrolling a panel counts; a row of tabs is moved sideways the same way
       r = /auto|scroll/.test(s.y) && b.height > 2 && cut[3] - cut[1] > 2 ? [cut[0], -1e7, cut[2], 1e7] : cut;
       if (/auto|scroll/.test(s.x) && some && e.scrollWidth > e.clientWidth + 2 && tabRow(e)) r = [-1e7, r[1], 1e7, r[3]];
