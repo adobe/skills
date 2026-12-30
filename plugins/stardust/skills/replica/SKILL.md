@@ -164,6 +164,13 @@ the part you need.
   owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
   feature list`, analytics and advertising included, and each line `for the report`.
 
+**While the last check of all pages runs, do everything else.** Before you start it: every repair, also of what the check
+only lists and fails nothing by, the lists of pages, and the `redirects` sheet, written and published: a document or a line
+of code that changes later makes the features be used once more. Right after its start, start
+`dynamics-check.mjs --require-operated --live <live host>` too: they share the browsers. While both run, publish the block library and write
+the report, all but the table and what the closing command says. Then `close-run.mjs`, once: it finds the features used and takes seconds.
+What it says of a film or service that takes this machine for a robot is its last word: no further try, no comparison of your own.
+
 **Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
 answers with one word.
 - `done`: only then write `rollout I-dashboard end` and `replica handoff end`.
