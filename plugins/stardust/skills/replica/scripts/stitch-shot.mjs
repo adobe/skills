@@ -1467,7 +1467,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
         await visit(page, opts.moving.filter((a) => !asked || !a.moves), opts.vh); // also where none moves: the live page was taken there
         if (asked) moves = await measureOurs(page, opts.moving, { ...how, again: async () => { const o = await again([]); if (!opts.noDismiss) await dismissAndLog(o.page, url, { ...opts, closed: [], rest: null }, true); /* a load of its own: its notes are open again */ return { ...o, shot: seeing(o.page) }; } });
       }
-      if (moves || opts.moving) await page.evaluate(() => window.scrollTo(0, 0)); if ((opts.moving || moves || []).length) await pause(300, { quiet: 100 });
+      // up again before the freeze, and the page is given the time to notice: under the freeze nothing answers the mouse, so a menu that asks what lies
+      // under it (elementsFromPoint) finds nothing there and would keep the colour it had over the footer
+      await page.evaluate(() => window.scrollTo(0, 0)); await frames(page); await page.waitForTimeout(150); if ((opts.moving || moves || []).length) await pause(150, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.

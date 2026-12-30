@@ -55,4 +55,11 @@ const c=s.animate([{opacity:.5},{opacity:1}],300);c.onfinish=()=>{document.body.
   check(`a slideshow by ${how}: what waits for the long one is not there, and the record counts it and says what turns`, () => assert.deepEqual([at(on.img, 250), on.record.timers], ['255,255,0', { hold: 2000, held: 1, intervals: 0, chains: 0, animations: 1, delays: [], turns: [{ by: 'animation', every: 2500, at: 'div#s', y: 0 }], loops: 1 }]));
   check(`a slideshow by ${how}: without --hold-timers it goes on`, () => assert.equal(at(off.img, 50), '0,255,0'));
 }
+// a menu with light words over a dark footer asks what lies under it when the page is scrolled: at the top its words are dark again
+html = `<!doctype html><title>x</title><style>body{margin:0}main{display:block;height:3000px}footer{height:1200px;background:#222}nav{position:fixed;top:0;left:0;width:100%;height:60px;background:#f00}nav.on-dark{background:#0f0}</style><nav></nav><main></main><footer></footer><script>
+const n=document.querySelector('nav');let t;addEventListener('scroll',()=>{clearTimeout(t);t=setTimeout(()=>{const u=document.elementsFromPoint(100,30).find((e)=>e.matches('main,footer'));if(u)n.classList.toggle('on-dark',u.matches('footer'))},60)})</script>`;
+for (const [side, args] of [['a live page', []], ['a page of ours', ['--still', '--build']]]) {
+  const r = await shot(...args); check(`${side}: captured`, () => assert.equal(r.code, 0, r.err)); if (r.code) continue;
+  check(`${side}: a menu that takes its colour from what lies under it has the one of the top`, () => assert.deepEqual([...r.img.data.subarray((30 * r.img.width + 100) * 4, (30 * r.img.width + 100) * 4 + 3)], [255, 0, 0]));
+}
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot entrance: ${failed} check(s) failed` : '\nstitch-shot entrance: all checks passed'); process.exit(failed ? 1 : 0);
