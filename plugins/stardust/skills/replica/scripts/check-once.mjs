@@ -1087,8 +1087,8 @@ export const lookBeside = async (page, refused) => { await page.emulateMedia({ r
 export const overBeside = (page) => page.evaluate(overLink).catch(() => ({ cards: 0, asked: 0, places: [], failed: true }));
 /** What of the page moved while it came (page-jumps.mjs): last, it takes the header's style away for a moment. */
 export const jumpsBeside = (page) => page.evaluate(jumpsInPage, LEAST).catch(() => null);
-/** Which links and buttons of header, menu and footer the mouse does not reach there (menu-reach.mjs): after all else, it goes one screen down and back. */
-export const reachBeside = (page, used) => askReach(page, used).catch((e) => ({ failed: last(e.message.split('\n')[0]) }));
+/** Which links and buttons of header, menu and footer the mouse does not reach there (menu-reach.mjs): after all else, it goes one screen down and back. A script that never ends once somebody scrolls would hold the page, and with it a picture that is taken already: so not longer than REACH_MS. */
+const REACH_MS = 5000; export const reachBeside = (page, used) => within(askReach(page, used).catch((e) => ({ failed: last(e.message.split('\n')[0]) })), REACH_MS, { failed: `no answer within ${REACH_MS / 1000} s` }); // eslint-disable-line no-use-before-define
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
 export async function readPage({ newContext, newPage, goto, uncountedScript, keepIn, keptIn }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, tidy = null, clock = null, first = [], locale = 'en-US' } = {}) {
