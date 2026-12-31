@@ -6,7 +6,7 @@
  *   node test/actions-row.test.mjs
  */
 import assert from 'node:assert/strict'; import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
-import { compareActions, nameOf, sayAction } from '../actions-compare.mjs'; import { watchScript } from '../actions-in-page.mjs'; import { recordActions } from '../actions-use.mjs';
+import { compareActions, nameOf, sayAction, sayUnused } from '../actions-compare.mjs'; import { watchScript } from '../actions-in-page.mjs'; import { recordActions } from '../actions-use.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1500)}`); } };
 const done = () => { console.log(failed ? `\nactions-row: ${failed} check(s) failed` : '\nactions-row: all checks passed'); process.exit(failed ? 1 : 0); };
@@ -35,6 +35,13 @@ for (const width of [360, 1440]) await check(`each entry is used and shows its o
 await check('a copy whose rows only lead to another page is told apart from one whose rows open', async () => {
   const { r, inside } = await use('leads'); assert.match(inside[0].did?.goes || String(inside[0].unused), /\/plants$/); assert.match(compare(live, r), /Plants/); assert.equal(compare(live, live), '');
 });
-await check('with something else over the menu its entries are out of reach', async () => { const { inside } = await use('covered'); assert.deepEqual([...new Set(inside.map((x) => x.unused))], ['out of reach']); });
+await check('with something else over the menu its entries are out of reach', async () => { const { inside } = await use('covered'); assert.deepEqual([...new Set(inside.map((x) => x.unused))], ['out of reach']); const over = inside.map((x) => x.over?.by).filter(Boolean); assert.ok(over.length >= 3, 'after three of a list the others are not tried'); assert.deepEqual([...new Set(over)], ['div#c']); assert.match(inside[0].over.at.join(), /^\d+,\d+$/); });
+await check('what lies over a control is named with its block and its section, and the fault says it; one that can be pressed has nothing over it', async () => {
+  const page = (z) => `<!doctype html><title>t</title><style>body{margin:0}</style><main><div class="section"><p>One</p></div><div class="section"><div class="columns block" data-block-name="columns" style="position:relative;height:100px"><div class="row last more" style="position:absolute;inset:0 0 -80px;${z}"></div></div></div></main><footer data-block-name="footer"><button style="position:relative;z-index:1" onclick="c.hidden=!c.hidden">Country</button><p id="c" hidden>Every country</p><button style="display:block;margin-top:200px" onclick="f.hidden=!f.hidden">Free</button><p id="f" hidden>Free words</p></footer>`;
+  const one = async (z) => { const c = await newContext(browser, { viewport: { width: 800, height: 600 } }); const p = await c.newPage(); await p.addInitScript(watchScript()); await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: page(z) })); await p.goto('http://a.test/'); n += 1; const r = await recordActions(p, join(root, String(n)), { width: 800 }); await c.close(); return r; };
+  const there = await one('z-index:0'); const here = await one('z-index:2'); const of = (r, t) => r.controls.find((x) => nameOf(x) === t); assert.ok(of(there, 'Country').did); assert.equal(of(there, 'Country').over, undefined); assert.equal(of(here, 'Free').over, undefined);
+  assert.equal(of(here, 'Country').unused, 'out of reach'); assert.equal(of(here, 'Country').over.by, 'div.row.last (in the block "columns", section 2 of 2)'); const [x, y] = of(here, 'Country').over.at; assert.equal(compare(there, here), `action "Country" cannot be used: out of reach, div.row.last (in the block "columns", section 2 of 2) lies over it at ${x}, ${y}`);
+  assert.equal(sayUnused({ unused: 'out of reach', over: { by: 'it does not show' } }), 'out of reach, it does not show'); assert.equal(sayUnused({ unused: 'no time left' }), 'no time left');
+});
 await check('an entry whose link says that it changes something is not pressed', async () => { const { inside, pressed } = await use('opens', 'Tickets'); assert.ok(!pressed.includes('Tickets'), pressed.join()); const c = inside.find((x) => nameOf(x) === 'Tickets'); assert.ok(c && !c.did, JSON.stringify(c)); });
 await browser.close(); rmSync(root, { recursive: true, force: true }); done();

@@ -365,6 +365,21 @@ export function installActions() {
     }
     if (onWord) byWord.add(e); return onWord;
   };
+  /**
+   * What lies over a control that cannot be pressed: { by, at } in words that name the block and the section it stands in, with the place on the page, or { by } alone where nothing does and it
+   * is not to be seen or outside the window. null = a press would reach it.
+   */
+  S.over = (i) => {
+    fresh(); const e = S.els[i]; if (!e?.isConnected) return null; if (!shown(e)) return { by: 'it does not show' }; if (S.point(i)) return null; const b = e.getBoundingClientRect();
+    if (b.right <= 0 || b.left >= innerWidth || b.bottom <= 0 || b.top >= innerHeight) return { by: 'it stands outside the window' }; const l = Math.max(b.left, 0); const r = Math.min(b.right, innerWidth); let first = null;
+    for (const [px, py] of [[0.5, 0.5], [0.5, 0.25], [0.2, 0.5], [0.8, 0.5]]) {
+      const x = l + (r - l) * px; const y = b.top + Math.min(b.height * py, 40); let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; }
+      if (hit && !e.contains(hit) && !hit.contains(e)) { first = { hit, x, y }; break; }
+    }
+    if (!first) return null; const name = (n) => `${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''}${[...n.classList].slice(0, 2).map((c) => `.${c}`).join('')}`; const { hit, x, y } = first; const block = hit.closest?.('[data-block-name]'); const section = hit.closest?.('main .section');
+    const all = section ? [...document.querySelectorAll('main .section')] : []; const where = [block && block !== hit ? `in the block "${block.dataset.blockName}"` : '', section && section !== hit ? `section ${all.indexOf(section) + 1} of ${all.length}` : ''].filter(Boolean).join(', ');
+    return { by: `${name(hit)}${where ? ` (${where})` : ''}`, at: [Math.round(x), Math.round(y + scrollY)] };
+  };
   /** The first of these that can be pressed now, or null: the pins of a map can lie on top of each other. */
   S.firstOpen = (ids) => ids.find((i) => S.point(i)) ?? null;
   /** A place in the window where nothing is to be pressed, outside this box: [x, y] or null. */

@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
 import { noteUnder } from './opened-words.mjs';
-import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, pairs, sayLeft, sayStart, told } from './actions-compare.mjs';
+import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, pairs, sayLeft, sayStart, sayUnused, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 13; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
@@ -356,6 +356,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const kinds = []; const leftInside = new Set(); const walkLeft = (l, path) => l.forEach((c) => { if (path.length && c.unused === UNUSED.kind) leftInside.add(wayOf(path, c)); walkLeft(c.inside || [], [...path, c]); }); walkLeft(live, []);
   /** Is nothing left of what the first control of this path had opened? */
   const isShut = async ([{ d }]) => { const s = await see(); return !d.appeared.some((r) => s.rows[r.id] && s.rows[r.id].t === r.t); };
+  /** What lies over a control that could not be pressed: without it a run looks for the cause at the control. */
+  const behind = async (c) => { const o = c.lies ? null : await act('over', c.id).catch(() => null); if (o) c.over = o; };
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
     if (quit) quit.lost = true; const found = (await controls(news)).filter((c) => !path.some((p) => p.id === c.id && !p.d?.stays)); const out = [];
@@ -370,7 +372,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       if (!r && !c.lies) { // behind another panel: the way there once more
         const q = await wayTo(path) && same(await controls(), c); r = q ? await press(q, path).catch(() => null) : null;
       }
-      if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; return; }
+      if (!r && quit) { c.unused = UNUSED.left; return; } if (!c.lies) reached(c, !!r); if (!r) { c.unused = c.barred ? UNUSED.changes : UNUSED.reach; if (!c.barred) await behind(c); return; }
       used += 1; c.did = result(r); note(c, path, r, () => useIn(c)); if (r.asks) unsure.push({ c, path, use: () => useIn(c) }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id);
       if (!r.d.appeared.length || jumps(r.d)) return;
       c.n = out.indexOf(c) + 1; await picture(c, `${path.map((p) => p.n).join('-')}-${c.n}`);
@@ -400,7 +402,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!r && quit) { c.unused = UNUSED.left; return; }
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
-    if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; return; }
+    if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; if (c.unused === UNUSED.reach) await behind(c); return; }
     const { d } = r; used += 1; lastUse = c; c.did = result(r); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const within = !!missing?.some((m) => m.startsWith(`${c.step}\n`) && m !== `${c.step}\n`) || !!only?.way.startsWith(`${wayOf([], c)} › `); // something in it is what this load is for
@@ -529,7 +531,7 @@ export function actionsText(r, { header = false } = {}) {
   const nameAt = (c) => ({ name: nameOf(c), x: c.x - Math.round(c.w / 2), y: c.y - Math.round(c.h / 2) });
   const read = (c, pad) => { // → { its line, and below it: the words that appear, the controls among them }
     const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`); const { name, x: left, y: top } = nameAt(c);
-    const did = c.unused ? (c.kind === 'send' ? 'form, not pressed: what the page says to an empty form is not known, read it in its code' : `not used: ${c.unused}${c.stopped ? ` (stopped: ${c.stopped.join(', ')})` : ''}`) : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
+    const did = c.unused ? (c.kind === 'send' ? 'form, not pressed: what the page says to an empty form is not known, read it in its code' : `not used: ${sayUnused(c)}${c.stopped ? ` (stopped: ${c.stopped.join(', ')})` : ''}`) : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '', d.stopped ? `stopped: ${d.stopped.join(', ')}, what shows then may be its failure` : '',
     ].filter(Boolean).join('; ');
