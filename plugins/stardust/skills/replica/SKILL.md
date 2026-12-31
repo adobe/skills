@@ -85,12 +85,13 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `main .section:empty { display: none }`.
 - Blocks **move** the author's elements into place; they do not rebuild them from text, or the page cannot be edited in
   place.
-- PDFs, calendars and other files behind links move with the pages: `freeze` takes them from the live site once and lists
-  them in `stardust/replica/site-files.json`. Write each file's `ours` in place of its `address`, upload the PDFs with the
-  command that `freeze` prints, commit `files/`, and put the rows it prints into `stardust/redirects.tsv`: other sites link
-  to the old paths. A page with a link left to a file on the old site does not pass, unless the file is too large, the site
-  refused it, or three askings, ten minutes or more apart, did not bring it. `close-run.mjs` names those for the owner, each
-  calendar or table with the day of its copy, and the old paths that need a rule at the CDN.
+- PDFs, calendars and other files behind links move with the pages, byte for byte: never rewrite one. `freeze` takes them
+  from the live site once and lists them in `stardust/replica/site-files.json`. Write each file's `ours` in place of its
+  `address`, upload the PDFs with the command that `freeze` prints, commit `files/`, and put the rows it prints into
+  `stardust/redirects.tsv`: other sites link to the old paths. A page with a link left to a file on the old site does not
+  pass, unless the file is too large, the site refused it, or three askings, ten minutes or more apart, did not bring it.
+  `close-run.mjs` names those for the owner, each calendar or table with the day of its copy, and the old paths that need a
+  rule at the CDN.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
   it again. Where the source lists copies of an image (`srcset`), take its largest resized copy, not the original upload,
@@ -149,10 +150,12 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `poster` made from `currentSrc` loads a second copy. Where a block gives the picture another address
   (`createOptimizedPicture`, a `srcset`), do it before the page shows, else it is loaded twice. The check names each of
   these as `REPAIR — first picture`.
-- Nothing moves while a page loads. Two things of the starter code stay, however much of it you write anew:
+- Nothing moves while a page loads. Three things of the starter code stay, however much of it you write anew:
   - The header's height at each width stands in `styles/styles.css` (`header { height: … }`), and beside it the rule for pages
     where it lies over the picture (`position: absolute`, no height). `header.css` comes after the first section: a height
     that stands only there moves the whole page down.
+  - The footer gets neither a height nor a colour of its own in `styles/styles.css`. It comes last, and until then it is
+    empty: with a height it stands in the first screen while the sections above it are still hidden, and they push it down.
   - Each section stays hidden until its turn. A fragment's sections must not take the place of a section that still waits:
     they show at once, at the top of the page. The starter's own loop puts them into that section, where the room around a
     section counts twice (90 to 240 px). In place of that loop in `buildAutoBlocks`, the platform's fragment block does both
@@ -162,7 +165,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
       if (a.parentElement.textContent.trim() === a.textContent.trim()) a.parentElement.replaceWith(buildBlock('fragment', { elems: [a] }));
     });
     ```
-  The check names both as `REPAIR — jumps while it loads`.
+  The check names the first and the last as `REPAIR — jumps while it loads`.
 - The social picture is the `Image` row of the page's metadata. The original names one (`og.image` in the captured page):
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
@@ -180,8 +183,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   newest page the highest), or the order in which the list itself names its pages.
 - A list whose data you copy into a sheet gets every column its filters, tabs and day choice ask for: without the column a
   filter finds nothing, whatever a visitor chooses, and its page fails.
-- A list that drops past days (events, opening hours) gets every day ahead that the live list gives a visitor, not only those
-  your captures show: one that runs empty next week is broken next week. Your report says after which day it is empty.
+- A list that drops past days (events, opening hours) gets every day ahead that the live site's own data or pages name, not
+  only those your captures show. A day that it names nowhere is never written, not by a weekly pattern either: the list may
+  end where the live one ends. Your report says after which day it is empty.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait, not at the end
