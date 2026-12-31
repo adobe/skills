@@ -208,6 +208,11 @@ fit and most of the difference lies inside pictures that are a part of a pixel h
 the frame follows where the saved styles give it: build it that way. A second one names pictures that ours draws from a file of
 another width than the live page. It stands only where the difference lies mostly in pictures or a spot lies in one, and says which widths the live page loads.
 
+**A black strip across our picture that no style of the page explains** was not drawn: without a graphics chip the browser can leave
+it out around a picture with `transform: rotate(…)`, round corners and a very large shadow, in a section with `overflow: hidden` or
+`clip`. `will-change: transform` on that very picture ends it; another `overflow`, or turning the box around it, does not. What the
+check misses under the strip is there: don't look for it in the content.
+
 **An icon, a logo or a picture that is wrong in its own box** does not pass, however little of the page it is. The line gives
 the place, the live file, ours with its block, and what differs: the colour, the drawing or the size. It is asked where ours
 has a drawing of its own at that place. Not seen: a small logo in a slightly paler colour on white, an icon a tenth smaller, a
