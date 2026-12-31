@@ -105,7 +105,7 @@ await check('one slot means strictly sequential launches, first come first serve
 });
 await check('a job that still runs shows what it has to say already, once it said it', () => {
   assert.equal(bg('start', '--name', 'n', '--', process.execPath, '-e', "console.log('NOW: the first ones are ready: a,b');console.log('more');setTimeout(()=>{},6000)").code, 0);
-  let r; for (let i = 0; i < 5 && !/NOW/.test(r?.out || ''); i += 1) r = bg('wait', '--max', '1', 'n'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /^n {2}running.*\n {2}NOW: the first ones are ready: a,b$/m); assert.doesNotMatch(r.out, /more/); bg('wait', '--max', '20', 'n');
+  let r; for (let i = 0; i < 5 && !/NOW/.test(r?.out || ''); i += 1) r = bg('wait', '--max', '1', 'n'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /^n {2}running.*\nrun-bg: 0\/1 ended.*\n {2}NOW: the first ones are ready: a,b$/m, 'new: it stands last, for a reader who looks at the end only'); assert.match(bg('status', 'n').out, /^n {2}running.*\n {2}NOW: the first ones are ready: a,b\nrun-bg: 0\/1 ended/m); assert.doesNotMatch(r.out, /more/); bg('wait', '--max', '20', 'n');
 });
 await check('a new NOW line ends the wait at once, each line one wait only; a job started again tells anew', async () => {
   const job = "console.log('NOW: one');setTimeout(()=>console.log('NOW: two'),4000);setTimeout(()=>{},9000)"; assert.equal(bg('start', '--name', 'now', '--slots', '9', '--', process.execPath, '-e', job).code, 0);

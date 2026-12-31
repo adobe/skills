@@ -1417,6 +1417,7 @@ const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.htm
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
 const logStep = log; // for a function with a `log` of its own
+const readRecords = (o) => { const dir = join(outDir(o), 'pages'); return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter(Boolean) : []; };
 const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
 /** Every page of the list: slug → type. */
 function listed(o) {
@@ -1459,7 +1460,7 @@ async function checkNow(o) {
   if (fitted.length) throw new Error(`style rules for one checked width: visitors have every width. Remove them, then check again (is the live page itself different there? list it for the owner):\n  ${fitted.join('\n  ')}`);
   const out = outDir(o); mkdirSync(join(out, 'pages'), { recursive: true });
   const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
-  const sel = pagesOf(o, gateAll); if (sel.none) throw new Error(`nothing to check: ${sel.none}`);
+  const sel = pagesOf(o, gateAll); if (sel.none) throw new Error(`nothing to check: ${sel.none}${/no --eds-host says/.test(sel.none) ? hostHint(readRecords(o), process.argv.slice(2), relative(process.cwd(), HERE)) : ''}`);
   if (sel.unrecorded.length) console.log(`${sel.unrecorded.length} of ${sel.pages.length} page(s) are not recorded as delivered and are checked too, their documents are here: ${some(sel.unrecorded)}`);
   if (sel.left.length) console.log(`not checked: ${[...new Set(sel.left.map((x) => x.why))].map((why) => `${some(sel.left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`);
   const chosen = new Map(sel.pages.map((p) => [p.slug, p]));
@@ -1489,6 +1490,7 @@ async function checkNow(o) {
     if (o.again && !p.again && (!inWork.length || (home && changed))) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, final: !!p.final, changed, page: chosen.get(slug), widths: p.widths, ...(o.again && !p.again && home ? { why: `${madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed'}, its --again is not used up` } : {}), ...(p.again && !p.late && !p.early && home ? { early: true, ...(changed ? {} : { why: madeOf.get(slug) ? 'is not changed since it failed: repair its cause first' : 'waits for the others: what it is made of (its document, blocks/) cannot be read here, so nobody knows whether it was changed' }) } : {}) });
   }
   for (const a of aside) chosen.delete(a.slug);
+  if (!o.again) { const l = asideLine({ rows: aside.map((a) => ({ ...a, home: isHome(a.page) })), inWork, args: process.argv.slice(2), dir: relative(process.cwd(), HERE), pid: process.pid }); if (l) { console.log(l); log(o, 'repaired but aside', { pages: aside.filter((a) => a.changed && !a.last).map((a) => a.slug) }); } }
   // a page whose live side is not here yet is neither passed nor failed: capturing it is the freeze's work
   const left = []; for (const slug of chosen.keys()) { if (o.stage === 'prototype') for (const w of o.widths) seedReference(slug, w); const why = notFrozen(o, slug); if (why) left.push({ slug, why }); }
   for (const x of left) chosen.delete(x.slug);
@@ -2116,9 +2118,25 @@ export function causesOf(reasons) {
   for (const r of reasons) if (PICTURE.test(r)) { const [, w, what] = /^([\d, ]+): (.*)$/s.exec(r); if (what.startsWith('pixel ')) at.push(`${w} (${(/[\d.]+%/.exec(what) || ['too much'])[0]})`); else places += (what.match(/ at x -?\d/g) || []).length + Number((/(\d+) more such spots?/.exec(what) || [0, 0])[1]); }
   const pictures = at.length || places ? `the pictures differ${at.length ? ` at ${at.join(', ')}` : ''}${places ? `, ${places} place(s) named` : ''}` : ''; return [...own, pictures && own.length ? `then ${pictures}` : pictures].filter(Boolean).join('; ');
 }
+/** The options of a check but the pages it takes, as they have to be typed. Pure. */
+const restOf = (args) => args.filter((a, i) => a !== 'check' && a !== '--again' && a !== '--only' && args[i - 1] !== '--only').map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`));
+/** No --eds-host, and the pages are not recorded as delivered: the command with the host the checks before were of. rows = the pages' records. Pure. */
+export function hostHint(rows, args, dir) {
+  const last = rows.filter((x) => x && x.build).sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).pop(); if (!last) return ''; const only = args.indexOf('--only');
+  return `. The last check was of ${new URL(last.build).origin}. The whole command: node ${dir}/check-once.mjs ${[...(args.includes('--again') ? ['--again'] : []), ...(only >= 0 ? ['--only', args[only + 1]] : []), ...restOf(args)].join(' ')} --eds-host ${new URL(last.build).origin}`;
+}
+/**
+ * Pages that were changed since their last failed round and that a check without --again leaves out: it says so before it measures anything, with the whole command.
+ * rows = the pages that are out of rounds, { slug, last: its --again is used, changed, home }; inWork = the pages that --again waits for, all but the home page's. → line | null. Pure.
+ */
+export function asideLine({ rows, inWork, args, dir, pid }) {
+  const l = rows.filter((a) => a.changed && !a.last); const now = l.filter((a) => a.home || !inWork.length).map((a) => a.slug); if (!now.length) return null;
+  const rest = restOf(args); const beside = now.length === 1 && l.find((a) => a.slug === now[0]).home;
+  return `NOW: ${now.length} repaired page(s) NOT judged by this check: ${now.join(', ')}. Changed since ${ROUNDS} failed rounds: only --again judges ${now.length > 1 ? 'them' : 'it'}, once. When every cause is repaired and published, ${beside ? 'beside this check' : `not beside this check: stop it (kill ${pid}) or wait for its end, then`}: node ${dir}/run-bg.mjs start --name again-${now[0].slice(0, 24)} --slots 9 -- node ${dir}/check-once.mjs --again --only ${now.join(',')}${rest.length ? ` ${rest.join(' ')}` : ''}`;
+}
 /** Its files changed since it failed, nobody checks it, and this check goes on: the whole command, ready to use. args = those of this check. Pure. */
 export function repairedLine({ slug, fails, again, args, dir }) {
-  const rest = args.filter((a, i) => a !== '--again' && a !== '--only' && args[i - 1] !== '--only').map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`));
+  const rest = restOf(args);
   return `NOW: the home page's files changed since it failed. When its repair is published, do not wait for the end of this check: node ${dir}/run-bg.mjs start --name home-after-${fails}${again ? '-again' : ''} --slots 9 -- node ${dir}/check-once.mjs --only ${slug}${fails >= ROUNDS && !again ? ' --again' : ''}${rest.length ? ` ${rest.join(' ')}` : ''}`;
 }
 /**

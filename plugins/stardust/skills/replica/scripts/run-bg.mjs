@@ -401,14 +401,14 @@ function tell(dir, names, opts) {
 }
 
 export function report(dir, names, { tail, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
-  const lines = []; let pending = 0;
+  const lines = []; let pending = 0; const fresh = []; // what no wait has shown yet comes last: a reader who looks at the end only still sees it
   for (const name of names) {
     const { st, ph } = jobNow(dir, name); const going = ph === 'queued' || ph === 'running';
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
     if (going) pending += 1;
     lines.push(describe(st, ph));
     if (!going) for (const l of verdictLines(logPath(dir, name), { tail, grep, untold: nowLines(logPath(dir, name)).length > toldOf(dir, name).lines, check: isCheck(st) })) lines.push(`  ${l}`); else {
-      const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); const silent = ph === 'running' && silentSince(dir, name);
+      const now = nowLine(logPath(dir, name)); if (now) (nowLines(logPath(dir, name)).length > toldOf(dir, name).lines ? fresh : lines).push(`  ${now}`); const silent = ph === 'running' && silentSince(dir, name);
       if (silent) lines.push(`  no sign of life since ${new Date(silent).toISOString().slice(11, 16)} UTC (${Math.round((Date.now() - silent) / 60000)} min without a line): it may wait for something that never comes. \`log ${name}\` shows its last lines, \`clean --all\` stops all jobs`);
     }
   }
@@ -416,6 +416,7 @@ export function report(dir, names, { tail, grep = null, hidden = 0, elapsedSec =
   else if (pending) lines.push(`run-bg: ${names.length - pending}/${names.length} ended, ${pending} still going${elapsedSec ? ` after ${Math.round(elapsedSec)}s (ceiling ${ceilingSec}s)` : ''} — run \`wait\` again as your next step; logs: ${dir}/<job>.log`);
   else lines.push(`run-bg: all ${names.length} ended — full output per job: \`log <job> --grep <re>\` (${dir}/<job>.log)`);
   if (hidden) lines.push(`run-bg: ${hidden} earlier job(s) not shown — \`status --all\``);
+  lines.push(...fresh);
   return { text: lines.join('\n'), pending };
 }
 
