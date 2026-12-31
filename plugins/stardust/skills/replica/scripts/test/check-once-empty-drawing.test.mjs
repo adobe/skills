@@ -44,7 +44,7 @@ await t.check('an answer needs words that stand in the script, a thing the check
   assert.throws(() => t.get('stardust/replica/not-seen.json'));
 });
 await t.check('with their answers both pass: one is for the report, the other for a person', async () => {
-  for (const r of [await enter(...PRESS, '--words', 'addEventListener("click"'), await enter(...WAVE, 'blocks/wave')]) assert.equal(r.code, 0, r.out);
+  for (const r of [await enter(...PRESS, '--words', 'addEventListener("click"'), await enter(...WAVE, 'blocks/wave')]) assert.equal(r.code, 0, r.out); const kept = JSON.parse(t.get('stardust/replica/not-seen.json')).answers.map((a) => t.get(a.kept)); assert.equal(kept.length, 2); assert.ok(kept[0].startsWith('addEventListener("click"')); assert.equal(kept[1], t.get('wave.txt'));
   const r = await t.run(); assert.deepEqual(passes(), [true, true, true], r.out); const rows = JSON.parse(t.get('stardust/replica/gates/check/summary.json')).rows; const c = forClose(rows); assert.equal(c.person.length, 1); assert.match(c.person[0].text, /^\/bare at 360: canvas#bare\.bare .*a violet wave.*blocks\/wave/); assert.equal(c.nothing.length, 1); assert.match(c.nothing[0].text, /^\/party .*after a press only.*party\.js, character 0/);
   assert.deepEqual(forClose(rows.map((x) => ({ ...x, pass: false }))), { person: [], nothing: [] });
 });

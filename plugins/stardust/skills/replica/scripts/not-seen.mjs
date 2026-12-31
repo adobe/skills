@@ -9,7 +9,9 @@
  *   --name    as the check says it: canvas.wave, div.slide (2), a place with several designs that stood still while it was watched, or a button that no check presses,
  *             because that would change something for the site (a vote, a basket), or a text of ours that is gone the next day. Several that the same script serves: 'Report | Report (2)'
  *   --script  the live page's script that makes it: its address (for a script inside the page the page's own: its saved copy is read), or a file you saved
- *   --words   words that stand in that script, at the place you mean: 12 characters or more. The place is kept, a wrong one is refused
+ *   --words   words that stand in that script, at the place you mean: 12 characters or more. The place is kept, a wrong one is refused. They are the rule itself, for whoever reads
+ *             your answer later: the timer that changes it, the date that ends it, the press that starts it, not a line that only registers or exports the part. The script is kept beside
+ *             the answer, under stardust/replica/not-seen/
  *   --why     what the script does there, for the report
  *   --built   it does show something: you built it, here. Build it with the same means as the live page (a canvas for a canvas), so that both pictures show the
  *             same. A person looks at it once in an ordinary browser: the page passes, and close-run.mjs counts it under look_once
@@ -19,7 +21,7 @@
  *             A button: don't press it on the live page, read its script. What it does there ours has to do too: --built names the block that does it. Without: a press shows a visitor nothing there
  *
  * An answer is for one thing on one page. It falls when the page's document, the block you named or the live picture is new: look again, enter it again.
- * Writes: stardust/replica/not-seen.json. Exit 1: nothing was entered.
+ * Writes: stardust/replica/not-seen.json, stardust/replica/not-seen/<sum>.txt. Exit 1: nothing was entered.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
@@ -27,7 +29,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codeNow } from './by-hand.mjs';
 
-const FILE = 'stardust/replica/not-seen.json'; const PAGES = ['check', 'check-prototype'].map((d) => `stardust/replica/gates/${d}/pages`); const WORDS_MIN = 12; const AROUND = 60;
+const FILE = 'stardust/replica/not-seen.json'; const PAGES = ['check', 'check-prototype'].map((d) => `stardust/replica/gates/${d}/pages`); const KEPT = 'stardust/replica/not-seen'; const WORDS_MIN = 12; const AROUND = 60; const KEPT_MAX = 1e6; // characters of a script that are kept: of a longer one the part around the place
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const sumOf = (f) => { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16); } catch { return null; } };
 /** The words for an answer, by kind: a drawing that is empty on the live page; a place with several designs that stood still there; a control that no check presses. */
@@ -35,6 +37,19 @@ const SAYS = { empty: { nothing: 'shows nothing by itself on the live page', bui
   press: { nothing: 'is pressed by no check; a press shows a visitor nothing on the live page', built: 'is pressed by no check, here or on the live page', look: 'Press it once on ours' },
   ends: { nothing: 'ends by itself on the live page too' } }; const says = (x) => SAYS[x.kind] || SAYS.empty;
 export const answersNow = () => readJson(FILE)?.answers || [];
+const RUNS = /setInterval|IntersectionObserver|scroll|random|setTimeout|requestAnimationFrame|\.animate\(|animat|autoplay|keyframes|\.play\(|gsap|lottie|timeline|tween|ticker|interval|duration|delay|transition|transform|opacity/i; const DATE = /\b(19|20)\d\d\b|date|days?\b|today|until|expir|deadline|countdown|\bnow\b|hours?\b/i;
+/**
+ * Why these words are not the rule they are given for, or null. Only what is sure is refused: a line that registers, exports or imports a part tells nothing of what it does; what changes by itself
+ * has something that moves it, what ends has a date or a day. That a script has NO timer stands nowhere in it: such an answer is taken, and what does run in the script is told (runsIn). quote = the
+ * words with what stands around them. Pure.
+ */
+export function noRule({ kind, built, words, quote }) {
+  const rest = words.replace(/\w*\.?\b(register|define)\w*\([^()]*\)?/g, '').replace(/\bexport\b\s*(default\s+[\w$]+|\{[^}]*\}?)/g, '').replace(/\bimport\b[^;]*/g, ''); if (rest !== words && !/[\p{L}\p{N}]{3}/u.test(rest)) return 'they only register or name the part';
+  if (kind === 'still' && built && !RUNS.test(quote)) return 'nothing there moves by itself: name the timer or the animation that changes it';
+  return kind === 'ends' && !DATE.test(quote) ? 'no date and no day stands there: name the rule that ends it' : null;
+}
+/** The places of a script where something runs by itself: [character], at most 12. Pure. */
+export const runsIn = (text) => [...text.matchAll(/\b(setInterval|setTimeout|requestAnimationFrame|autoplay)\b|\.animate\(/gi)].map((m) => m.index).slice(0, 12);
 /** What is new since an answer was entered: words, or null. now = { live, doc, code }. Pure. */
 export function newSince(answer, width, now) {
   return !answer.live?.[width] || answer.live[width] !== now.live ? 'the live picture' : answer.doc !== now.doc ? 'the page' : answer.built && answer.code !== now.code?.[answer.built]?.sum ? answer.built : null;
@@ -87,12 +102,13 @@ function list() {
   return lines.length ? lines : ['the last check saw everything it looked for'];
 }
 /** One answer: what the last check named, with the page and the live picture as they are now. */
-function entryOf(page, o, { code, built, text, at, when }) {
+function entryOf(page, o, { code, built, text, at, when, kept }) {
   const found = pageFiles(page).flatMap((p) => Object.entries(p.widths || {}).flatMap(([w, r]) => (r.unseen || []).filter((u) => u.name === o.name).map((u) => ({ w, kind: u.kind, at: r.unseenAt })))); if (!found.length) throw new Error(`the last check of ${page} does not name "${o.name}": ${list().join(' | ')}`);
   if (found[0].kind === 'ends' && (built || /^(\.\/)?(blocks|scripts|content|styles)\//.test(o.script))) throw new Error(`"${o.name}" is gone the next day: ${built ? '--built is not for it' : `${o.script} is ours`}, name the live page's own rule or date that ends it`);
+  const quote = text.slice(Math.max(0, at - AROUND), at + o.words.length + AROUND); const no = noRule({ kind: found[0].kind, built, words: o.words, quote }); if (no) throw new Error(`these words are not the rule: ${no}. Quote the place in the script that does it`);
   const doc = sumOf(found[0].at.doc); if (!doc) throw new Error(`the document of ${page}, ${found[0].at.doc}, is not here`);
   const live = Object.fromEntries(found.map((f) => [f.w, readJson(join(f.at.dir, 'baseline.json'))?.capturedAt])); const lost = Object.keys(live).filter((w) => !live[w]); if (lost.length) throw new Error(`the live picture of ${page} at ${lost.join(', ')} is not here`);
-  return { page, kind: found[0].kind, name: o.name, why: o.why.replace(/\s+/g, ' '), script: o.script, place: `${o.script}, character ${at}`, quote: text.slice(Math.max(0, at - AROUND), at + o.words.length + AROUND), ...(built ? { built, code: code[built].sum } : {}), live, doc, at: when };
+  return { page, kind: found[0].kind, name: o.name, why: o.why.replace(/\s+/g, ' '), script: o.script, place: `${o.script}, character ${at}`, quote, kept: kept.file, ...(built ? { built, code: code[built].sum } : {}), live, doc, at: when };
 }
 async function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\n\/\*\*[\s\S]*?\*\//)[0].replace(/^\n\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim()); return; }
@@ -101,9 +117,11 @@ async function main(argv) {
   for (const k of ['page', 'name', 'script', 'words', 'why']) if (!o[k]) throw new Error(`--${k} is missing, see --help`);
   if (o.words.length < WORDS_MIN) throw new Error(`--words needs ${WORDS_MIN} characters or more`); const code = codeNow(); const built = o.built?.replace(/\/+$/, ''); if (built && !code[built]) throw new Error(`${built} is not here: name the block (blocks/<name>) or the file (scripts/<file>) that draws it`);
   const [asked, names] = [[o.page, ','], [o.name, ' | ']].map(([l, by]) => [...new Set(l.split(by).map((x) => x.trim()).filter(Boolean))]); const text = await read(o.script, asked); const at = text.indexOf(o.words); if (at < 0) throw new Error(`these words do not stand in ${o.script}`); const when = new Date().toISOString();
-  const entries = asked.flatMap((page) => names.map((name) => entryOf(page, { ...o, name }, { code, built, text, at, when }))); const same = (a) => entries.some((e) => a.page === e.page && a.kind === e.kind && a.name === e.name);
+  const from = text.length > KEPT_MAX ? Math.max(0, Math.min(at - KEPT_MAX / 2, text.length - KEPT_MAX)) : 0; const part = text.slice(from, from + KEPT_MAX); const kept = { file: `${KEPT}/${createHash('sha256').update(part).digest('hex').slice(0, 16)}.txt` };
+  const entries = asked.flatMap((page) => names.map((name) => entryOf(page, { ...o, name }, { code, built, text, at, when, kept }))); const same = (a) => entries.some((e) => a.page === e.page && a.kind === e.kind && a.name === e.name);
+  mkdirSync(KEPT, { recursive: true }); writeFileSync(kept.file, part);
   mkdirSync(dirname(FILE), { recursive: true }); const tmp = `${FILE}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify({ answers: [...answersNow().filter((a) => !same(a)), ...entries] }, null, 1)}\n`); renameSync(tmp, FILE);
-  for (const e of entries) console.log(`entered: ${e.page} at ${Object.keys(e.live).join(', ')}: ${e.name} ${built ? `built in ${built}, a person looks at it once` : says(e).nothing} (${e.place})`); console.log('Check again');
+  for (const e of entries) console.log(`entered: ${e.page} at ${Object.keys(e.live).join(', ')}: ${e.name} ${built ? `built in ${built}, a person looks at it once` : says(e).nothing} (${e.place})`); if (!built && entries.some((e) => e.kind === 'still')) { const l = runsIn(text); if (l.length) console.log(`In this script something runs by itself at character ${l.join(', ')}: read these places before you say that it never changes`); } console.log('Check again');
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };
 if (process.argv[1] && fileURLToPath(import.meta.url) === real(process.argv[1])) main(process.argv.slice(2)).catch((e) => { console.error(`not-seen: ${e.message}. Nothing was entered`); process.exitCode = 1; });

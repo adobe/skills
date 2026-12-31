@@ -80,10 +80,10 @@ await t.check('three designs that fade into each other in 0.7 s: three pictures,
   assert.deepEqual(shots('fade').map((g) => at(g, 300, 150)).sort(), ['0,0,119', '0,119,0', '119,0,0']);
   const inked = (g) => [0, 100, 200].map((x) => { for (let y = 0; y < 30; y += 1) for (let i = x; i < x + 60; i += 1) if (g.data[(y * g.width + i) * 4] < 250) return 1; return 0; }).join(''); assert.deepEqual(shots('words').map(inked).sort(), ['001', '010', '100']); assert.ok(seenAt('words')[0].most < 0.01);
 });
-const pages = ['self', ...Object.keys(both)]; for (const p of pages) t.put(`content/${p}.html`, `<main><div>${p}, it changes now</div></main>`); better = true; t.put('live.txt', 'next.addEventListener("click", go)');
+const pages = ['self', ...Object.keys(both)]; for (const p of pages) t.put(`content/${p}.html`, `<main><div>${p}, it changes now</div></main>`); better = true; t.put('live.txt', `next.addEventListener("click", go);${' '.repeat(80)}later.setInterval(go, 40000);`);
 const enter = (p, ...args) => new Promise((ok) => { execFile(process.execPath, ['stardust/scripts/replica/not-seen.mjs', '--page', p, '--name', t.record(p).unseen[0].name, '--script', 'live.txt', '--words', 'addEventListener("click"', '--why', 'a button changes it', ...args], { cwd: t.cwd }, (e, out, err) => ok(`${e ? e.code : 0} ${out}${err}`)); });
 await t.check('what was read is entered: it never changes by itself, or it does and a person looks at ours once', async () => {
-  for (const p of ['quiet', 'twice']) assert.match(await enter(p), new RegExp(`^0 entered: ${p} at 360: div\\.card.* does not change by itself on the live page`)); assert.match(await enter('button', '--built', 'styles/styles.css'), /^0 entered: button .* a person looks at it once/);
+  for (const p of ['quiet', 'twice']) assert.match(await enter(p), new RegExp(`^0 entered: ${p} at 360: div\\.card.* does not change by itself on the live page`)); assert.match(await enter('button', '--built', 'styles/styles.css'), /^1 .*nothing there moves by itself/, 'a press is no change by itself'); assert.match(await enter('button', '--built', 'styles/styles.css', '--words', 'setInterval(go, 40000)'), /^0 entered: button .* a person looks at it once/);
 });
 const now = [...pages, 'quiet', 'button']; const again = await t.run('--only', now.join(','));
 await t.check('ours changes as the live page does, or its place is answered: they pass', () => { for (const p of now) assert.ok(t.record(p).pass, `${p}: ${t.record(p).reasons.join('; ')}\n${again.out}`); });
