@@ -84,6 +84,11 @@ ${way} await q.click('#give', { force: true, timeout: 3000 }); await q.click('#o
     assert.ok(l.includes('site GET /') && /tried/.test(out), `${name} ${n}: ${out} ${l}`); assert.deepEqual(acts(l), [], `${name} ${n}: ${out}`);
   }
 });
+await check('the lock stays while a script takes its routes away: nothing that is sent in that moment leaves; its own route is gone, by its handler too', async () => {
+  const { out, reached: l } = await script(`await p.goto(LIVE); await p.evaluate(() => { setInterval(() => fetch('/x', { method: 'POST', body: '1' }).catch(() => 0), 1); }); for (let i = 0; i < 60; i += 1) { await p.context().unrouteAll(); await p.context().unroute('**/*'); for (const go of [() => p.unrouteAll(), () => p.unroute('**/*')]) { await p.route('**/*', (r) => r.fallback()); await go(); } }
+let n = 0; const count = (r) => { n += 1; return r.fallback(); }; for (const o of [p, p.context()]) { await o.route('**/api/**', count); await p.evaluate(() => fetch('/api/tab?n=3')); await o.unroute('**/api/**', count); await p.evaluate(() => fetch('/api/tab?n=4')); } console.log('counted', n);`);
+  assert.deepEqual(acts(l), [], out); assert.match(out, /counted 2/); assert.equal(l.filter((x) => x === 'site GET /api/tab?n=4').length, 2, out);
+});
 await check('requests a script makes with playwright itself are held as well', async () => {
   const { out, reached: l } = await script(`const F = await import(${JSON.stringify(pathToFileURL(join(HERE, 'browser.mjs')).href)}); const { request } = await F.loadPlaywright(); const r = await request.newContext(); await r.post(LIVE + '/y', { data: '1' }).catch((e) => console.log(e.message.split('\\n')[0])); await r.post(OURS + '/ours', { data: '1' });`);
   assert.deepEqual(acts(l), ['site POST /ours'], out); assert.match(out, /own script\] not sent: POST http:\/\/www\.source\.test/);

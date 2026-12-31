@@ -581,7 +581,7 @@ export async function exploreWidth(page, { url, width, rootSel, maxStates, maxDe
       scroll.push({ at: label, ...(await C('header')) });
     }
   }
-  await page.unroute('**/*'); const stopped = lock ? sayStopped(lock) : '';
+  const stopped = lock ? sayStopped(lock) : ''; // the route stays until the page is closed: when a page's last route goes, what is under way leaves past the lock (live-lock.mjs)
   return { ...(stopped && { stopped }), root: rootPath, controls, scroll, states, truncated, loads, requests: budget.count, maxRequests, inputsSkipped, watch: watchRec, probe: typeof probe === 'function' ? null : probe };
 }
 

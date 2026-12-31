@@ -139,6 +139,7 @@ export async function learnFrame(frame, { known, pictures }) {
  * but for a search or a GraphQL query; a form that would open a page; a GET whose address says that it acts; and, at another company's host, every GET that is
  * no file and of a kind the page did not make while it loaded (a picture: from no place it had pictures from): some count a vote with a picture. Films may play. ours = the live address, on a copy of ours: the
  * copy's own host is free then. What the page needs of its own service worker comes from the network meanwhile: no lock sees a worker's requests.
+ * It stands on the context. Never take the last route of the page away while it does: Playwright then sends on what is under way, past every route.
  * free = hosts whose requests pass, a player's own for one. → { requests: [{ method, to, type, after, through }], forms, begin(way), end() → the requests of
  * that press, release() → takes the stop off again, for a script that goes on loading the page after its one press }.
  */
@@ -156,7 +157,7 @@ export async function lockChanges(page, { ours = null, free = [] } = {}) {
     const to = u ? `${u.origin}${u.pathname}`.slice(0, 200) : ''; const plain = !u || u.host === copy || !/^https?:$/.test(u.protocol) || /^(GET|HEAD|OPTIONS)$/.test(q.method());
     if (!why && plain) return route.fallback(); if (ours && u && measures(u.href)) return route.fallback(); // on a copy keepIn answers those, and none leaves
     if (lock.requests.length < 400) lock.requests.push({ method: q.method(), to, type: q.resourceType(), after: way, through: !why }); if (why === 'form') lock.forms.push(to);
-    return why ? route.abort(why === 'form' ? 'aborted' : 'blockedbyclient') : route.fallback();
+    return why ? route.abort(why === 'form' ? 'aborted' : 'blockedbyclient').catch(() => {}) : route.fallback(); // its page may be gone
   };
   await context.route('**/*', guard); ready = Promise.all(page.frames().map(learn)); await ready;
   page.on('websocket', (s) => s.on('framesent', () => { const to = s.url().split('?')[0].slice(0, 200); if (!lock.requests.some((r) => r.to === to && r.after === way) && lock.requests.length < 400) lock.requests.push({ method: 'WEBSOCKET', to, type: 'websocket', after: way, through: true }); }));

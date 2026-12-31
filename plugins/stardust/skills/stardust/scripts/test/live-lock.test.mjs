@@ -6,6 +6,7 @@
  *   node test/live-lock.test.mjs
  */
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { newContext, openBrowser } from '../browser.mjs';
 import { isRead, lockChanges, mayPress, sayStopped, waitedFor, wouldChange } from '../live-lock.mjs';
@@ -83,6 +84,10 @@ await check('the names, in both directions', () => {
 await check('what counts as a read', () => {
   const post = (url, body) => isRead({ method: 'POST', url, body }); assert.ok(post('https://a.test/graphql', '{"query":"{ a }"}')); assert.ok(!post('https://a.test/graphql', '{"query":"query A { a } mutation B { b }"}')); assert.ok(!post('https://a.test/graphql', '{"operationName":"A"}')); assert.ok(!post('https://a.test/filter', '{}'));
   assert.ok(post('https://a.test/graphql', '{"query":"query A { a(t: \\"mutation x {\\") }"}')); assert.ok(isRead({ url: 'https://a.test/js/add-to-cart.js?v=2' })); assert.ok(!isRead({ url: 'https://a.test/?add-to-cart=12' })); assert.ok(!isRead({ url: 'https://a.test/data/submitfeedback.json?v=1' })); assert.ok(isRead({ url: 'https://a.test/cart.js' })); assert.ok(!isRead({ method: 'DELETE', url: 'https://a.test/x' }));
+});
+await check('no tool takes all routes of a page away: what is under way would leave past the lock', () => {
+  const skills = new URL('../../../', import.meta.url); const files = readdirSync(skills, { recursive: true }).filter((f) => /(^|\/)scripts\/.*\.mjs$/.test(f) && !/(^|\/)(test|node_modules)\//.test(f)); assert.ok(files.length > 100);
+  assert.deepEqual(files.filter((f) => /\.unrouteAll\(|\.unroute\((?:'[^']*'|[^,()]*)\)/.test(readFileSync(new URL(f, skills), 'utf8'))), []);
 });
 for (const c of pages) await c.close(); await browser.close(); for (const s of servers) s.close();
 console.log(`${ok} ok, ${bad} failed`); process.exit(bad ? 1 : 0);
