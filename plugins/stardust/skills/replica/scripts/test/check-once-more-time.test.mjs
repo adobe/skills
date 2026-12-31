@@ -6,9 +6,9 @@
  *   node test/check-once-more-time.test.mjs
  */
 import assert from 'node:assert/strict';
-import { UNUSED, nameOf } from '../actions-compare.mjs';
+import { UNUSED, compareActions, nameOf } from '../actions-compare.mjs';
 import { joinMissing, missingOf, waysTo } from '../actions-use.mjs';
-import { noTimeLine } from '../check-once.mjs';
+import { noTimeLine, pageRow, withActions } from '../check-once.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 const c = (text, more = {}) => ({ kind: 'button', at: 'main', text, ...more }); const did = (t) => ({ did: { appeared: [{ k: 'text', t }], gone: [], picture: { f: '1.png', y: 0 } } }); const time = { unused: UNUSED.time };
@@ -22,6 +22,13 @@ assert.deepEqual(waysTo([c('Pin', { ...did('a'), closed: false }), c('B', { ...d
 for (const [next, why] of [[rec(first().controls, { height: 901 }), /901 px high, not 900/], [rec(first().controls, { header: { key: 'x' } }), /header/], [rec(first().controls, { version: 13 }), /version/], [rec([c('B', did('b')), c('A'), c('C')]), /list/], [null, /could not be used/]]) { const r = first(); const x = joinMissing(r, next); assert.equal(x.joined, 0); assert.match(x.why, why); assert.equal(missingOf(r.controls).length, 3); assert.equal(r.more.loads, 1); }
 { const r = first(); joinMissing(r, rec([c('A', { ...did('a'), inside: [c('Out'), c('In', did('x'))] }), c('B', did('b')), c('C', did('c'))])); assert.deepEqual(missingOf(r.controls), ['button A 0\nbutton In 1'], 'a panel with another list in it is not joined'); }
 assert.equal(noTimeLine([{ slug: 'a', widths: { 360: { actions: { problems: [{ control: ['A', 'In'], there: true, time: true }, { control: ['Own'], time: true }] } } } }]).split('. ')[0], '1 control(s) not compared, no time left: a 360 px (1: "A › In")');
+{ // a live page so slow that all loads together leave a long list open: the record after them, at one width or at both, never lets the page pass, and calls nothing of ours a fault. What was used passes
+  const names = Array.from({ length: 160 }, (_, i) => `Pin ${i}`); const used = (n) => ({ did: { by: 'press', appeared: [{ k: 'text', t: `Card ${n}` }], gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null }, closed: true }); const place = (h) => h; const row = { pass: true, pct: 0, reasons: [] };
+  const all = () => rec(names.map((n) => c(n, used(n))), { links: [], words: [] }); const slow = (why) => { const r = rec(names.map((n, i) => c(n, i < 2 ? used(n) : { unused: why })), why === UNUSED.left ? { links: [], words: [], left: { after: 'Pin 1', to: '/x', lost: 158 } } : { links: [], words: [] }); for (let k = 0; k < 4; k += 1) joinMissing(r, rec(names.map((n, i) => c(n, [2 * k + 2, 2 * k + 3].includes(i) ? used(n) : { unused: i % 3 ? UNUSED.time : i % 2 ? UNUSED.left : UNUSED.reach })))); assert.equal(missingOf(r.controls).length, 150); assert.equal(r.more.loads, 4); return r; };
+  const page = (records) => pageRow({ slug: 'a', widths: Object.fromEntries(Object.entries(records).map(([w, live]) => [w, withActions(row, compareActions(live, all(), { place, width: Number(w) }))])) });
+  const good = page({ 360: all(), 1440: all() }); assert.equal(good.pass, true, JSON.stringify(good));
+  for (const why of [UNUSED.time, UNUSED.left]) for (const at of [[1440], [360], [360, 1440]]) { const p = page({ 360: at.includes(360) ? slow(why) : all(), 1440: at.includes(1440) ? slow(why) : all() }); const say = `${why} at ${at}: ${JSON.stringify(p).slice(0, 600)}`; assert.deepEqual([p.pass, p.owed], [false, true], say); assert.match(JSON.stringify(p), /nobody saw what the live page does there|left the page while it was used/, say); assert.doesNotMatch(JSON.stringify(p), /does nothing|cannot be used/, say); }
+}
 
 let heights = 0; const list = (side, dead) => Array.from({ length: 12 }, (_, i) => `<div><button>Place ${i + 1}</button><p hidden>Open on day ${i + 1}</p></div>`).join('') + `<script>document.querySelectorAll('button').forEach((b,i)=>{b.onclick=()=>{const p=b.nextElementSibling;if(${side === 'live' ? 'true' : `i!==${dead}`}){if(p.hidden)setTimeout(()=>{p.hidden=false},700);else p.hidden=true}}})</script>`;
 const body = { calm: () => '<p>Nothing to press</p>', many: (side) => list(side, -1), dead: (side) => list(side, 11), other: (side) => { heights += side === 'live' ? 1 : 0; return `${list(side, -1)}<div style="height:${side === 'live' ? 100 + heights : 101}px"></div>`; } };
