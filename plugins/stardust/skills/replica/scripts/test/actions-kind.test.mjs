@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UNUSED, compareActions, nameOf, sayAction } from '../actions-compare.mjs';
-import { didTheSame, joinMissing, kindsOf, missingOf, recordActions, saysMore, sortOfUse, waysTo } from '../actions-use.mjs';
+import { apartOf, didTheSame, joinMissing, kindsOf, missingOf, recordActions, saysMore, sortOfUse, useOwed, waysTo } from '../actions-use.mjs';
 
 const card = (n, more = {}) => ({ id: n, kind: 'button', made: 'button(b,i) ', at: 'page', w: 200, text: `Place ${n}`, says: '', y: n * 40, ...more }); const cards = (n, more) => Array.from({ length: n }, (_, i) => card(i + 1, typeof more === 'function' ? more(i) : more));
 assert.equal(kindsOf(cards(8))[0].length, 8); assert.deepEqual(kindsOf(cards(7)), [], 'seven are too few');
@@ -39,10 +39,13 @@ const map = ({ deadPin = 0, brings = '' }) => `<main><h1>Places</h1><div id="map
 // a map on which only a few of its 400 pins can be pressed: the others lie one on top of the other. Beside it a list with all places
 const cut = `<main><h1>Places</h1><div id="map" style="position:relative;width:900px;height:300px;overflow:hidden"></div><p id="card" hidden></p>${Array.from({ length: 400 }, (_, i) => `<p>Place ${i + 1}</p>`).join('')}</main><script>
   for(let i=1;i<=400;i+=1){const b=document.createElement('button');b.setAttribute('aria-label','Pin '+i);b.innerHTML='<svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg>';b.style='position:absolute;padding:0;border:0;width:24px;height:24px;top:'+(i>149&&i<154?240:10+i%4*50)+'px;left:'+(i>149&&i<154?(i-150)*200+100:20+i)+'px';b.onclick=()=>{card.hidden=false;card.textContent='Place '+i};map.append(b)}</script>`;
-const use = async (how, options = {}) => {
+// any press but its own lays a note over the last button
+const cover = ({ deadZoom }) => `<main><button id="a">Hours</button><p id="ap" hidden>Open from nine</p><div style="position:relative;width:200px"><button id="z">Zoom</button><div id="n" hidden style="position:absolute;inset:0;background:#fff"></div></div><p id="zp" hidden>Larger now</p></main><script>
+  a.onclick=()=>{ap.hidden=!ap.hidden;n.hidden=false};${deadZoom ? '' : 'z.onclick=()=>{zp.hidden=!zp.hidden}'}</script>`;
+const use = async (how, { owed = null, dir = null, ...options } = {}) => {
   const c = await newContext(browser, { viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
-  await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title><style>body{margin:0;font:16px/20px Arial}main{padding:200px 20px}.c{display:block;width:300px;height:40px}p{margin:0}[hidden]{display:none}</style>${how.cut ? cut : how.map ? map(how) : site(how)}</html>` }));
-  await p.goto('http://a.test/'); k += 1; const r = await recordActions(p, join(root, String(k)), { width: 1440, ...options }); await c.close(); return r;
+  await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>t</title><style>body{margin:0;font:16px/20px Arial}main{padding:200px 20px}.c{display:block;width:300px;height:40px}p{margin:0}[hidden]{display:none}</style>${how.cover ? cover(how) : how.cut ? cut : how.map ? map(how) : site(how)}</html>` }));
+  await p.goto('http://a.test/'); if (owed) { const x = await useOwed(p, dir, owed, { width: 1440 }); await c.close(); return x; } k += 1; const r = await recordActions(p, join(root, String(k)), { width: 1440, ...options }); await c.close(); return r;
 };
 const say = (l, b) => { const { problems, notes } = compareActions(l, b, { place: (h) => new URL(h, 'http://a.test/').pathname }); return { problems: problems.map(sayAction), alike: notes.filter((n) => n.detail.endsWith(UNUSED.kind)).length }; };
 const why = (r) => { const m = {}; for (const c of r.controls) { const w = c.did ? 'used' : c.unused; (m[w] ||= []).push(Number(/Place (\d+)/.exec(nameOf(c))?.[1] || 0)); } return m; }; const short = { limitMs: 15000 };
@@ -74,6 +77,14 @@ try {
   const part = structuredClone(b); const c12 = part.controls.find((c) => /^Place 12/.test(nameOf(c))); const open12 = [c12.inside.find((c) => nameOf(c) === 'Directions'), c12.inside.filter((c) => /^Pin /.test(nameOf(c))).at(-1)]; assert.ok(open12[1].ofPage);
   open12.forEach((c) => { for (const o of ['did', 'after', 'closed', 'inside']) delete c[o]; c.unused = UNUSED.time; }); const pinOf = part.controls.find((c) => nameOf(c) === nameOf(open12[1])); if (pinOf && !pinOf.did) pinOf.unused = UNUSED.kind;
   const again = await use({ map: true, brings: own }, { missing: waysTo(part.controls), had: part.controls, limitMs: 40000 }); joinMissing(part, again); assert.deepEqual([missingOf(part.controls).filter((x) => !/Pin /.test(x)), open12[0].did?.appeared.map((x) => x.t).join()], [[], 'Down the hill']); assert.ok(!pinOf || open12[1].unused !== UNUSED.time, 'the pin'); console.log(`✓ what a card holds and was left open is used in another load: ${again.used} used`);
+  // pins that show only after something was pressed: in another load they are one kind with those that were used
+  const whole = await use({ map: true }, { limitMs: 60000 }); const lates = whole.controls.filter((c) => c.late && /^Pin /.test(nameOf(c))); assert.ok(lates.length > 8, `${lates.length}`); lates.forEach((c) => { for (const o of ['did', 'after', 'closed', 'inside', 'made']) delete c[o]; c.unused = UNUSED.time; });
+  const third = await use({ map: true }, { missing: waysTo(whole.controls), had: whole.controls, limitMs: 40000 }); const pinsUsed = third.controls.filter((c) => c.did && /^Pin /.test(nameOf(c))).length; joinMissing(whole, third); assert.deepEqual([pinsUsed, missingOf(whole.controls)], [0, []], JSON.stringify(why(third))); console.log(`✓ ${lates.length} pins that came late: the ones used before speak for them in another load`);
+  // what the live page's record has from a load of its own is used so on ours as well: here a note lies over it after any other press
+  const first1 = { cover: true }; const L1 = await use(first1); const hid = () => L1.controls.find((c) => nameOf(c) === 'Zoom'); assert.equal(hid().unused, UNUSED.reach); const L2 = await use(first1, { missing: ['button Zoom 0'], had: L1.controls }); hid().unused = UNUSED.time; joinMissing(L1, L2); assert.ok(hid().did); assert.deepEqual(apartOf(L1), [{ way: 'Zoom', nth: 0 }]);
+  for (const [how, wrong] of [[first1, 0], [{ cover: true, deadZoom: true }, 1]]) {
+    const o1 = await use(how, { apart: apartOf(L1), tries: 5 }); assert.deepEqual(o1.owed, [{ way: 'Zoom', nth: 0 }]); const o2 = await use(how, { owed: o1.owed[0], dir: join(root, String(k)) }); assert.equal(o2.owed, undefined); const said = say(L1, o2).problems; assert.equal(said.length, wrong, said.join('\n')); if (wrong) assert.match(said[0], /Zoom.*does nothing/);
+  } console.log('✓ what was used in a load of its own on the live page is on ours too: right passes, dead is told');
   const few = await use({ cut: true }, { limitMs: 10000 }); const f = few.controls.filter((c) => /^Pin /.test(nameOf(c))); assert.ok(f.filter((c) => c.did).length >= 3, JSON.stringify(f.map((c) => c.unused || nameOf(c)))); assert.equal(few.late, 0, 'the pins that show speak for those the time did not reach'); console.log(`✓ a map whose pins lie on top of each other: ${f.filter((c) => c.did).map(nameOf).join()} are used, not looked for one by one`);
 } catch (e) { console.log(`✗ ${e.stack.slice(0, 1800)}`); process.exitCode = 1; } finally { await browser.close(); rmSync(root, { recursive: true, force: true }); }
 console.log(process.exitCode ? 'actions-kind: failed' : 'actions-kind: all checks passed');

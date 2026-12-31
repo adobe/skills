@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
-import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, MORE_LOADS, barredOf, heldOf, joinRecord, missingOf, recordActions, useOwed } from './actions-use.mjs';
+import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, MORE_LOADS, apartOf, barredOf, heldOf, joinRecord, missingOf, recordActions, useOwed } from './actions-use.mjs';
 import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
@@ -1605,7 +1605,7 @@ async function checkNow(o) {
       const earlier = (key) => { const k = `${w} ${key}`; const h = menus.get(k); if (h && h.slug !== slug) return h.slug; mine = k; menus.set(k, { slug, ready: within(new Promise((ok) => { done = ok; }), 4 * ACTION_LIMIT_MS + 40000 + (live?.first.more?.ms || 0)) }); return null; };
       try {
         await p.evaluate(() => document.getAnimations().forEach((m) => { try { if (Number.isFinite(m.effect.getComputedTiming().endTime)) m.finish(); else m.play(); } catch { /* not ours to move */ } })); // lookInPage stopped them
-        how = { width: w, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS + (live?.first.more?.ms || 0), ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), barredThere: new Set(live ? [...barredOf(live.first), ...barredOf(live.owner)] : []), live: live && live.first.controls.some((c) => c.unused === UNUSED.kind) ? live.first.controls : [] };
+        how = { width: w, tries: live ? live.first.tries : 0, extraMs: ACTION_LIMIT_MS + (live?.first.more?.ms || 0), ours: (chosen.get(slug) || (aside.find((a) => a.slug === slug) || {}).page || {}).url || null, held: new Set(live ? [...heldOf(live.first), ...heldOf(live.owner)] : []), barredThere: new Set(live ? [...barredOf(live.first), ...barredOf(live.owner)] : []), live: live && live.first.controls.some((c) => c.unused === UNUSED.kind) ? live.first.controls : [], apart: live ? apartOf(live.first) : [] };
         // which controls leave the live page by a script, and not where to: what ours does is seen on ours, never taken from there
         const leavers = live ? [...new Set([live.first, live.owner].flatMap((x) => (x && (x.leavers ? x.leavers.map((l) => l.way) : x.left ? [x.left.after] : [])) || []))].map((way) => ({ way })) : [];
         const r = await recordActions(p, ourActions(o, slug, w), { ...how, earlier, leavers, more: () => ({ made: made(build, doc, files()) }) });
