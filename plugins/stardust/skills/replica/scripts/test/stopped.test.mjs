@@ -15,6 +15,7 @@ let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${wha
 check('who judges a page: its process by number and start; a number that came back, or one of another machine, is another process', () => {
   const now = { pending: '360', by: other.pid, since: startOf(other.pid) }; assert.ok(now.since); assert.equal(judgedNow(now), true, 'another session'); assert.equal(judgedNow({ ...now, since: undefined }), true, 'a record of an older version');
   assert.equal(judgedNow({ ...now, since: 'Mon Jan 1 00:00:00 2001' }), false); assert.equal(judgedNow({ ...now, by: gone }), false); assert.equal(judgedNow({ ...now, pending: undefined }), false); assert.equal(judgedNow({ pending: '360' }), false); assert.equal(judgedNow({ pending: '360', ...me() }), false, 'this one'); assert.equal(judgedNow(null), false);
+  assert.equal(judgedNow({ pending: '360', by: 1, since: startOf(1) }), true, 'another user\'s'); assert.equal(judgedNow({ pending: '360', by: 1, since: 'another' }), false);
 });
 const was = { inputs: 'a', rounds: 2, widths: { 360: { pass: false, fails: 2, look: 'x' }, 768: { pass: true, look: 'y' } } };
 const lost = { slug: 'a', inputs: 'b', rounds: 3, pending: '768', by: 9, since: 's', looks: 9, before: beforeOf(was, 2), widths: { 360: { pass: false, pct: 4, fails: 3, look: 'z' }, 768: { pass: false, pct: 5, look: 'z', fails: 0, counts: 1 } } };

@@ -21,7 +21,7 @@ let mine = null;
 export function me() { mine ||= { by: process.pid, since: startOf(process.pid) || undefined }; return mine; }
 /** Does another process judge this page now? Without `since` (a record of an older version) its number alone decides, and so it does where a start cannot be read. */
 export function judgedNow(record) {
-  if (!record || !record.pending || !record.by || record.by === process.pid) return false; try { process.kill(record.by, 0); } catch { return false; }
+  if (!record || !record.pending || !record.by || record.by === process.pid) return false; try { process.kill(record.by, 0); } catch (e) { if (e.code !== 'EPERM' || !record.since) return false; } // EPERM: it is there, another user's; its start says whether it is the one
   const now = startOf(record.by); return now !== '' && (!record.since || now === null || now === record.since);
 }
 /** What a record keeps of the time before its round, until the verdict: the rounds, and what they were counted by. Pure. */

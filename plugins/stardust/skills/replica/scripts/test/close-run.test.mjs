@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline, no-await-in-loop */
 /** The closing command: which word a run may end with. A made-up site, a small server for the live page's files, real pictures, no browser.   node test/close-run.test.mjs */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -169,7 +169,7 @@ await check('a check that was stopped, its process gone: what to start, ready to
   assert.match(told.join(), /its process is gone\. Start it again, it does the rest: node \S*run-bg\.mjs start --name again --slots 9 -- node \S*check-once\.mjs check --eds-host https?:\S+\. Then this command again$/);
   const bad = { slug: 't', path: '/t', url: `${site}/t`, pass: false, widths: { 1440: { pass: false, pct: 3, fails: 3, reasons: ['pixel 3%'] } } }; const at = `stardust/replica/gates/check/pages/${bad.slug}.json`; const page = (more) => put(at, { slug: bad.slug, path: bad.path, widths: bad.widths, pending: '1440', ...more });
   page({ by: gone }); assert.equal(await run([bad], good), 2); assert.match(said.join('\n'), new RegExp(`do this first — not judged, [^\\n]*: ${bad.path}\\. No other page waits[^\\n]*check-once\\.mjs check --eds-host \\S+ --again`)); assert.equal(JSON.parse(readFileSync(at, 'utf8')).by, gone, 'only a check changes it');
-  page({ by: process.ppid }); assert.equal(await run([bad], good), 2); assert.doesNotMatch(said.join('\n'), /do this first/, 'it is judged at this moment'); rmSync(at);
+  const works = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); page({ by: works.pid }); assert.equal(await run([bad], good), 2); works.kill(); assert.doesNotMatch(said.join('\n'), /do this first/, 'it is judged at this moment'); rmSync(at);
 });
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);
