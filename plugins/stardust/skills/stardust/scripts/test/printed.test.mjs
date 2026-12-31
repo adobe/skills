@@ -31,6 +31,7 @@ await check('a job is not counted, the call that starts it is; from the scripts 
   const B = 'stardust/scripts/replica/run-bg.mjs'; run(B, 'start', '--name', 'q', '--', 'node', Q, 'a.json', '--path', 'list'); const w = run(B, 'wait', 'q');
   const [s, l] = lines().slice(2); assert.equal(lines().length, 4); assert.deepEqual([s.tool, s.args[0], l.tool, l.args, l.printed], ['run-bg', 'start', 'run-bg', ['wait', 'q'], w.all.length]);
 });
+await check('started beside the skill of that name (a test run from the plugin\'s folder): no project, nothing is written', () => { const n = lines().length; writeFileSync(join(cwd, 'stardust/SKILL.md'), 'x'); run(Q, 'a.json', '--path', 'list'); assert.equal(lines().length, n); rmSync(join(cwd, 'stardust/SKILL.md')); });
 await check('no secret, no person, nothing behind a `?` is kept', () => assert.deepEqual(
   keptArgs(['--token', 'abc', '--api-key=abc', '--keys', 'list', 'me@site.com', 'https://a.b/c?d=e#f', '--note', 'Bearer x', 'y'.repeat(200), '--token', '--json']),
   ['--token', '…', '--api-key=…', '--keys', 'list', '…', 'https://a.b/c', '--note', '…', `${'y'.repeat(120)}…`, '--token', '--json'],

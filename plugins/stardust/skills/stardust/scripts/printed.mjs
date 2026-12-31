@@ -40,7 +40,7 @@ export function filesIn(text, root = process.cwd()) {
 /** Called by a tool with its own import.meta.url. */
 export function count(url, env = process.env) {
   try {
-    if (!isMainThread || env.STARDUST_PRINTED || env.STARDUST_JOB || !process.argv[1] || realpathSync(process.argv[1]) !== realpathSync(fileURLToPath(url)) || !existsSync('stardust')) return;
+    if (!isMainThread || env.STARDUST_PRINTED || env.STARDUST_JOB || !process.argv[1] || realpathSync(process.argv[1]) !== realpathSync(fileURLToPath(url)) || !existsSync('stardust') || existsSync(join('stardust', 'SKILL.md'))) return; // the plugin's own folder of that name is no project
     env.STARDUST_PRINTED = '1'; // what this call starts is its own business
     const t0 = Date.now(); const root = process.cwd(); let printed = 0; let text = '';
     for (const out of [process.stdout, process.stderr]) {
