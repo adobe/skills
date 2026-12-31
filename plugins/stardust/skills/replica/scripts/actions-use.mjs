@@ -124,7 +124,7 @@ export function saysMore(of, texts) {
  * are not used again. few = how many entries of a third menu level are used (0 = all): on the live page the others are listed.
  * tries = how many controls the live page's record tried: ours tries as many, in at most twice the time. extraMs = for ours: what the time did not
  * suffice for is used in as much time again, a slider's dots first. leavers = [{ way, to }], controls that are known to leave the page by a script: they are used last, as a language is. Without `to` (ours: it is not told where the live one leads) one that was not
- * pressed, for the page was left already, is `owed`: { way, nth } in the record, for a load of its own (useOwed). only = such a one: nothing else is used but the way to it. missing = the same for what another load did not reach (waysTo), as many as the time is enough for. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
+ * pressed, for the page was left already, is `owed`: { way, nth } in the record, for a load of its own (useOwed). only = such a one: nothing else is used but the way to it. missing = the same for what another load did not reach (waysTo), as many as the time is enough for; had = that load's controls: those of a kind that it used count here. ours = on a copy of ours: the address of the live page. held = for ours: what the live page's record was taken of with the mouse on it (heldOf).
  * live = for ours: the controls of the live page's record, where it left some to the three of their kind (kindsOf): ours leaves the same ones.
  */
 const wayOf = (path, c) => [...path, c].map(nameOf).join(' › ') || `(${c.kind} at ${c.x}, ${c.y})`;
@@ -138,7 +138,7 @@ export const missingOf = (list, path = []) => list.flatMap((c) => { const way = 
 export const waysTo = (list) => [...missingOf(list), ...[...new Set(list.filter((c) => c.late && c.came && missingOf([c]).length).map((c) => c.came))].flatMap((name) => { const c = list.find((x) => x.did && !x.late && nameOf(x) === name); return c ? [`${stepOf(c, list)}\n`] : []; })];
 const NO_ANSWER = [UNUSED.time, UNUSED.left, UNUSED.header, UNUSED.reach, UNUSED.gone, UNUSED.under]; // of another load: these stay open
 export const MORE_LOADS = 6; // of the live page at most, for what the first one did not reach. One that brings nothing is the last one
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, live = [], alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, had = [], live = [], alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
@@ -376,8 +376,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
       if (c.loose) { c.inForm = inForm; if (!inForm && !c.off) { free += 1; c.free = true; } }
       out.push(c); if (passes(c, found, path)) { c.unused = UNUSED.left; continue; } c.unused = skip(c) || ((free > CHOICES && c.free) || dayOver(c, days, taken) ? UNUSED.like : null); c.day = days.has(c);
       // one of a kind the page has as well: a map draws its pins anew when it moves, and a list shows more entries. It is one of them where it stands in the same box as they do, and no part of what was opened then
-      const of = !c.unused && !isTongue(c) && !leaver(c, path) && (!tries || live.length) ? kinds.find((l) => kindOf(l[0]) === kindOf(c) && l.some((x) => x.among === c.among)) : null; if (of && leftInside.has(wayOf(path, c))) { c.unused = UNUSED.kind; continue; }
-      if (of) { c.ofPage = true; const enough = !tries && of.filter((x) => x.did && !x.did.none).length >= KIND_USED; of.push(c); if (enough) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; } }
+      const of = !c.unused && !isTongue(c) && !leaver(c, path) && (!tries || live.length) ? kinds.find((l) => kindOf(l[0]) === kindOf(c) && l.some((x) => !x.before && x.among === c.among)) : null; if (of && leftInside.has(wayOf(path, c))) { c.unused = UNUSED.kind; continue; }
+      if (of) { c.ofPage = true; const enough = !tries && of.filter((x) => x.did && !x.did.none).length >= KIND_USED; of.push(c); if (enough && missing && speak(of)) { c.unused = UNUSED.kind; continue; } if (enough) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; } }
       if (!c.unused && few && depth >= 3 && !closes.has(c) && out.filter((o) => o.unused === LATER || (o.did && !o.did.none)).length >= few) c.unused = UNUSED.like;
       if (!c.unused && (isTongue(c) || leaver(c, path))) { c.unused = LATER; leaves.push({ c, path, known: leaver(c, path), use: () => useIn(c) }); continue; }
       if (!c.unused && mouse && c.kind === 'plain' && leads.has(c.among)) { c.unused = LATER; aside.push({ c, path, use: () => useIn(c) }); continue; }
@@ -425,7 +425,10 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const days = daysOf(all); const taken = { n: 0 };
   // of a kind three are used at their place, the others come after everything else. What the live page left to such three is not used here either
   const rest3 = new Set(); const theirs = () => { const { got } = pairs(live, all); return new Set([...got].filter(([i]) => live[i].unused === UNUSED.kind).map(([, j]) => all[j])); }; let leave3 = live.length ? theirs() : new Set();
-  const sortOut = (l) => { if (only || missing) return; const more = l.filter((c) => { const of = kindOf(c) && kinds.find((x) => kindOf(x[0]) === kindOf(c)); if (!of) return true; of.push(c); rest3.add(c); return false; }); for (const of of kindsOf(more)) { kinds.push(of); of.slice(2, -1).forEach((c) => rest3.add(c)); } }; sortOut(all); const aside3 = (c) => { if (!leave3.has(c)) return rest3.has(c); rest3.delete(c); tried.push(c); c.unused = UNUSED.kind; return true; };
+  const speak = (of) => didTheSame(of) && !saysMore(of, [...base.words, ...all.map((c) => c.full).filter(Boolean)]);
+  // another load for what is missing: of each kind those count that the first one used, also in what it opened. It needs only as many more as make three
+  const used1 = (l) => l.flatMap((c) => [...(c.did && c.made ? [{ ...c, id: null, among: null, before: true }] : []), ...used1(c.inside || [])]); const sortMissing = () => { for (const of of kindsOf(all)) { of.filter((c) => missing.includes(stepOf(c, all))).forEach((c) => rest3.add(c)); const k = kindOf(of[0]); of.push(...used1(had).filter((c) => kindOf(c) === k)); kinds.push(of); } };
+  const sortOut = (l) => { if (only) return; if (missing) { if (l === all) sortMissing(); return; } const more = l.filter((c) => { const of = kindOf(c) && kinds.find((x) => kindOf(x[0]) === kindOf(c)); if (!of) return true; of.push(c); rest3.add(c); return false; }); for (const of of kindsOf(more)) { kinds.push(of); of.slice(2, -1).forEach((c) => rest3.add(c)); } }; sortOut(all); const aside3 = (c) => { if (!leave3.has(c)) return rest3.has(c); rest3.delete(c); tried.push(c); c.unused = UNUSED.kind; return true; };
   for (const c of [...all].sort((p, q) => late(p) - late(q) || (p.at !== 'header') - (q.at !== 'header') || forward(q) - forward(p) || p.n - q.n)) { if (passes(c, all)) { tried.push(c); c.unused = UNUSED.left; continue; } if (dayOver(c, days, taken)) { tried.push(c); c.unused = UNUSED.like; continue; } if (aside3(c)) continue; await useOne(c); if (c.did && !c.did.none && !c.closed && !(c.did.goes && !c.did.appeared.length)) clean = false; idle = c.did && clean && !quit ? rest : null; }
   // what came into view only after something was used, or late
   if (left() > 8000 && (tried.some((c) => c.did && c.at !== 'header') || await page.evaluate(() => document.documentElement.scrollHeight) !== height)) {
@@ -436,7 +439,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   // one of the three could not be reached: the next of its kind that can be, instead of it. A map draws its pins anew, so they are looked up again. Then the others, as long as there is time
   const nextOf = async (of) => { const l = of.filter((x) => rest3.has(x)); if (!l.length) return null; let i = await act('firstOpen', l.map((x) => x.id)); if (i === null) { const now = await controls(); l.forEach((c) => { const again = same(now, c); if (again) c.id = again.id; }); i = await act('firstOpen', l.map((x) => x.id)); } return l.find((x) => x.id === i) || l[0]; };
   for (const of of kinds) for (let i = 0; i < KIND_TRIES && of.filter((c) => c.did).length < KIND_USED; i += 1) { if (quit || left() < 4000) break; const c = await nextOf(of); if (!c) break; rest3.delete(c); await useOne(c); }
-  for (const c of all) if (rest3.has(c)) await useOne(c);
+  for (const c of all) if (rest3.has(c)) { const of = missing && kinds.find((l) => l.includes(c)); if (of && speak(of)) { tried.push(c); c.unused = UNUSED.kind; } else await useOne(c); }
   // what the time did not suffice for, once more and alone: that nothing was seen of it is neither a fault nor a pass
   const rushed = (c) => c.unused === UNUSED.time || unusedOf(c.inside || [], UNUSED.time) > 0; const due = extraMs ? tried.filter(rushed).sort((p, q) => isDot(q) - isDot(p) || p.n - q.n) : []; if (due.length) limit = Math.max(limit, Date.now() - start + extraMs - spare());
   for (const c of due) { if (quit) break; tried.splice(tried.indexOf(c), 1); for (const k of ['unused', 'did', 'after', 'closed', 'inside']) delete c[k]; await useOne(c); }
@@ -482,7 +485,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   }
   settleStopped(tried, new Set(lock.requests.filter((r) => r.after === null).map(requestOf)));
   // for those of a kind that the time did not reach, the others speak: three or more, and all of them did the same
-  const texts = [...base.words, ...all.map((c) => c.full).filter(Boolean)]; for (const of of kinds) { if (didTheSame(of) && !saysMore(of, texts)) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); }
+  for (const of of kinds) { if (speak(of)) of.filter((c) => c.unused === UNUSED.time).forEach((c) => { c.unused = UNUSED.kind; }); of.forEach((c) => { c.ofKind = true; }); }
   const owed = []; if (quit && leavers.some((x) => !x.to)) { // what was not pressed: here, or in a panel that was not opened any more
     const met = new Set(); const walk = (list, path) => list.forEach((c) => { if (leaver(c, path)) { const way = wayOf(path, c); met.add(way); if (c.unused === UNUSED.left) owed.push({ way, nth: nthOf(c, list, path) }); } walk(c.inside || [], [...path, c]); });
     walk(all, []); for (const { way } of leavers) if (!met.has(way)) { met.add(way); owed.push({ way, nth: 0 }); }
@@ -495,7 +498,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
-const tidy = ({ id, day, step, among, made, full, ofPage, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+// how one of a kind is made stays with those that were used: another load of the page counts them (`had`)
+const tidy = ({ id, day, step, among, made, full, ofPage, ofKind, seen, lies, loose, free, inForm, facts, barred: no, ...c }) => ({ ...c, ...(ofKind && c.did ? { made } : {}), ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many had no time left: not used, or not pressed again after another one of their group (`untold`). The next check uses such a page once more. Pure. */
 export const lateOf = (list) => unusedOf(list, UNUSED.time) + list.filter((c) => c.did?.untold).length;
 /** How many controls, those in panels included, were not used for this reason. Pure. */

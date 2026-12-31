@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UNUSED, compareActions, nameOf, sayAction } from '../actions-compare.mjs';
-import { didTheSame, kindsOf, recordActions, saysMore, sortOfUse } from '../actions-use.mjs';
+import { didTheSame, joinMissing, kindsOf, missingOf, recordActions, saysMore, sortOfUse, waysTo } from '../actions-use.mjs';
 
 const card = (n, more = {}) => ({ id: n, kind: 'button', made: 'button(b,i) ', at: 'page', w: 200, text: `Place ${n}`, says: '', y: n * 40, ...more }); const cards = (n, more) => Array.from({ length: n }, (_, i) => card(i + 1, typeof more === 'function' ? more(i) : more));
 assert.equal(kindsOf(cards(8))[0].length, 8); assert.deepEqual(kindsOf(cards(7)), [], 'seven are too few');
@@ -49,7 +49,7 @@ const why = (r) => { const m = {}; for (const c of r.controls) { const w = c.did
 try {
   const [folded, late, all, live, tabs, odd, end] = await Promise.all([use({ of: 60, own: 'folded' }, short), use({ of: 60, own: 'late' }, short), use({ of: 9 }), use({ of: 60 }, short), use({ of: 60, as: 'filters' }, short), use({ of: 60, dead: [2] }, short), use({ of: 60, dead: [60] }, short)]);
   assert.deepEqual([why(all), all.late], [{ used: [1, 2, 3, 4, 5, 6, 7, 8, 9, 0] }, 0], 'with time enough every one is used'); console.log('✓ with time enough all are used');
-  const w = why(live); assert.ok([1, 2, 60, 0].every((n) => w.used.includes(n)), `the three, and what stands below them: ${w.used}`); assert.ok(w[UNUSED.kind].length > 20 && !w[UNUSED.time] && live.late === 0 && w.used.length + w[UNUSED.kind].length === 61, JSON.stringify(w)); assert.ok(live.controls.every((c) => c.made === undefined));
+  const w = why(live); assert.ok([1, 2, 60, 0].every((n) => w.used.includes(n)), `the three, and what stands below them: ${w.used}`); assert.ok(w[UNUSED.kind].length > 20 && !w[UNUSED.time] && live.late === 0 && w.used.length + w[UNUSED.kind].length === 61, JSON.stringify(w)); assert.ok(live.controls.every((c) => (c.made === undefined) === (!c.did || !/^Place/.test(nameOf(c)))), 'how it is made stays with those that speak');
   console.log(`✓ the time was up: ${w.used.length} used, ${w[UNUSED.kind].length} left to them`);
   assert.ok(!why(tabs)[UNUSED.kind] && why(tabs)[UNUSED.time].length > 20 && !why(tabs).used.includes(60) && tabs.late > 20, 'filters are used one after the other, as ever'); for (const [r, which] of [[odd, 'second'], [end, 'last']]) assert.ok(!why(r)[UNUSED.kind] && why(r)[UNUSED.time].length > 20 && r.late > 20, `the ${which} one did something else: nobody speaks for the others`); console.log('✓ filters, and a list in which one does something else, are left to nobody');
   for (const [r, which] of [[folded, 'folded in the page'], [late, 'made at the press']]) assert.ok(!why(r)[UNUSED.kind] && why(r)[UNUSED.time].length > 20 && r.late > 20, `questions with answers of their own, ${which}`); console.log('✓ questions, each with an answer of its own, are left to nobody, wherever the answer stood before');
@@ -65,6 +65,11 @@ try {
   assert.ok(card12.inside.filter((c) => /^Pin /.test(nameOf(c))).length > 0); console.log('✓ what a card brings itself is used in it, also a list made as the page\'s own; the pins beside it are the page\'s');
   const same = { tries: m.controls.length, extraMs: 10000, live: m.controls, limitMs: 20000 }; const [two, bad] = await Promise.all([use({ map: true }, same), use({ map: true, deadPin: Number(/\d+/.exec(nameOf(pins(m).find((c) => c.did)))[0]) }, same)]);
   assert.deepEqual(say(m, two).problems, []); assert.ok(say(m, bad).problems.some((x) => /Pin \d+.*does nothing/.test(x)), say(m, bad).problems.join('\n')); console.log('✓ ours passes with the same map, and a dead pin is told');
+  // the time was up after two of a kind: another load uses one more, and the three speak. Where each says something of its own, it uses every one
+  const cutOff = (r) => { const x = structuredClone(r); x.controls.filter((c) => /^Place/.test(nameOf(c)) && !/^Place [12]\b/.test(nameOf(c))).forEach((c) => { for (const o of ['did', 'after', 'closed', 'inside', 'made']) delete c[o]; c.unused = UNUSED.time; }); return x; };
+  for (const [what, r, how, n] of [['made alike', live, { of: 60 }, 1], ['with an answer of its own each', await use({ of: 12, own: 'folded' }), { of: 12, own: 'folded' }, 10]]) {
+    const first = cutOff(r); const next = await use(how, { missing: waysTo(first.controls), had: first.controls, limitMs: 40000 }); assert.equal(next.used, n, `${what}: ${JSON.stringify(why(next))}`); joinMissing(first, next); assert.deepEqual(missingOf(first.controls), []); console.log(`✓ another load, for a list ${what}: ${next.used} more used, nothing is left open`);
+  }
   const few = await use({ cut: true }, { limitMs: 10000 }); const f = few.controls.filter((c) => /^Pin /.test(nameOf(c))); assert.ok(f.filter((c) => c.did).length >= 3, JSON.stringify(f.map((c) => c.unused || nameOf(c)))); assert.equal(few.late, 0, 'the pins that show speak for those the time did not reach'); console.log(`✓ a map whose pins lie on top of each other: ${f.filter((c) => c.did).map(nameOf).join()} are used, not looked for one by one`);
 } catch (e) { console.log(`✗ ${e.stack.slice(0, 1800)}`); process.exitCode = 1; } finally { await browser.close(); rmSync(root, { recursive: true, force: true }); }
 console.log(process.exitCode ? 'actions-kind: failed' : 'actions-kind: all checks passed');
