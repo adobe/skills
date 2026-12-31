@@ -303,8 +303,8 @@ across a whole page in the field.
 
 Deploy § 4 principle 2 (#80) applies from the first archetype on:
 
-- **Self-host the source's own faces as-is.** Extract saves every font response under
-  `stardust/current/assets/fonts/`; ship those files — the same families, weights and styles — as
+- **Self-host the source's own faces as-is.** The freeze saves every font file a page
+  loads under `stardust/current/assets/fonts/`; ship those files — the same families, weights and styles — as
   `@font-face` in the shared canon CSS (at delivery `styles/fonts.css`, per deploy § 4).
 - **Brand family FIRST in every stack; a metric-matched substitute only as the fallback entry
   after it** — never a calibrated stand-in (no derived font files, no hand-tuned metrics), so a

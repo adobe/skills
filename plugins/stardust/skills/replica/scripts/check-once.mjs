@@ -46,7 +46,7 @@ import { leftFiles, leftLine, readRecord as fileRecord, recordOrNone } from './s
 import { cardRepairs, deadPictures, kindsPlaces, overFaults, overKinds, overLine, overLink, overRepairs, pressKinds, shortLayers } from './card-links.mjs';
 import { dayLines, dayRepairs, lookAllDay, readsHour } from './day-designs.mjs';
 import { laterRepairs, lookLater, readsToday } from './day-later.mjs';
-import { SHEETS_DIR, sheetsKept } from './live-sheets.mjs';
+import { FONTS_DIR, SHEETS_DIR, sheetsKept } from './live-sheets.mjs';
 import { headRepairs, headsInPage, lostHeads } from './reader-heads.mjs';
 import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
@@ -936,7 +936,7 @@ async function freeze(o) {
     const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);
-  tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${forms ? `; ${forms} form(s) held back` : ''}${sheetsKept(SHEETS_DIR, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {}).sheets)))}`);
+  tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }

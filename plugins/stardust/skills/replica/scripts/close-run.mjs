@@ -31,6 +31,7 @@
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
  * Lines `for the owner's list` on tags: what starts by itself on the customer's domain, by name and id, or that it is written and switched off (tags-check.mjs). They go into the
  * report as they are, the switched-off one first.
+ * One says that nothing in fonts/ names the licence of the font files there: neither a LICENSING.md nor a licence text. It changes no answer.
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
  * One names the code files of which the published host still gives an old copy, and until when, where a feature failed there for it only (dynamics-check).
  * One says how often the run opened the live site, and when (live-session.mjs). They change no answer; a page that is not captured because the server answered with a sister site's is open.
@@ -46,7 +47,7 @@
  * Writes: stardust/dynamics/services.md, stardust/replica/closing.json, and before-the-domain-moves.md beside it.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -68,6 +69,11 @@ await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).cat
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json'; const MOVE = 'stardust/replica/before-the-domain-moves.md';
+/** names = the files in fonts/. → the line for the owner when font files lie there and neither a licence list nor a licence text does; '' otherwise. */
+export function fontsLine(names) {
+  const fonts = names.filter((f) => /\.(woff2?|[ot]tf)$/i.test(f)); if (!fonts.length || names.some((f) => /licen[cs]|^OFL/i.test(f) && !fonts.includes(f))) return '';
+  return `nothing in fonts/ says which licence its ${fonts.length} font file(s) have (${fonts.slice(0, 4).join(', ')}${fonts.length > 4 ? ', …' : ''}): a bought font needs its warning, a free one its licence text (deploy/reference/step-4-fonts.md, principle 2)`;
+}
 /** What the run's browser opened of the live site, from live-session.mjs: the site's visitor figures can hold it, and the owner may want to take it out. rows = [{ at, url }]. → a sentence or null. Pure. */
 export function visitsLine(rows, source) {
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }; const own = rows.filter((r) => r && r.at && host(r.url) === host(source)).sort((a, b) => (a.at < b.at ? -1 : 1)); if (!own.length) return null;
@@ -248,7 +254,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
-  for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept), ...moved.cdn.map(([from, to]) => `the old address of a page needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`)]) console.log(`for the owner's list — ${l}`);
+  for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept), ...moved.cdn.map(([from, to]) => `the old address of a page needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`), ...[fontsLine(existsSync('fonts') ? readdirSync('fonts') : [])].filter(Boolean)]) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(alike ? [alike] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);

@@ -126,7 +126,7 @@
  *                         capture that becomes baseline.png): after the stitch, on the same page, its fixed layers
  *                         shown again — ../../diff/scripts/live-snapshot-capture.mjs (the DOM, the element table and
  *                         each gate probe's own live-side measurement; live-snapshot.mjs --help). No navigation.
- *     --sheets            with --snapshot: the page's style sheets, from the answers it got for them (live-sheets.mjs)
+ *     --sheets            with --snapshot: the page's style sheets and font files, from the answers it got for them (live-sheets.mjs)
  *     --snapshot-spec <json>  what the snapshot covers ({ contentDiff, visualDiff, chromeParity } — live-snapshot.mjs
  *                         specFor / mergeSpec); default content-diff and visual-diff at --main main, chrome-parity's
  *                         header and footer
@@ -202,7 +202,7 @@ import { MOVE_WIDTHS, drawingsNow, emptyItems, endlessAtStart, inEveryScreen, in
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 import { watchPhotos } from './photo-sums.mjs';
 import { keepPoints, watchPoints } from './served-from.mjs';
-import { SHEETS_DIR, saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
+import { FONTS_DIR, SHEETS_DIR, facesInPage, facesOf, saveFonts, saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the
@@ -292,8 +292,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     (diff/scripts/live-snapshot-capture.mjs: the DOM, the element table, each gate probe's own
                     measurement — live-snapshot.mjs --help); no navigation. A snapshot that cannot be taken is exit 1
                     (no capture record). The capture record names it: snapshot { file, capturedAt, contentHash }
-  --sheets          with --snapshot: keep the page's style sheets in stardust/current/assets/css, from the answers it got for them, each once per
-                    content; the capture record lists them (live-sheets.mjs)
+  --sheets          with --snapshot: keep the page's style sheets in stardust/current/assets/css and its font files in assets/fonts beside it, from the
+                    answers it got for them, each once per content; the capture record lists them (live-sheets.mjs)
   --snapshot-spec <json>  what it covers: { contentDiff: [{ profile, main, chrome }], visualDiff: [{ main }],
                     chromeParity: [{ regions }] } (default: --main main, chrome-parity's header and footer)
   --actions <dir>   then use everything a visitor can use on this very page, menus first, and record what each does
@@ -1724,17 +1724,20 @@ async function main(turns = null) { // turns = what the first load of a live pag
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
-    let snapshot = null; let sheets = null;
+    let snapshot = null; let sheets = null; let fontFiles = null;
     if (opts.snapshot) {
       await uncoverEmbeds(page);
       const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser), alive });
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       // a sheet that cannot be kept ends no freeze: page-file.mjs says which ones are missing
-      if (kept) try { sheets = saveSheets(opts.sheets, [...await kept.all(), ...(await page.evaluate(scriptedInPage)).map((css) => ({ at: 'style', css }))]); } catch (e) { console.error(`the page's style sheets are not kept: ${e.message.split('\n')[0]}`); }
+      if (kept) try {
+        const [css, files] = await Promise.all([kept.all(), kept.fonts()]); sheets = saveSheets(opts.sheets, [...css, ...(await page.evaluate(scriptedInPage)).map((text) => ({ at: 'style', css: text }))]);
+        fontFiles = saveFonts(FONTS_DIR, files, facesOf([...css, ...(await page.evaluate(facesInPage)).map((text) => ({ at: page.url().replace(/^\w+:\/\//, ''), css: text }))]));
+      } catch (e) { console.error(`the page's style sheets or font files are not kept: ${e.message.split('\n')[0]}`); }
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(sums ? { photos: sums } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(fontFiles?.length ? { fontFiles } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(sums ? { photos: sums } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

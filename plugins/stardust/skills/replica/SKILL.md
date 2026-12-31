@@ -68,6 +68,10 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   Linux font beside the usual one: the browser that checks the page has no Arial, and a face it cannot load fails the page. Register the
   source's fonts under the source's own names, letter for letter: what another company draws into the page (reviews, a
   shop) asks for them by name, and gets a wider or narrower fallback where the name is yours.
+  Ship the source's own font files, a bought font too: the freeze keeps each one a page loads in
+  `stardust/current/assets/fonts/`, and `fontFiles` in the page's `baseline.json` says which family and weight it is. No
+  stand-in for a font whose file is there. A bought font brings its warning, in all three places, and a free one its
+  licence text: `deploy/reference/step-4-fonts.md`, principle 2.
 - **Content** is one document per page in DA, kept locally as `content/<path>.html`: a `<body>` with an empty
   `<header>`, a `<main>` whose direct `div`s are sections, and an empty `<footer>`. In a section, plain content is
   `h1`-`h6`, `p`, lists, `picture`/`img` and links; a block is `<div class="name variant">` holding one `div` per row
@@ -199,7 +203,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 | For | Script |
 |---|---|
-| Capture pages: text, HTML, screenshots, and the URLs of images, fonts and linked style sheets (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
+| Capture pages: text, HTML, screenshots, and the URLs of images, fonts and linked style sheets (the freeze keeps the sheets and the font files, `da-media-upload.mjs` fetches the images) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
 | Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
 | One page of the source on one text file: words, pictures, type and boxes at every width. And what is off in ours, as a short list | `replica/page-file.mjs <slug>` (after its freeze) → `stardust/replica/page-files/<slug>.md`, whose head names what it leaves out; `page-file.mjs off <slug> <our url>`, or `off <slug> <slug> … <our host>`: what is off alike on several pages comes first, once. It finds causes, it judges nothing |
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
