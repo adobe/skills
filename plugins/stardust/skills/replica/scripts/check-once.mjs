@@ -40,6 +40,7 @@ import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs'
 import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepsOff } from './drift.mjs';
 import { hardSpaces, spacesLine } from './hard-spaces.mjs';
 import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
+import { leftFiles, leftLine, readRecord as fileRecord, recordOrNone } from './site-files.mjs';
 import { cardRepairs, deadPictures, kindsPlaces, overFaults, overKinds, overLine, overLink, overRepairs, pressKinds, shortLayers } from './card-links.mjs';
 import { dayLines, dayRepairs, lookAllDay, readsHour } from './day-designs.mjs';
 import { laterRepairs, lookLater, readsToday } from './day-later.mjs';
@@ -297,7 +298,7 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
     if (k.length >= 8 && !stream.includes(k) && !(i.said || []).some((x) => stream.includes(x)) && !inOrder(all, at, i.text)) add({ kind: 'words', text: i.text });
     if (i.role === 'cta' && i.href && seenLinks.has(`${k} ${path(i.href)}`)) { // a closed menu's copy is judged when it is opened
       const same = links.filter((l) => l.k === k); const to = linkKey(i.href, live.url, own); const want = (live.moved && live.moved.get(to)) || to; const stays = ownPart(i.href, live.url);
-      if (same.length && !same.some((l) => l.to === want || (stays && l.stays))) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
+      if (same.length && !same.some((l) => l.to === want || (stays && l.stays) || (l.to === to && live.moved && live.moved.files && live.moved.files.has(to)))) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
     }
   }
   // an invisible character inside a word splits it for a script and shows nothing: content bent to pass (alone it is an empty line)
@@ -458,7 +459,7 @@ export function widthResult(row, read) {
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!pixelOk && read && read.drift) r.reasons = r.reasons.map((l) => (/^pixel /.test(l) ? `${l} (${read.drift})` : l)); // on the line it explains: a line of its own would count as a cause
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
-  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []), ...(read.dead || []), ...(read.lapsed || []));
+  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []), ...(read.dead || []), ...(read.lapsed || [])); if (read.files) r.reasons.push(read.files);
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error, ...actionsLost(r) }; }
@@ -478,7 +479,7 @@ export function finalNow(widths, waits, { changing = [], late = [] } = {}) {
   const count = new Map(); for (const [w, r] of fails) if (!late.map(Number).includes(w)) for (const what of new Set(partsOf(r).map((x) => x.what))) count.set(what, (count.get(what) || 0) + 1);
   for (const [w, r] of fails) {
     const sure = !waiting.has(w);
-    const parts = partsOf(r); const ours = /^(overflow \+|masks\.json )/; const never = (r.content || []).filter((c) => c.kind === 'smoothing' || c.noLook).map((c) => say[c.kind](c));
+    const parts = partsOf(r); const ours = /^(overflow \+|masks\.json |\d+ links? to a file on the old site)/; const never = (r.content || []).filter((c) => c.kind === 'smoothing' || c.noLook).map((c) => say[c.kind](c));
     for (const x of parts) put(sure || (count.get(x.what) >= 3 && !late.map(Number).includes(w) && !/\d/.test(x.text) && !changing.some((t) => t.includes(x.text) || x.text.includes(t))) ? 'now' : 'again', x.what, w);
     for (const x of r.reasons) if (!/^missing text \d|^and \d+ more content/.test(x) && !parts.some((y) => y.what === x)) put(sure || ours.test(x) || never.includes(x) ? 'now' : 'again', x, w);
   }
@@ -817,6 +818,11 @@ async function tellServices() {
 }
 /** The home page alone first: what was built for the others before its first check cost it 2 to 6 minutes. Said once, while it was never checked. Pure. */
 export const homeFirst = (slug) => `NOW: the home page has its live pictures. Write only what it needs: shared styles, header, footer and its blocks (page-file.mjs ${slug} says what is on it). Publish this one document, with nav and footer, and check it alone: --only ${slug}. Where it lists other pages (the latest news), publish those it shows, not all. The cookie panel, the other blocks and the importers come after its first check`;
+/** The customer's own files behind links come along with the live pictures, one at a time in the same queue (site-files.mjs). What it says is passed on; no capture waits for it or fails by it. */
+async function takeFiles(state, page) {
+  const r = await run('node', [join(HERE, 'site-files.mjs'), '--source', (state.site || {}).originUrl || page.url]); if (r.code) { console.log(`freeze: the files behind links could not be taken: ${last(r.err) || `exit ${r.code}`}. Call site-files.mjs yourself`); return; }
+  for (const l of r.out.trim().split('\n')) if (l && !/^site-files: 0 file/.test(l)) console.log(l);
+}
 async function freeze(o) {
   const state = readJson(o.state); if (!state) throw new Error(`${o.state} not found`);
   const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
@@ -887,10 +893,11 @@ async function freeze(o) {
   };
   const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) await review(p); };
   const wrong = (j, { host }) => { again.push({ ...j, host, at: Date.now(), tries: [] }); sites.record.put(j.p.slug, j.w, { url: j.p.url, host, tries: [], open: true }); readyNow(j.p, true); };
-  for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
+  let files = null; for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
     await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
     for (const j of slow) { const x = await frozen(j, true); if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
+    if (!files && o.stage !== 'prototype' && !ended) files = takeFiles(state, pages[0]); // once there is something to check, beside the rest
   }
   if (ended) again.length = 0;
   if (again.length) console.log(`NOW: freeze: all other pages are captured, check them. ${again.length} that came from another site or said something else (${[...new Set(again.map((x) => x.p.slug))].join(', ')}) are asked for again meanwhile: ${sites.own.TRIES} times at most, ${Math.round(sites.own.BETWEEN_MS / 1000)} s apart, one at a time`);
@@ -903,7 +910,7 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
-  await Promise.all(watches); tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}${sheetsKept(SHEETS_DIR, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {}).sheets)))}`);
+  await Promise.all([...watches, files]); tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}${sheetsKept(SHEETS_DIR, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {}).sheets)))}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }
@@ -1165,9 +1172,9 @@ const cutsOf = (clip) => { const l = (clip || {}).findings || []; return l.lengt
 /** The pictures of cards that lead nowhere on ours and somewhere on the live page (card-links.mjs). A broken record says nothing. */
 const deadCards = (live, read) => { try { const own = [live.url, read.url].map((u) => new URL(u).host); const key = (h, base) => linkKey(h, base, own); return (read.short || []).length ? deadPictures(read.short, live.side(), { live: (h) => { const k = key(h, live.url); return (live.moved && live.moved.get(k)) || k; }, ours: (h) => key(h, read.url) }) : []; } catch { return []; } };
 let movedNow = null;
-/** signsDropped of this project; the pages of the run count with a document under content/ only. */
+/** signsDropped of this project; the pages of the run count with a document under content/ only. And the files that came along (site-files.mjs): a link of the live page to one is the same as ours to where it is now. */
 function movedOf(o, base) {
-  if (!movedNow) { const rows = (readJson('content/redirects.json') || {}).data; const pages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url).flatMap((p) => { try { const { pathname, origin } = new URL(p.url); const path = pathname.replace(/[^\p{L}\p{N}/]+$/u, ''); return path !== pathname && [p.url, `${origin}${path}`].some((u) => existsSync(docFile(u))) ? [{ url: p.url, path }] : []; } catch { return []; } }); movedNow = signsDropped(Array.isArray(rows) ? rows : [], pages, base); }
+  if (!movedNow) { const rows = (readJson('content/redirects.json') || {}).data; const pages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url).flatMap((p) => { try { const { pathname, origin } = new URL(p.url); const path = pathname.replace(/[^\p{L}\p{N}/]+$/u, ''); return path !== pathname && [p.url, `${origin}${path}`].some((u) => existsSync(docFile(u))) ? [{ url: p.url, path }] : []; } catch { return []; } }); movedNow = signsDropped(Array.isArray(rows) ? rows : [], pages, base); const own = [new URL(base).host]; movedNow.files = new Set(); for (const f of (fileRecord() || {}).files || []) if (f.state === 'taken') { const k = linkKey(f.address, base, own); movedNow.files.add(k); movedNow.set(k, linkKey(f.ours, base, own)); } }
   return movedNow;
 }
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
@@ -1530,6 +1537,11 @@ async function checkNow(o) {
   // the actions of a page are used again when what they are made of changed: its document, the fragments, scripts and styles it loads, the host
   const sum = (f) => gateAll.fileDigest(f) || 'not here'; const made = (build, doc, files) => ({ build, doc, files: Object.fromEntries(files.map((f) => [f, sum(f)])), key: gateAll.digest([ACTIONS_VERSION, build, doc, files.map((f) => [f, sum(f)])]) });
   const docPath = (p) => (o.stage === 'prototype' ? `stardust/prototypes/${p.slug}-proposed.html` : docFile(buildOf(p)));
+  /** The links of this page to a file of the customer on the old site, from its document; those of menu and footer count for the home page. → a line or null */
+  const filesLeft = (p) => {
+    const record = o.stage === 'prototype' ? null : recordOrNone((((readJson(o.state) || {}).site || {}).originUrl) || p.url); if (!record) return null; const texts = [docPath(p), ...(isHome(p) ? [join('content', 'nav.html'), join('content', 'footer.html')] : [])].filter((f) => existsSync(f)); const l = texts.flatMap((f) => leftFiles(readFileSync(f, 'utf8'), record));
+    return l.length ? leftLine([...new Map(l.map((x) => [x.address, x])).values()]) : null;
+  };
   const docOf = (build) => { const f = o.stage === 'prototype' ? null : docFile(build); return f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null; };
   const wants = (w) => o.stage !== 'prototype' && ACTION_WIDTHS.includes(Number(w)); const menus = new Map(); const used = new Map(); let actsKept = 0; // used = what the use of `<slug> <width>` in this check came to: { ok } or { error }
   /** The home page failed and this check goes on: once its files are others than then, and stay as they are for a while, that is said. A repair waited five minutes for the end of the check that named it. */
@@ -1801,6 +1813,7 @@ async function checkNow(o) {
     const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
     const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
     await watchOurs(slug, build, seen); await allDay(slug, build, seen, got); await daysOn(slug, build, seen, got); await pressCards(slug, build, seen);
+    const old = filesLeft(p); for (const x of Object.values(seen)) if (x.read && !x.read.error) x.read.files = old;
     const own = Object.keys(entriesOf.get(slug) || {}).filter((k) => k.startsWith('block ')).map((k) => k.slice(6)); const asks = {}; // the files it asked for, as they are now
     for (const w of o.widths) { const l = reuse(w) ? (prev.widths[w] || {}).asked : got[w] && got[w].asked && Object.fromEntries(filesAsked(got[w].asked, own).map((f) => [f, noteOf(f, began)])); if (l && Object.keys(l).length) asks[w] = l; }
     // what no check presses, on either side: the page passes with an answer only

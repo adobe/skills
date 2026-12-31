@@ -57,6 +57,7 @@ import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs'
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
 import { cardRepairs, overRepairs } from './card-links.mjs';
+import { copyLines, leftFiles, leftLine, read as filesSide, recordOrNone, rowsLeft, staysLines } from './site-files.mjs';
 import { pictureRepairs, wideRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { markRepairs } from './menu-mark.mjs';
@@ -230,6 +231,8 @@ export async function closeRun(argv, tools = TOOLS) {
   const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
   const f = featuresLeft(report.results, parity.features || [], works); const services = [...report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow }))), ...filesRefused(parity.features)];
   const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
+  const kept = recordOrNone(); if (kept) for (const t of filesSide({ content: arg('content') || 'content' }).texts) { const l = leftFiles(t.text, kept); if (l.length) open.push(`${t.name}: ${leftLine(l)}`); } // a document that is no checked page has nobody else to say it
+  const paths = rowsLeft(kept); if (paths.length) open.push(`${paths.length} old path(s) of files have no redirect, other sites link to them. Add to stardust/redirects.tsv: ${paths.slice(0, 5).map((x) => x.join(' → ')).join('; ')}${paths.length > 5 ? `; and ${paths.length - 5} more, site-files.mjs prints them` : ''}`);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const looked = forClose(checked.rows); const person = [...looked.person, ...f.person]; const word = answer({ open, owner, blind, person, used });
@@ -238,6 +241,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
+  for (const l of [...staysLines(kept), ...copyLines(kept)]) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);

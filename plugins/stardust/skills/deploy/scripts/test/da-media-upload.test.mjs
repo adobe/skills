@@ -20,7 +20,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { VIDEO_MAX_BYTES, classify, jwtExpiry, parseArgs, readManifest, webPath } from '../da-media-upload.mjs';
+import { PDF_MAX_BYTES, VIDEO_MAX_BYTES, classify, jwtExpiry, parseArgs, readManifest, webPath } from '../da-media-upload.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'da-media-upload.mjs');
@@ -148,11 +148,14 @@ await check('token source: no flag and no DA_TOKEN falls back to ADOBE_IMS_TOKEN
 });
 await check('classify: image types by extension, non-images skipped, unsafe svg refused', () => {
   assert.equal(classify('x.JPG').type, 'image/jpeg'); assert.equal(classify('x.webp').type, 'image/webp'); assert.equal(classify('x.avif').type, 'image/avif');
-  assert.equal(classify('x.webm').skip, 'not-an-image'); assert.equal(classify('x.pdf').skip, 'not-an-image'); assert.equal(classify('x.mp3').skip, 'not-an-image'); assert.equal(classify('x').skip, 'not-an-image');
+  assert.equal(classify('x.webm').skip, 'not-an-image'); assert.equal(classify('x.mp3').skip, 'not-an-image'); assert.equal(classify('x').skip, 'not-an-image');
   assert.equal(classify('x.svg', FILES.svg).type, 'image/svg+xml');
-  assert.deepEqual(classify('x.MP4'), { ok: true, type: 'video/mp4', video: true });
+  assert.deepEqual(classify('x.MP4'), { ok: true, type: 'video/mp4', ownPath: true });
   assert.equal(classify('x.mp4', Buffer.alloc(VIDEO_MAX_BYTES)).ok, true);
   assert.equal(classify('x.mp4', Buffer.alloc(VIDEO_MAX_BYTES + 1)).skip, 'video-too-large');
+  assert.deepEqual(classify('x.PDF', Buffer.from('%PDF-1.7\n')), { ok: true, type: 'application/pdf', ownPath: true });
+  assert.equal(classify('x.pdf', Buffer.from('<!doctype html>')).fail, 'not-a-pdf');
+  assert.equal(classify('x.pdf', { length: PDF_MAX_BYTES + 1 }).skip, 'pdf-too-large');
   assert.equal(classify('x.svg', Buffer.from('<svg><image href="data:image/png;base64,AAAA"/></svg>')).fail, 'svg-unsafe');
   assert.equal(classify('x.svg', Buffer.alloc(41 * 1024, 0x20)).fail, 'svg-unsafe');
 });
@@ -180,7 +183,7 @@ await check('--dir uploads every image: PUT path, field `data`, content type, Au
   assert.match(r.out, new RegExp(`^OK assets/b\\.jpg -> ${contentUrl('b.jpg').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   assert.match(r.out, /^OK assets\/nested\/c\.webp -> \S+\/media\/brand\/nested\/c\.webp$/m);
   assert.match(r.out, /^OK assets\/e\.svg -> \S+\/media\/brand\/e\.svg$/m);
-  assert.match(r.out, /^SKIP assets\/d\.mp3 not-an-image \(only jpg\/jpeg\/png\/webp\/gif\/avif\/svg and mp4 are rehosted; other video, audio and PDF ship from the code origin\)$/m);
+  assert.match(r.out, /^SKIP assets\/d\.mp3 not-an-image \(only jpg\/jpeg\/png\/webp\/gif\/avif\/svg, mp4 and pdf are rehosted; other video and audio ship from the code origin\)$/m);
   assert.match(r.out, /^da-media-upload: 5 file\(s\) — 4 uploaded, 1 skipped \(1 not an image\), 0 failed · ledger stardust\/deploy\/media-ledger\.json$/m);
   const puts = requests.filter((q) => q.method === 'PUT');
   assert.equal(puts.length, 5, 'a.png twice (429 then 201) + b + c + e');
@@ -581,6 +584,13 @@ await check('video: PUT as video/mp4, then preview + live of the file itself on 
   assert.deepEqual(l['media/home/clip.mp4'].delivered, ['preview', 'live']);
   assert.equal(l['media/home/undelivered.mp4'].status, 'failed');
 });
+await check('PDF: stored under its web name, previewed and published itself, its root-relative path is what is authored; a page saved as .pdf is refused', async () => {
+  const dir = join(proj, 'pdfs'); mkdirSync(dir); writeFileSync(join(dir, 'Annual_Report.pdf'), '%PDF-1.4\nx'); writeFileSync(join(dir, 'page.pdf'), '<!doctype html><p>sign in</p>'); const before = requests.length;
+  const r = await run(['--scope', 'files', '--dir', 'pdfs']); assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.out, /^OK pdfs\/Annual_Report\.pdf -> \/media\/files\/annual-report\.pdf \(pdf: preview \+ live; author this root-relative path; stored as/m);
+  assert.match(r.out, /^FAIL pdfs\/page\.pdf not-a-pdf/m);
+  assert.deepEqual(requests.slice(before).map((q) => `${q.method} ${q.url}`), [`PUT /source/${ORG}/${REPO}/media/files/annual-report.pdf`, `POST /hlx/preview/${ORG}/${REPO}/main/media/files/annual-report.pdf`, `POST /hlx/live/${ORG}/${REPO}/main/media/files/annual-report.pdf`]);
+});
 await check('video: re-run skips a delivered video; --no-publish previews only and never calls live; an over-limit mp4 is SKIP video-too-large with no request', async () => {
   let before = requests.length;
   const r = await run(['--scope', 'home', '--dir', 'videos', '--ledger', 'video-ledger.json', '--branch', 'feat']);
@@ -625,7 +635,7 @@ await check('video: an over-limit mp4 fetched from a manifest source is SKIP vid
   assert.match(r.out, /^SKIP fetched\/big\.mp4 video-too-large \(\d+ bytes is over the 36 MB/m);
   assert.match(r.out, /^SKIP fetched\/bigchunked\.mp4 video-too-large/m);
   assert.match(r.out, /^OK fetched\/small_One\.mp4 -> \/media\/home\/small-one\.mp4 \(video: preview \+ live/m);
-  assert.match(r.out, /3 file\(s\) — 1 uploaded, 2 skipped \(0 not an image, 2 over the video limit\), 0 failed/);
+  assert.match(r.out, /3 file\(s\) — 1 uploaded, 2 skipped \(0 not an image, 2 over the size limit\), 0 failed/);
   const puts = requests.slice(before).filter((q) => q.method === 'PUT').map((q) => q.url);
   assert.deepEqual(puts, [`/source/${ORG}/${REPO}/media/home/small-one.mp4`]);
   assert.ok(!existsSync(join(proj, 'fetched', 'big.mp4')), 'the declared-length clip was never buffered to disk');

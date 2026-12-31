@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline */
 /**
  * close-run.mjs with the three real commands behind it, on a site of two pages on a local server: done; the report of the features used again only when
- * something changed; a page whose picture is gone on the source is the owner's; a menu that no longer opens = open.   node test/close-run-real.test.mjs
+ * something changed; files behind links; a page whose picture is gone on the source is the owner's; a menu that no longer opens = open.   node test/close-run-real.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -43,6 +43,12 @@ const run = () => new Promise((ok) => { const c = spawn(process.execPath, [fileU
 try {
   await check('done: two pages pass and the menu opens; asked again, the features are not used a second time', async () => {
     judged(false); let r = await run(); assert.equal(r.code, 0, r.out); assert.match(r.last, /^close-run: done · 2 of 2 pages pass, 1 of 1 features, owner 0/); assert.match(r.out, /features are used again/); r = await run(); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /features are used again/);
+  });
+  await check('the files behind links: a document that links to one nobody took, and an old path without a redirect, are open; with both done the calendar\'s day is on the owner\'s list', async () => {
+    judged(false); put('content/more.html', `<p><a href="${source.at}/docs/plan.pdf">plan</a></p>`); let r = await run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /open — .*more\.html: 1 link to a file on the old site.*nobody has asked for it yet/);
+    put('content/more.html', '<p><a href="/files/dates.ics">dates</a></p>'); put('stardust/replica/site-files.json', { source: source.at, hosts: { site: new URL(source.at).host, extra: [] }, files: [{ address: `${source.at}/cal/dates.ics`, on: ['a'], state: 'taken', ours: '/files/dates.ics', at: '2026-12-31T10:00:00.000Z' }] });
+    r = await run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /open — 1 old path\(s\) of files have no redirect.*\/cal\/dates\.ics → \/files\/dates\.ics/); put('stardust/redirects.tsv', '/cal/dates.ics\t/files/dates.ics\n');
+    r = await run(); assert.equal(r.code, 0, r.out); assert.match(r.out, /for the owner's list — the file \/files\/dates\.ics \(a\) is a copy of 31 December 2026/); for (const f of ['content/more.html', 'stardust/replica/site-files.json', 'stardust/redirects.tsv']) rmSync(join(cwd, f));
   });
   await check('owner_needed: the picture is gone on the source and the page differs only there', async () => { judged(true); const r = await run(); assert.equal(r.code, 3, r.out); assert.match(r.last, /owner_needed · 1 of 2 pages pass, 1 of 1 features, owner 1/); assert.match(r.out, /"detail":"owner_needed: \/b at 360/); });
   await check('open: the menu stopped working; the features are used again because its code changed', async () => { put('blocks/menu/menu.js', '//'); judged(false); const r = await run(); assert.equal(r.code, 2, r.out); assert.match(r.out, /features are used again/); assert.match(r.out, /open — menu \(click-changes\)/); });
