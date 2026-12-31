@@ -1561,7 +1561,7 @@ async function checkNow(o) {
       const b = await front.openBrowser({ mode: 'chrome' });
       try { await Promise.all(ask.map(async (x) => { savedSays.set(key(x), await savedReach(front, b, { ...saved, url: x.live.url, width: x.w }).catch((e) => { log(o, 'menu on the saved page', { slug, width: x.w, error: last(e.message.split('\n')[0]) }); return null; })); })); } finally { await b.close().catch(() => {}); }
     });
-    for (const x of asked) { const said = unreached(x.reach, x.live, savedSays.get(key(x)) || null); if (said.length) x.read.unreached = said; }
+    for (const x of asked) { const { faults, notes } = unreached(x.reach, x.live, savedSays.get(key(x)) || null); if (faults.length) x.read.unreached = faults; if (notes.length) x.read.notes = [...(x.read.notes || []), ...notes]; }
   };
   /** Where the live page keeps several designs in one place and our code reads the hour: ours once at every hour of a day (day-designs.mjs), at the widest width up to 1440. A line, no fault. */
   const days = new Map(); const allDay = async (slug, build, seen, got) => {

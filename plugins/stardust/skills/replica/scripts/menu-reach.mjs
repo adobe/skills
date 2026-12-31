@@ -10,7 +10,7 @@
 import { savedSheets } from './page-file.mjs';
 
 /**
- * Runs IN THE PAGE: → [{ text, href?, where, at: [middle, 25 %, 75 % of it: reached?], over?, behind?, box }] of each visible link and button of header, menu and footer; `every` = of the
+ * Runs IN THE PAGE: → [{ text, href?, where, at: [middle, 25 %, 75 % of it: reached?], over?, off?, behind?, box }] of each visible link and button of header, menu and footer; `every` = of the
  * whole page, `here` = only what is in the window now. It scrolls to the others and is back before anything of it is painted.
  */
 export function reachInPage({ every = false, here = false } = {}) {
@@ -35,7 +35,7 @@ export function reachInPage({ every = false, here = false } = {}) {
     let b = shown(e); if (!b || (here && !inside(b))) continue; if (!inside(b)) { window.scrollTo({ top: window.scrollY + b.y - H / 2, left: x0, behavior: 'instant' }); b = shown(e); if (!inside(b)) { back(); continue; } } // eslint-disable-line no-continue
     let over = null; const at = [0.5, 0.25, 0.75].map((k) => { const hit = top(e, b.l + b.w * k, b.y); const link = hit && e.href && hit.closest('a[href]'); if (hit && (upTo(hit, (n) => n === e) || (link && link.href === e.href))) return true; over ||= hit; return false; });
     const under = over && upTo(e, (n) => n !== over && over.contains(n) && Number(getComputedStyle(n).zIndex) < 0); // what puts it behind the box that it stands in
-    out.push({ text: words(e), ...(e.href ? { href: e.href } : {}), where: upTo(e, (n) => n.matches('footer, [role=contentinfo]')) ? 'footer' : 'header', at, ...(over ? { over: name(over) } : {}), ...(under ? { behind: `z-index: ${getComputedStyle(under).zIndex} on ${name(under)}` } : {}), box: [b.l, b.y - b.h / 2 + window.scrollY, b.w, b.h].map(Math.round) }); back();
+    out.push({ text: words(e), ...(e.href ? { href: e.href } : {}), where: upTo(e, (n) => n.matches('footer, [role=contentinfo]')) ? 'footer' : 'header', at, ...(over ? { over: name(over) } : {}), ...(over && getComputedStyle(e).pointerEvents === 'none' ? { off: true } : {}), ...(under ? { behind: `z-index: ${getComputedStyle(under).zIndex} on ${name(under)}` } : {}), box: [b.l, b.y - b.h / 2 + window.scrollY, b.w, b.h].map(Math.round) }); back();
   }
   return out;
 }
@@ -72,12 +72,17 @@ export async function savedReach({ newPage, goto }, browser, { html, url, width,
 /** What of ours is to be asked on the saved page: covered at rest, and shown on the live page. Pure. */
 export const toAsk = (reach, live) => (reach ? reach.rest.map((x) => ({ x, twin: liveTwin(x, live.items, live.url) })).filter(({ twin }) => twin) : []);
 /**
- * → the reasons of one width, one for each thing that lies over them. `there` = savedReach, null = the page could not be laid out. An entry that no place of ours reaches fails also where the
- * saved page says nothing: the live page shows it. One screen down only what the live page's own bar shows there too (its `follows`). Pure.
+ * → { faults, notes } of one width, one for each thing that lies over them. `there` = savedReach, null = the page could not be laid out. An entry that no place of ours reaches fails also where
+ * the saved page says nothing: the live page shows it. Not one that our own style switches off (`off`: pointer-events: none, as for a title that opens a list on a phone only): there it is a
+ * note. One screen down only what the live page's own bar shows there too (its `follows`). Pure.
  */
 export function unreached(reach, live, there) {
-  if (!reach) return []; const bad = toAsk(reach, live).filter(({ x, twin }) => { const says = there && liveSays(twin, there, live.url); return says == null ? !reached(x) : says >= 2; }).map(({ x }) => ({ ...x, when: '' }));
-  const bars = (live.follows || []).filter((f) => f.top <= 20 && f.w >= 0.9 * live.width).map((f) => ` ${String(f.text || '').replace(/\s+/g, ' ').trim().toLowerCase()} `); bad.push(...reach.down.filter((x) => x.text && !reached(x) && bars.some((b) => b.includes(` ${squash(x.text)} `))).map((x) => ({ ...x, when: ' once the page is scrolled one screen down' })));
-  const by = new Map(); for (const x of bad) { const k = `${x.where}|${x.over || ''}|${x.behind || ''}|${x.when}`; by.set(k, [...(by.get(k) || []), x]); }
-  return [...by.values()].map((l) => { const [{ where, over, behind, when }] = l; const names = l.slice(0, 6).map((x) => `"${x.text || x.href || 'a button'}"`).join(', '); return `the mouse does not reach ${names}${l.length > 6 ? ` and ${l.length - 6} more` : ''} in the ${where}${when}: ${over || 'nothing that takes a click'} lies over ${l.length > 1 ? 'them' : 'it'}${behind ? ` (${behind} puts ${l.length > 1 ? 'them' : 'it'} behind it, also where the position is static inside a flex or grid box)` : ''}. A click there never gets to ${l.length > 1 ? 'them' : 'it'}, on the live page it does`; });
+  if (!reach) return { faults: [], notes: [] }; const bad = []; const open = []; const none = (x) => !reached(x);
+  for (const { x, twin } of toAsk(reach, live)) { const says = there && liveSays(twin, there, live.url); if (says == null ? none(x) : says >= 2) (says == null && x.off ? open : bad).push({ ...x, when: '', known: says != null }); }
+  const bars = (live.follows || []).filter((f) => f.top <= 20 && f.w >= 0.9 * live.width).map((f) => ` ${String(f.text || '').replace(/\s+/g, ' ').trim().toLowerCase()} `);
+  for (const x of reach.down) if (x.text && none(x) && bars.some((b) => b.includes(` ${squash(x.text)} `))) (x.off ? open : bad).push({ ...x, when: ' once the page is scrolled one screen down' });
+  const kinds = (l) => { const by = new Map(); for (const x of l) { const k = `${x.where}|${x.off || x.over || ''}|${x.behind || ''}|${x.when}|${!!x.known}`; by.set(k, [...(by.get(k) || []), x]); } return [...by.values()]; };
+  const names = (l) => `${l.slice(0, 6).map((x) => `"${x.text || x.href || 'a button'}"`).join(', ')}${l.length > 6 ? ` and ${l.length - 6} more` : ''} in the ${l[0].where}${l[0].when}`;
+  const faults = kinds(bad).map((l) => { const [{ off, over, behind, known }] = l; const them = l.length > 1 ? 'them' : 'it'; return `the mouse does not reach ${names(l)}: ${off ? `pointer-events: none switches ${them} off` : `${over || 'nothing that takes a click'} lies over ${them}${behind ? ` (${behind} puts ${them} behind it, also where the position is static inside a flex or grid box)` : ''}`}. A click there never gets to ${them}, ${known ? 'on the live page it does' : `and the live page shows ${them} there`}`; });
+  return { faults, notes: kinds(open).map((l) => `${live.width}: ${names(l)}: switched off by pointer-events: none, and nothing here says whether the live page answers a click there: look at it once`) };
 }
