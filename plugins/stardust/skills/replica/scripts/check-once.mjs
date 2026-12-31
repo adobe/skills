@@ -1858,7 +1858,7 @@ async function checkNow(o) {
       const line = homeTold({ slug, widths: f.widths, more: at('more'), moved: at('moved'), again: !!f.again, early: !!f.early || !!f.late }); if (!line) return;
       told = true; put(Object.fromEntries(wait.filter((k) => heard.get(k) !== 'moved').map((k) => [k, { ...f.widths[k], said: true }]))); console.log(line); log(o, 'told', { slug, more: at('more') });
     };
-    try { await Promise.all(wait.map((w) => lookLane(async () => { if (over()) return; const file = readJson(pageFile(slug)) || { widths: {} }; if (!mayHelp(referenceOf(o, slug, w), file.widths[w], roundsOf(file))) { moved.push(w); hear(w, 'moved'); return; } const changed = await look({ ...o, slug, width: w, visit: file.widths[w]?.tried !== 'kept' && (needsLook(referenceOf(o, slug, w), file.widths[w]) || oneMore(referenceOf(o, slug, w), roundsOf(file))), ...(home ? { over, agreed: () => hear(w, 'more') } : {}) }); looked.push(changed); if (changed) moved.push(w); hear(w, changed ? 'moved' : 'same'); }))); } finally {
+    try { await Promise.all(wait.map((w) => lookLane(async () => { if (over()) return; const file = readJson(pageFile(slug)) || { widths: {} }; if (!mayHelp(referenceOf(o, slug, w), file.widths[w], roundsOf(file))) { moved.push(w); hear(w, 'moved'); return; } const changed = await look({ ...o, slug, width: w, visit: file.widths[w]?.tried !== 'kept' && (needsLook(referenceOf(o, slug, w), file.widths[w]) || oneMore(referenceOf(o, slug, w), roundsOf(file))), ...(home ? { over, agreed: () => hear(w, 'more') } : {}) }); if (changed !== null) looked.push(changed); if (changed) moved.push(w); hear(w, changed ? 'moved' : 'same'); }))); } finally {
       if (over()) { const { looks, ...f } = file(); writeJson(pageFile(slug), { ...f, widths: Object.fromEntries(Object.entries(f.widths).map(([w, r]) => [w, moved.includes(Number(w)) ? uncounted(r) : counted(r)])) }); } release();
     }
     if (over()) { pages.push(pageRow({ ...file(), pending: String(wait[0]), why: 'not judged here: a newer check of it has begun, that one says how it is' })); console.log(`[${pages.length}/${chosen.size}] ${slug}: a newer check of it has begun, that one says how it is`); log(o, 'looks ended', { slug }); return; }
@@ -2142,11 +2142,13 @@ function holdLooks(out) {
   return () => { holds -= 1; if (!holds) { clearInterval(beat); rmSync(lockOf(out), { force: true }); } };
 }
 /** One second look. → has the live page changed? */
-async function look(o) { try { return await recheck(o) === 0; } catch (e) { console.log(`recheck ${e.message}`); return false; } }
+async function look(o) { try { return await recheck(o) === 0; } catch (e) { if (!e.message) return null; console.log(`recheck ${e.message}`); return false; } } // null: not asked for
+/** Pages for which the live server gave another site's page when they were looked at again: no width of them is asked for once more in this check. slug → that site's host */
+const elsewhere = new Map();
 async function secondLooks(o) {
-  const due = looksDue(o); if (!due.length) return 0; const release = holdLooks(outDir(o)); let changed = 0;
-  try { await pool(due, Math.min(LIVE_LOADS, o.browsers), async (d) => { if (await look({ ...o, ...d })) changed += 1; }); } finally { release(); }
-  console.log(`recheck: ${due.length} page × width looked at again, the live page had changed on ${changed}`);
+  const due = looksDue(o); if (!due.length) return 0; const release = holdLooks(outDir(o)); let changed = 0; let asked = 0;
+  try { await pool(due, Math.min(LIVE_LOADS, o.browsers), async (d) => { const x = await look({ ...o, ...d }); if (x !== null) asked += 1; if (x) changed += 1; }); } finally { release(); }
+  console.log(`recheck: ${asked} page × width looked at again, the live page had changed on ${changed}`);
   return due.length;
 }
 
@@ -2196,13 +2198,19 @@ async function recheck(o) {
   // at the hour of the frozen picture: whether the page has changed is asked, and the hour is no change. A page that does not come up properly with an
   // older clock is looked at with the time of now, and that is said
   let clock = clockArg(base.clock); const honest = (why) => { clock = null; logStep(o, 'older clock', { slug: o.slug, width: w, why }); console.log(`${o.slug} ${w}: with the clock of the frozen picture (${base.clock.at}) the live page ${why}: looked at again with the time of now`); };
-  const own = await ownPage(); const capture = async (into, extra = [], over = null) => { // → false when `over` ended it, in the queue or while it loads
-    rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true }); const used = clock;
-    let place = false; const load = () => { place = true; return over && over() ? { code: 1 } : run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...(used ? ['--clock', used] : []), ...extra], { over }); };
-    const c = await browseLive(o, { step: 'second look', slug: o.slug, width: w }, load, over && (() => !place && over())); if (over && over()) return false;
+  const own = await ownPage(); const hostIn = (d) => { const s = frozenSays(own, d); return (s && own.otherHost(s, base.url)) || null; }; const before = hostIn(dir); const what = { step: 'second look', slug: o.slug, width: w };
+  const capture = async (into, extra = [], over = null) => { // → false when `over` ended it, in the queue or while it loads
+    if (elsewhere.has(o.slug)) { drop(); throw new Error(''); } // said already, once for the page
+    rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true }); const used = clock; let is = null; const line = { ...what };
+    let place = false; const load = async () => {
+      place = true; if ((over && over()) || elsewhere.has(o.slug)) { line.failed = 'not needed any more'; return { code: 1 }; } const got = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...(used ? ['--clock', used] : []), ...extra], { over }); // why a look gave nothing goes into the log, with the title of what came
+      const host = hostIn(into); if (host && host !== before) is = host; const { title } = frozenSays(own, into) || {}; if (is) line.other = is; else if (got.code !== 0) line.failed = (last(got.err) || last(got.out) || 'ended').slice(0, 300); if ((is || got.code !== 0) && title) line.title = title.slice(0, 120); return got;
+    };
+    const c = await browseLive(o, line, load, over && (() => !place && over())); if (over && over()) return false;
+    if (is) { const first = !elsewhere.has(o.slug); elsewhere.set(o.slug, is); drop(); throw new Error(first ? `${o.slug}: the live server answers ${base.url} with a page of ${is}: this says nothing about ours. Not looked at again in this check; the page stays failed` : ''); }
+    if (c.code !== 0 && elsewhere.has(o.slug)) { drop(); throw new Error(''); }
     const why = used && (c.code !== 0 ? 'could not be captured' : poorer(dir, into)); if (why) { honest(why); return capture(into, extra, over); }
     if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
-    const [is, before] = [into, dir].map((d) => { const s = frozenSays(own, d); return s && own.otherHost(s, base.url); }); if (is && is !== before) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: the server answered with a page of ${is}`); }
     return true;
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
