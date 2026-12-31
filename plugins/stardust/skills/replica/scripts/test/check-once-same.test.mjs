@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { familyOf } from '../run-capped.mjs';
 
 process.env.STARDUST_DIRECT = '1'; // own-job.mjs
 
@@ -80,7 +81,7 @@ try {
   await check('a check that is stopped keeps every page it judged; the others pass nowhere until the same command did the rest', async () => {
     put('styles/styles.css', `${CSS}section{border-top:0 solid red}.plain,.quote,.worse{letter-spacing:0.001px}\n`); let out = '';
     const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', '--eds-host', page.host, '--no-detail', '--widths', '768', '--max-browsers', '1', ...two], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } });
-    const over = new Promise((ok) => { c.on('close', ok); }); c.stdout.on('data', (d) => { out += d; if (/\[1\/2\]/.test(out)) c.kill('SIGTERM'); }); assert.equal(await over, 143, out); assert.match(out, /stopped with 1 of 2 page\(s\) judged/);
+    const over = new Promise((ok) => { c.on('close', ok); }); let family = []; c.stdout.on('data', (d) => { out += d; if (!family.length && /\[1\/2\]/.test(out)) { family = familyOf(c.pid); c.kill('SIGTERM'); } }); assert.equal(await over, 143, out); assert.ok(family.length > 1, 'a browser was at work'); const lives = () => family.filter((p) => { try { process.kill(p, 0); return true; } catch { return false; } }); for (let i = 0; i < 20 && lives().length; i += 1) await new Promise((ok) => { setTimeout(ok, 50); }); assert.deepEqual(lives(), [], 'nothing it started goes on'); assert.match(out, /stopped with 1 of 2 page\(s\) judged/);
     const s = JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')); const [first] = out.match(/(?<=\[1\/2\] )\w+/); assert.equal(s.rows.find((x) => x.slug === first).pass, true); assert.match(s.rows.find((x) => x.slug !== first && x.slug !== 'worse').reasons.join(), /not judged yet/);
     const done = at(first); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.deepEqual(at(first), done, 'the judged one is not photographed again'); assert.match(r.out, /\(1 page loads, 1 reused\)/, r.out); assert.deepEqual(readdirSync(join(cwd, 'stardust/.work/browsers')).filter((f) => /^(place|wait)/.test(f)), []);
   });

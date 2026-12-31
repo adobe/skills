@@ -24,6 +24,7 @@ import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSyn
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
+import { endAll, familyOf } from './run-capped.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
 import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, menuOf, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, MORE_LOADS, apartOf, barredOf, heldOf, joinRecord, missingOf, recordActions, useOwed } from './actions-use.mjs';
@@ -2340,8 +2341,9 @@ async function main() {
   const pagesHere = o.only ? o.only.length : ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length;
   if (OWN_JOB && (o.cmd === 'freeze' || (o.cmd === 'check' && pagesHere > 1) || (o.cmd === 'recheck' && !o.slug))) { const j = await import(OWN_JOB.href); if (j.notHere(o.cmd)) return j.NOT_STARTED_EXIT; }
   if (o.cmd !== 'detail') await ownPage(); // asked for now, not in the middle of the work
-  const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };
-  process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
+  // all it started ends with it, by its number: a script that only hears SIGTERM opens its next browser, and one whose script is gone works on without end (seen: 21 hours)
+  const stop = (signal) => { endAll(familyOf(process.pid)); for (const c of children) c.kill('SIGKILL'); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit({ SIGINT: 130, SIGHUP: 129 }[signal] || 143); };
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => stop(s)); machineLog((line) => log(o, 'machine', line));
   log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null, stuck: (await import(pathToFileURL(join(HERE, 'reference.mjs')).href)).DEFAULTS.stuck }); // stuck: the seconds a capture may stand still
   if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
   try { const c = await { check, freeze, recheck, detail }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
