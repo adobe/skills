@@ -32,6 +32,7 @@ import { watchScript, withAnswers } from './actions-in-page.mjs';
 import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from './capture-clock.mjs';
 import { brokenNotes } from './capture-broken.mjs';
 import { MOVE_WIDTHS, emptyItems, moveNotes, moveProblems } from './capture-moves.mjs';
+import { homePath } from './open-work.mjs';
 import { answersNow, judged as judgedUnseen, stateOf, stillAnswered } from './not-seen.mjs';
 import { judgeOurs, openToWatch, placesOf, seenFile, stillItems, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
 import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs';
@@ -1375,7 +1376,7 @@ export function judgeOrder(rows) {
   const fixed = old('fixed'); const never = old('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
   return [...old('known'), ...of('start'), ...of('opens'), ...of('home'), ...turns, ...old('late'), ...old('routine')].map((x) => x.slug);
 }
-const homeOf = (state) => pathOf(((state || {}).site || {}).originUrl) || '/';
+const homeOf = (state) => homePath(state, pathOf);
 const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/'; } catch { return null; } };
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }

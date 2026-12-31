@@ -186,7 +186,7 @@ the part you need.
 
 - `stardust/state.json`, written right after the capture and kept true: `{ "flow": "replica", "handsOff": true, "site":
   { "originUrl" }, "pages": [{ "slug", "url", "title", "type", "status": "extracted" }] }`. `slug` is the capture's file
-  name, the same in every command; pages built the same way share a `type`. The scripts read it.
+  name, the same in every command; pages built the same way share a `type`, the home page's is `home`. The scripts read it.
 - `stardust/status.jsonl`, through `stardust/ledger.mjs <skill> <phase> start|end --detail "…"`: a `start` before the
   work and an `end` after it, for `extract per-page-extraction`, `replica recreate` (the first page of each type),
   `rollout C-deliver` (all pages), `rollout D2-dynamic`, `rollout E-full-site`, `rollout I-dashboard`, then `replica

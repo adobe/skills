@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openLine, openTypes } from '../open-work.mjs';
+import { homePath, openLine, openTypes } from '../open-work.mjs';
 
 const RUN = join(dirname(fileURLToPath(import.meta.url)), '..', 'run-bg.mjs'); const cwd = mkdtempSync(join(tmpdir(), 'open-work-')); const G = 'stardust/replica/gates';
 const put = (f, t = '{}') => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), typeof t === 'string' ? t : JSON.stringify(t)); };
@@ -23,6 +23,11 @@ check('which types are open: home alone until its first check, then the type wit
   assert.deepEqual(at([]), []); assert.deepEqual(at(['index', 'a1', 'b2']), ['index']); assert.deepEqual(at(['index', 'a1'], ['index']), [], 'nothing of the others before its first check'); assert.deepEqual(at(['a1', 'b2']), ['b2', 'a1'], 'home comes late: the others');
   assert.deepEqual(at(['index', 'a1', 'b2'], ['index'], ['index']), ['b2', 'a1']); assert.deepEqual(at(['index', 'a1', 'b1'], ['index', 'b2'], ['index', 'a1']), []);
   assert.equal(openLine([]), ''); assert.match(openLine([{ type: 'offer', pages: 2, first: 'b2' }, { type: 'article', pages: 1, first: 'a1' }]), /^NEXT: do not wait\. The page type offer \(2 pages, the first is b2\) [^\n]*--only b2\. So can 1 more type\(s\): a1\. Wait only if a helper of yours is on all of them$/);
+});
+check('the home page: the one at the site\'s own address; where a site sends its visitors on to /gb, the one page of type home; a list without one has none', () => {
+  const of = (originUrl, ...l) => homePath({ site: { originUrl }, pages: l }); const gb = page('gb', 'home', '/gb'); const about = page('about', 'text');
+  assert.equal(of('https://example.com', gb, about), '/gb'); assert.equal(of('https://example.com/gb', gb, about), '/gb'); assert.equal(of('https://example.com/', page('index', 'landing', '/'), gb), '/', 'its address goes first'); assert.equal(of('https://example.com', about), '/');
+  assert.equal(of('https://example.com', gb, page('fr', 'home', '/fr')), '/', 'two of them: nobody knows'); assert.equal(of('https://example.com', { ...gb, duplicateOf: 'x' }, about), '/'); assert.equal(homePath(null), '/');
 });
 put('stardust/state.json', { site: { originUrl: 'https://example.com/' }, pages }); put(`${G}/check/log.jsonl`, ''); put('stardust/scripts/replica/check-once.mjs', 'setTimeout(() => {}, 60000);\n'); put('other.mjs', 'setTimeout(() => {}, 60000);\n'); held('index', 'a1', 'b1', 'b2');
 const waits = () => readFileSync(join(cwd, `${G}/check/log.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));

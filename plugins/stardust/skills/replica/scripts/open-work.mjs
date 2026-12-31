@@ -12,6 +12,15 @@ const GATES = 'stardust/replica/gates'; const TOLD = 'open.told';
 const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '').replace(/\.(html?|php|aspx?)$/i, '') || '/'; } catch { return null; } };
 
+/**
+ * The path of the home page, from state.json: the page that has the site's own address; else the one page of type `home`, for a site that sends its visitors
+ * from / to /en or /gb has no page at /. Without either the site's own path, which is then no page of the list. Pure.
+ */
+export function homePath(state, path = pathOf) {
+  const own = path(((state || {}).site || {}).originUrl) || '/'; const pages = ((state || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf);
+  if (pages.some((p) => path(p.url) === own)) return own; const typed = pages.filter((p) => /^home(-?page)?$/i.test(p.type || ''));
+  return typed.length === 1 ? path(typed[0].url) : own;
+}
 /** rows = state.json's pages; captured, published = (row) => bool; seen = (row) => a check has judged it; home = its path. → [{ type, pages, first }], the home page alone while it is open or was never judged. Pure. */
 export function openTypes(rows, { captured, published, seen, home = '/' }) {
   const pages = (rows || []).filter((p) => p && p.slug && p.url && !p.duplicateOf); const by = new Map(); for (const p of pages) by.set(p.type || p.slug, [...(by.get(p.type || p.slug) || []), p]);
@@ -25,7 +34,7 @@ export function openWork(cwd = '.') {
   let widths; try { widths = readdirSync(at(GATES)).filter((d) => /^all-\d+$/.test(d)); } catch { return []; }
   const captured = (p) => !(p.slug in held) && widths.some((w) => existsSync(at(GATES, w, p.slug, 'baseline.json'))); const seen = (p) => existsSync(at(GATES, 'check/pages', `${p.slug}.json`));
   const sent = read(at('content/.deploy-ledger.json')) || {}; const published = (p) => { const path = pathOf(p.url); return path === null || [path === '/' ? '/index' : path, `${path}/index`].some((k) => /^(live|previewed)$/.test((sent[k] || {}).status)); };
-  return openTypes(state.pages, { captured, published, seen, home: pathOf((state.site || {}).originUrl) || '/' });
+  return openTypes(state.pages, { captured, published, seen, home: homePath(state) });
 }
 /** The last line of a wait while there is such work. Pure. */
 export function openLine(open) {
