@@ -1072,10 +1072,10 @@ async function dismissAndLog(page, url, opts, settled = false) {
   // --still: a timed pop-up of our own page is a timer it announced; one that was closed on the live page and is not there yet is waited for, once, after the settle
   const left = opts.notes && opts.notes.filter((n) => !(opts.closed || []).includes(n));
   // at the bottom of the page a header that leaves on the way down has hidden its note: it is looked for at the top, where the picture shows it
-  const y = settled && left && left.length ? await page.evaluate(() => { const at = window.scrollY; window.scrollTo(0, 0); return at; }) : 0; if (y) { await frames(page); await page.waitForTimeout(150); }
+  const y = settled && left && left.length ? await page.evaluate(() => { const at = window.scrollY; window.scrollTo({ top: 0, behavior: 'instant' }); return at; }) : 0; if (y) { await frames(page); await page.waitForTimeout(150); }
   const d = await dismissOverlays(page, { ...(opts.rest ? { settleMs: 0 } : {}), extra, notes: left, lateWindowMs: left ? (settled && left.length ? liveSession.NOTE_MS : 0) : livePage(url, opts) && !opts.still && !opts.whenStill ? SWEEP_MS : 0 });
   if (opts.rest && d.consent) await opts.rest(); // --still: what the answer sets off, until the page is still, and at most as long as on a live page
-  if (y) { await page.evaluate((at) => window.scrollTo(0, at), y); await frames(page); }
+  if (y) { await page.evaluate((at) => window.scrollTo({ top: at, behavior: 'instant' }), y); await frames(page); }
   opts.closed = [...new Set([...(opts.closed || []), ...d.notes])]; opts.unclosed = d.stuck; for (const n of d.stuck) console.error(`stitch-shot: the note "${n.slice(0, 60)}" stays open, its control to close it did nothing`);
   opts.came = [...(opts.came || []), ...cameWhen(d, opts.loadedAt, opts.looked)]; opts.looked = d.looks;
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
@@ -1302,7 +1302,7 @@ async function takeSnapshot(page, url, opts, { html, status, tier, alive }) {
     flags: { consent: opts.consent, dismiss: opts.dismiss.length ? opts.dismiss.join(',') : null, noDismiss: opts.noDismiss, locale: opts.locale, holdTimers: opts.holdTimers },
     spec: opts.snapshotSpec || specFor({}),
     measureChrome: (p, regions, said) => measureChrome(p, regions, true, said), chromeProbe: PROBE_VERSION,
-    beforeMeasure: async (p) => { await p.evaluate(() => window.scrollTo(0, 0)); await p.evaluate(layerPassScript(0)); },
+    beforeMeasure: async (p) => { await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })); await p.evaluate(layerPassScript(0)); },
   });
   mkdirSync(dirname(opts.snapshot), { recursive: true });
   writeSnapshot(opts.snapshot, snap);
@@ -1462,7 +1462,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // capture-broken.mjs: a picture that is broken on the live page, seen in one more load; and what stands still on ours, before it is said to
     const again = async (list) => {
       const other = await newLiveContext(browser, asVisitor); if (opts.build) await other.addInitScript({ content: `${liveSession.uncountedScript(url)}${set}` }); const p = await other.newPage(); const got = await pictureAnswers(p); await gotoLive(p, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, expectUrl, source: !opts.build });
-      await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo(0, v); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
+      await p.waitForTimeout(opts.wait); for (let to = 0; to <= await p.evaluate((v) => { window.scrollTo({ top: v, behavior: 'instant' }); return document.body.scrollHeight; }, to); to += 300) { await p.waitForTimeout(100); alive(); }
       for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
       return { page: p, answers: got, close: () => other.close() };
     };
@@ -1473,7 +1473,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
       // forced rendition requests 403 and produce broken-image icons — worse
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
-      const scrollTo = (to) => page.evaluate((y) => { window.scrollTo(0, y); return document.body.scrollHeight; }, to);
+      // instant: on a page with `scroll-behavior: smooth` each step only starts a glide, which falls behind and then passes several windows within a check
+      // of the page's own photo loader: what lies there is never asked for
+      const scrollTo = (to) => page.evaluate((y) => { window.scrollTo({ top: y, behavior: 'instant' }); return document.body.scrollHeight; }, to);
       // the same steps on both sides: what changes each time it comes into view has then changed equally often, and larger steps can pass a part without it
       // being in view far enough. --still waits for two frames a step only: every part is drawn on screen once, and what that starts is waited for below
       // --when-still: a pop-up that comes up during the scroll may stop it, so the part since the last place with nothing in front is passed again
@@ -1503,7 +1505,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       }
       // up again before the freeze, and the page is given the time to notice: under the freeze nothing answers the mouse, so a menu that asks what lies
       // under it (elementsFromPoint) finds nothing there and would keep the colour it had over the footer
-      await page.evaluate(() => window.scrollTo(0, 0)); await frames(page); await page.waitForTimeout(150); if ((opts.moving || moves || []).length) await pause(150, { quiet: 100 });
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })); await frames(page); await page.waitForTimeout(150); if ((opts.moving || moves || []).length) await pause(150, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
@@ -1577,7 +1579,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       await pause(500, { quiet: 100 }); await lock.release();
     }
     const embeds = await coverEmbeds(page);
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const films = await coverFilms(page, bytes);
     await frames(page); await pause(800, { quiet: 100 });
 
@@ -1629,13 +1631,13 @@ async function main(turns = null) { // turns = what the first load of a live pag
     let prevActualY = null;
     while (y < totalH) {
       if (opts.lessMotion && !inRows(opts.lessMotion, chunkTarget(y, totalH, opts.vh), opts.vh)) { y += opts.vh; continue; }
-      await page.evaluate((ty) => window.scrollTo(0, ty), chunkTarget(y, totalH, opts.vh));
+      await page.evaluate((ty) => window.scrollTo({ top: ty, behavior: 'instant' }), chunkTarget(y, totalH, opts.vh));
       if (net) await frames(page); if (net) await pause(450, { quiet: 80 }); else await loadedStep(page, requests, { min: 150, max: 450 });
       // some pages move the reader on by a pixel when their bar takes hold (a filter bar at `top: -1px`): the rows before were in no window. The bar
       // holds now, so the same place is asked for again, the last time by as much less as it was moved
       for (let n = 0; chunks.length && n < 3; n += 1) {
         const over = (await page.evaluate(() => window.scrollY)) - y; if (over < 1) break;
-        await page.evaluate((ty) => window.scrollTo(0, ty), n < 2 ? y : y - over); await frames(page); await pause(150, { quiet: 50 });
+        await page.evaluate((ty) => window.scrollTo({ top: ty, behavior: 'instant' }), n < 2 ? y : y - over); await frames(page); await pause(150, { quiet: 50 });
       }
       // wait for in-viewport images to complete (max 3s per chunk)
       await page.evaluate(async () => {
@@ -1717,7 +1719,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
     if (words) {
-      await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo(0, 0)); await page.evaluate(layerPassScript(0));
+      await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })); await page.evaluate(layerPassScript(0));
       const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); read.above = await reader.overBeside(page); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }

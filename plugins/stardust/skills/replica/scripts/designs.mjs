@@ -132,7 +132,7 @@ export async function watchOurPlaces(page, places, judge, { ms } = {}) {
 /** Loads a page and brings it to the state it is watched in: its own timers, every part reached once. */
 export async function openToWatch(page, go, tidy) {
   await go(); await page.waitForTimeout(SETTLE_MS); if (tidy) await tidy(page);
-  await page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 500) { window.scrollTo(0, y); await new Promise((r) => { setTimeout(r, 80); }); } window.scrollTo(0, 0); });
+  await page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 500) { window.scrollTo({ top: y, behavior: 'instant' }); await new Promise((r) => { setTimeout(r, 80); }); } window.scrollTo({ top: 0, behavior: 'instant' }); });
 }
 /** The reasons of one width. places: unsettled()'s of it; watched: watchOurPlaces' answer. Pure. */
 export const stillReasons = (places, watched) => places.map((p) => {

@@ -1104,8 +1104,8 @@ export async function readPage({ newContext, newPage, goto, uncountedScript, kee
     // scroll through once so lazy sections load, then wait until the page stops changing (6 s at most)
     await page.evaluate(async () => {
       const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
-      for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await wait(40); }
-      window.scrollTo(0, 0);
+      for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo({ top: y, behavior: 'instant' }); await wait(40); }
+      window.scrollTo({ top: 0, behavior: 'instant' });
       const sig = () => `${document.documentElement.scrollHeight}:${document.body.innerText.length}:${document.querySelectorAll('[data-block-status="loading"],[data-section-status="loading"]').length}`;
       let prev = sig(); let still = 0;
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
