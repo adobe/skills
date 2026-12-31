@@ -113,13 +113,18 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   with it. Where the first section is a bar, breadcrumbs or a text, it goes on to the one with the picture, with the menu
   beside it, and on a wide screen what comes further down waits for the picture:
   ```js
-  const sections = [...main.querySelectorAll('.section')];
-  const top = Math.max(0, sections.slice(0, 3).findIndex((s) => s.querySelector('picture img')));
+  const sections = () => [...main.querySelectorAll('.section')];
+  const find = () => Math.max(0, sections().slice(0, 3).findIndex((s) => s.querySelector('picture img')));
+  let top = find();
   for (let i = 0; i <= top; i += 1) {
-    await loadSection(sections[i]);
-    if (i < top && sections[i].getBoundingClientRect().bottom >= window.innerHeight) break; // the window is full
-    if (!top) await firstPicture(sections[0]);
-    else if (i === top && window.innerWidth >= 900) await waitForFirstImage(sections[i]);
+    const waiting = sections()[i];
+    await loadSection(waiting);
+    if (!waiting.isConnected) top = find(); // a fragment's sections have taken its place
+    const section = sections()[i];
+    if (!section || section.dataset.sectionStatus !== 'loaded') break; // an empty fragment left nothing there
+    if (i < top && section.getBoundingClientRect().bottom >= window.innerHeight) break; // the window is full
+    if (!top) await firstPicture(section);
+    else if (i === top && window.innerWidth >= 900) await waitForFirstImage(section);
     else if (!i) loadHeader(doc.querySelector('body > header'));
   }
   ```
@@ -144,6 +149,20 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `poster` made from `currentSrc` loads a second copy. Where a block gives the picture another address
   (`createOptimizedPicture`, a `srcset`), do it before the page shows, else it is loaded twice. The check names each of
   these as `REPAIR — first picture`.
+- Nothing moves while a page loads. Two things of the starter code stay, however much of it you write anew:
+  - The header's height at each width stands in `styles/styles.css` (`header { height: … }`), and beside it the rule for pages
+    where it lies over the picture (`position: absolute`, no height). `header.css` comes after the first section: a height
+    that stands only there moves the whole page down.
+  - Each section stays hidden until its turn. A fragment's sections must not take the place of a section that still waits:
+    they show at once, at the top of the page. The starter's own loop puts them into that section, where the room around a
+    section counts twice (90 to 240 px). In place of that loop in `buildAutoBlocks`, the platform's fragment block does both
+    right: it changes the section for the fragment's when its turn has come:
+    ```js
+    main.querySelectorAll(':scope > div > p > a[href*="/fragments/"]').forEach((a) => {
+      if (a.parentElement.textContent.trim() === a.textContent.trim()) a.parentElement.replaceWith(buildBlock('fragment', { elems: [a] }));
+    });
+    ```
+  The check names both as `REPAIR — jumps while it loads`.
 - The social picture is the `Image` row of the page's metadata. The original names one (`og.image` in the captured page):
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
