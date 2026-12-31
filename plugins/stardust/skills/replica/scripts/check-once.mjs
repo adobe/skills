@@ -1508,14 +1508,14 @@ async function checkNow(o) {
   };
   /** Where our code asks for today: ours a day and three weeks after its picture, at the widest width up to 1440 (day-later.mjs). A list is said once in a check, or for each page that shows it. */
   const daysAsked = new Map(); const listsSaid = new Set(); const daysOn = async (slug, build, seen, got) => {
-    if (o.stage === 'prototype') return; const w = o.widths.filter((x) => x <= 1440).sort((a, b) => b - a)[0]; const { read, reused } = seen[w] || {}; if (!read || read.error || reused) return; const put = (r) => { if (r.lapsed.length) read.lapsed = r.lapsed; if (r.lines.length) read.later = r.lines; if (r.notes.length) read.notes = [...(read.notes || []), ...r.notes]; };
+    if (o.stage === 'prototype') return; const w = o.widths.filter((x) => x <= 1440).sort((a, b) => b - a)[0]; const { read, reused } = seen[w] || {}; if (!read || read.error || reused) return; const put = (r) => { if (r.lapsed.length) read.lapsed = r.lapsed; if (r.ends.length) { const { unseen, problems } = judgedUnseen(r.ends, { slug, width: w, answers: answersNow(), now: stateOf({ doc: docPath(chosen.get(slug)), live: (referenceOf(o, slug, w)?.base || {}).capturedAt }) }); read.unseen = [...(read.unseen || []), ...unseen]; read.content = [...(read.content || []), ...problems]; read.unseenAt ||= { doc: docPath(chosen.get(slug)), dir: liveSide(o, slug, w).dir }; } if (r.lines.length) read.later = r.lines; if (r.notes.length) read.notes = [...(read.notes || []), ...r.notes]; };
     if (daysAsked.has(slug)) { put(daysAsked.get(slug)); return; } if (!readsToday([...((got[w] || {}).code || [])].filter((f) => existsSync(f)).map((file) => ({ file, text: readFileSync(file, 'utf8') }))).length) return; const { base } = referenceOf(o, slug, w) || {};
     await browse(o, { step: 'later days', slug, width: w }, async () => {
       const b = await front.openBrowser({ mode: 'chrome' }); let r;
       try {
         const { newPage, goto } = front; const open = async (clock, watch) => { const page = await newPage(b, { viewport: { width: w, height: 900 }, locale: languageOf(o, slug, w), ...clockZone(clock) }); try { await front.uncounted(page.context(), build); await page.context().addInitScript({ content: clockScript(clock, build) }); watch(page); const a = await goto(page, build, { waitUntil: 'load', timeout: 30000 }); if (a && a.status() >= 400) throw new Error(`our page answered ${a.status()}`); return page; } catch (e) { await page.context().close().catch(() => {}); throw e; } };
-        const x = await lookLater(open, (base || {}).clock, () => tellChecks()); r = { lapsed: x.faults, lines: [...x.repairs, ...x.lists.filter((l) => l.shown || !listsSaid.has(l.file)).map((l) => l.line)], notes: x.unasked || [] }; for (const l of x.lists) listsSaid.add(l.file);
-      } catch (e) { r = { lapsed: [], lines: [], notes: [`ours was not asked for a later day: ${last(e.message.split('\n')[0])}`] }; } finally { await b.close().catch(() => {}); }
+        const x = await lookLater(open, (base || {}).clock, () => tellChecks()); r = { lapsed: x.faults, ends: x.ends, lines: [...x.repairs, ...x.lists.filter((l) => l.shown || !listsSaid.has(l.file)).map((l) => l.line)], notes: x.unasked || [] }; for (const l of x.lists) listsSaid.add(l.file);
+      } catch (e) { r = { lapsed: [], ends: [], lines: [], notes: [`ours was not asked for a later day: ${last(e.message.split('\n')[0])}`] }; } finally { await b.close().catch(() => {}); }
       daysAsked.set(slug, r); put(r);
     });
   };

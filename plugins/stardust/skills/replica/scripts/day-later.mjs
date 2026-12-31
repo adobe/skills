@@ -5,7 +5,7 @@
  * Ours is compared at the moment of the picture (capture-clock.mjs), so an answer that was stored for that day ("open today") looks right for ever. Where our code asks for today, our page is
  * opened at that moment, a day later and three weeks later, at one width. The question: has a card that is still there lost a text, and no other text come in it? A card is the largest part of a
  * block with one heading (without a heading: one link text). An event that is over takes its card with it, and a date that moves on puts another text in the same place: neither is named.
- * A block with two cards or more of which none is left counts too. A day later it is a fault, looked at a second time first; three weeks later a line that fails nothing. A list our page loads
+ * A block with two cards or more of which none is left counts too. A day later it is a fault, looked at a second time first, unless not-seen.mjs says where the live page's own rule ends that text; three weeks later a line that fails nothing. A list our page loads
  * with one column that holds the day of the picture and no other is named as well: what such a list says is shown on every day, or on no other. No live load, no picture.
  * Not seen: what stands only behind a press or in a shadow root, and a text without a heading or link in its part of the block. A library for check-once.mjs. No CLI.
  */
@@ -61,6 +61,13 @@ export function lostLine(lost, clock, after) {
   const by = new Map(); for (const x of alone(lost)) by.set(x.block, [...(by.get(x.block) || []), x]);
   return [...by].map(([block, l]) => { const empty = l.find((x) => x.name === null); const say = empty ? `none of the ${empty.cards} cards of "${block}" is left` : `${l.length === 1 ? 'a card' : `${l.length} cards`} of "${block}" still there ${l.length === 1 ? 'has' : 'have'} lost a text, and nothing has come for it: ${l.slice(0, NAMED).map((x) => `"${x.name.slice(0, 60)}" has lost "${x.texts.join('", "').slice(0, 80)}"`).join(', ')}${l.length > NAMED ? ` and ${l.length - NAMED} more` : ''}`; return `ours on ${dayText(clock)}, ${after}: ${say}. ${CURE}`; });
 }
+/** What is lost, in two: said by a list that knows the day of the picture only (nothing answers for that), and the rest, which may end by itself on the live page too. Pure. */
+export function byStore(lost, lists) { const said = new Set(lists.flatMap((l) => l.says.flat())); const is = (x) => (x.name === null ? lists.length > 0 : x.texts.some((t) => said.has(t))); return [lost.filter(is), lost.filter((x) => !is(x))]; }
+/** One thing to answer for each text of a block, on however many cards. Pure. */
+export function endItems(lost, clock) {
+  const by = new Map(); for (const x of lost) { const name = `${x.name === null ? 'every card' : x.texts.join(' / ').slice(0, 80)} in ${x.block}`.replace(/['"`]/g, '’').replace(/\|/g, '/'); by.set(name, [...(by.get(name) || []), x]); }
+  return [...by].map(([name, l]) => ({ kind: 'ends', name, text: `${lostLine(l, clock, 'a day after the picture')[0]}. Only where the live page drops it by itself too (a last day), read there which rule or date ends it` }));
+}
 /** The lines for the lists. later = cardTexts of the last day. Pure. */
 export const listLines = (lists, first, later) => lists.map((l) => {
   // the state goes, the town stays: then nothing of it is said for ever
@@ -82,15 +89,15 @@ async function look(open, clock, alive) {
     await cut(Promise.all(reads)); return { cards: got.cards, of: got.of, lists: [...lists].map(([file, json]) => ({ file, json })), failed: [...failed] };
   } catch (e) { return { error: String(e.message).split('\n')[0] }; } finally { if (page) await page.context().close().catch(() => {}); }
 }
-/** Our page at the moment of its picture and later: { faults: [line], repairs: [line], lists: [{ file, shown, line }], unasked: line? }. A look that did not finish, or that lost something while a service did not answer that did at first, says nothing about ours: that is told. */
+/** Our page at the moment of its picture and later: { faults: [line], ends: [{ kind, name, text }] (faults that not-seen.mjs can answer), repairs: [line], lists: [{ file, shown, line }], unasked: line? }. A look that did not finish, or that lost something while a service did not answer that did at first, says nothing about ours: that is told. */
 export async function lookLater(open, clock, alive = () => {}) {
-  const at = [0, ...LATER].map((n) => daysAfter(clock, n)); const [first, ...later] = await Promise.all(at.map((c) => look(open, c, alive))); const out = { faults: [], repairs: [], lists: [] };
+  const at = [0, ...LATER].map((n) => daysAfter(clock, n)); const [first, ...later] = await Promise.all(at.map((c) => look(open, c, alive))); const out = { faults: [], ends: [], repairs: [], lists: [] };
   const silent = (l, ref) => l.failed.find((u) => !ref.failed.includes(u)); const unasked = (i, w) => { out.unasked = [...(out.unasked || []), `ours was not asked for ${dayText(at[i + 1])}: ${w}`]; };
   for (const [i, l] of later.entries()) {
     if (first.error || l.error) { unasked(i, first.error || l.error); continue; } let lost = lostTexts(first, l); if (!lost.length) continue;
     const [f2, l2] = await Promise.all([look(open, at[0], alive), look(open, at[i + 1], alive)]); if (f2.error || l2.error) { unasked(i, f2.error || l2.error); continue; } const no = silent(l2, f2); if (no) { unasked(i, `${no} did not answer`); continue; } // what is lost may be its answer
     lost = both(lost, lostTexts(f2, l2)); if (!lost.length) continue; // it changes by itself
-    if (i === 0) out.faults.push(...lostLine(lost, at[1], 'a day after the picture')); else { const old = new Set(out.faults.length ? lostTexts(first, later[0]).map((x) => JSON.stringify(x)) : []); const more = lost.filter((x) => !old.has(JSON.stringify(x))); if (more.length) out.repairs.push(...lostLine(more, at[2], 'three weeks after the picture').map((x) => `${x}. It fails nothing: an offer or a notice may end by then`)); }
+    if (i === 0) { const [stored, ends] = byStore(lost, oneDayLists(first.lists, at[0])); if (stored.length) out.faults.push(...lostLine(stored, at[1], 'a day after the picture')); out.ends = endItems(ends, at[1]); } else { const old = new Set(out.faults.length || out.ends.length ? lostTexts(first, later[0]).map((x) => JSON.stringify(x)) : []); const more = lost.filter((x) => !old.has(JSON.stringify(x))); if (more.length) out.repairs.push(...lostLine(more, at[2], 'three weeks after the picture').map((x) => `${x}. It fails nothing: an offer or a notice may end by then`)); }
   }
   if (!first.error) out.lists = listLines(oneDayLists(first.lists, at[0]), first, [...later].reverse().find((l) => !l.error));
   return out;

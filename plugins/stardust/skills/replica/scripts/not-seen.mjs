@@ -7,13 +7,15 @@
  *        node not-seen.mjs --page <slug,…> --name "<name>" --script <address|file> --words "<words in it>" --why "<one sentence>" [--built <blocks/name>]
  *   --page    several where the same script makes the same thing on each: every page gets its own answer
  *   --name    as the check says it: canvas.wave, div.slide (2), a place with several designs that stood still while it was watched, or a button that no check presses,
- *             because that would change something for the site (a vote, a basket). Several that the same script serves: 'Report | Report (2)'
+ *             because that would change something for the site (a vote, a basket), or a text of ours that is gone the next day. Several that the same script serves: 'Report | Report (2)'
  *   --script  the live page's script that makes it: its address (for a script inside the page the page's own: its saved copy is read), or a file you saved
  *   --words   words that stand in that script, at the place you mean: 12 characters or more. The place is kept, a wrong one is refused
  *   --why     what the script does there, for the report
  *   --built   it does show something: you built it, here. Build it with the same means as the live page (a canvas for a canvas), so that both pictures show the
  *             same. A person looks at it once in an ordinary browser: the page passes, and close-run.mjs counts it under look_once
  *             Without --built you say: by itself it shows nothing (confetti after a press), or never changes (tabs, a slider that waits for its arrows). The page passes, on your word alone: the last line counts it
+ *             A text that is gone the next day: enter it only where the live page drops it by itself too ("Last day"): --script is where the live page's own rule or date for it stands, never a file
+ *             of ours, and --built is not for it. An answer that was stored for the day of the picture is not taken
  *             A button: don't press it on the live page, read its script. What it does there ours has to do too: --built names the block that does it. Without: a press shows a visitor nothing there
  *
  * An answer is for one thing on one page. It falls when the page's document, the block you named or the live picture is new: look again, enter it again.
@@ -30,7 +32,8 @@ const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } ca
 const sumOf = (f) => { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16); } catch { return null; } };
 /** The words for an answer, by kind: a drawing that is empty on the live page; a place with several designs that stood still there; a control that no check presses. */
 const SAYS = { empty: { nothing: 'shows nothing by itself on the live page', built: 'is not seen by any check, here or on the live page' }, still: { nothing: 'does not change by itself on the live page', built: 'changes by itself on the live page, and no check saw it there' },
-  press: { nothing: 'is pressed by no check; a press shows a visitor nothing on the live page', built: 'is pressed by no check, here or on the live page', look: 'Press it once on ours' } }; const says = (x) => SAYS[x.kind] || SAYS.empty;
+  press: { nothing: 'is pressed by no check; a press shows a visitor nothing on the live page', built: 'is pressed by no check, here or on the live page', look: 'Press it once on ours' },
+  ends: { nothing: 'ends by itself on the live page too' } }; const says = (x) => SAYS[x.kind] || SAYS.empty;
 export const answersNow = () => readJson(FILE)?.answers || [];
 /** What is new since an answer was entered: words, or null. now = { live, doc, code }. Pure. */
 export function newSince(answer, width, now) {
@@ -59,7 +62,7 @@ const answered = (rows) => { const by = new Map(); for (const r of rows) for (co
 /** For close-run.mjs, from the pages that pass: person = built and seen by no check, nothing = shows nothing by itself. → { person: [{ page, text }], nothing: [{ page, text }] } Pure. */
 export function forClose(rows) {
   const all = answered(rows.filter((r) => r.pass)); const at = (x) => `${x.page} at ${x.widths.join(', ')}: ${x.name}`;
-  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).built}: ${x.why} (${x.place}). Built in ${x.built}. ${says(x).look || 'Look at it once in an ordinary browser, beside the live page'}` })), nothing: all.filter((x) => !x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).nothing}, by the run's own reading of the script: ${x.why} (${x.place})` })) };
+  return { person: all.filter((x) => x.built).map((x) => ({ page: x.page, text: `${at(x)} ${says(x).built}: ${x.why} (${x.place}). Built in ${x.built}. ${says(x).look || 'Look at it once in an ordinary browser, beside the live page'}` })), nothing: all.filter((x) => !x.built).map((x) => ({ page: x.page, ...(x.kind === 'ends' ? { ends: true } : {}), text: `${at(x)} ${says(x).nothing}, by the run's own reading of the script: ${x.why} (${x.place})` })) };
 }
 
 const pageFiles = (slug) => PAGES.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.json') && (!slug || f === `${slug}.json`)).map((f) => readJson(join(d, f))) : [])).filter(Boolean);
@@ -86,6 +89,7 @@ function list() {
 /** One answer: what the last check named, with the page and the live picture as they are now. */
 function entryOf(page, o, { code, built, text, at, when }) {
   const found = pageFiles(page).flatMap((p) => Object.entries(p.widths || {}).flatMap(([w, r]) => (r.unseen || []).filter((u) => u.name === o.name).map((u) => ({ w, kind: u.kind, at: r.unseenAt })))); if (!found.length) throw new Error(`the last check of ${page} does not name "${o.name}": ${list().join(' | ')}`);
+  if (found[0].kind === 'ends' && (built || /^(\.\/)?(blocks|scripts|content|styles)\//.test(o.script))) throw new Error(`"${o.name}" is gone the next day: ${built ? '--built is not for it' : `${o.script} is ours`}, name the live page's own rule or date that ends it`);
   const doc = sumOf(found[0].at.doc); if (!doc) throw new Error(`the document of ${page}, ${found[0].at.doc}, is not here`);
   const live = Object.fromEntries(found.map((f) => [f.w, readJson(join(f.at.dir, 'baseline.json'))?.capturedAt])); const lost = Object.keys(live).filter((w) => !live[w]); if (lost.length) throw new Error(`the live picture of ${page} at ${lost.join(', ')} is not here`);
   return { page, kind: found[0].kind, name: o.name, why: o.why.replace(/\s+/g, ' '), script: o.script, place: `${o.script}, character ${at}`, quote: text.slice(Math.max(0, at - AROUND), at + o.words.length + AROUND), ...(built ? { built, code: code[built].sum } : {}), live, doc, at: when };

@@ -220,8 +220,9 @@ live picture was taken: our page and every later look at the live page get that 
 runs on. So let the code follow the visitor's clock as the live page does; never fix the state the picture shows. What depends
 on the day (open today, the next date) is worked out from stored hours or dates, never stored as today's answer: where our code
 asks for today, the check opens ours a day and three weeks later too, and a card that has lost a text by the next day, with
-nothing in its place, fails. Not seen by the check: a copy that is wrong only at another hour. Read the hours from the live page's script. Where the server
-chooses the state and not the browser, say so in your report.
+nothing in its place, fails. Where the live page drops that text by itself too ("Last day"), enter with `not-seen.mjs` where
+its rule or date stands. Not seen by the check: a copy that is wrong only at another hour. Read the hours from the live
+page's script. Where the server chooses the state and not the browser, say so in your report.
 
 **A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
 is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:

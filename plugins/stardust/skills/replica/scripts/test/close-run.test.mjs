@@ -142,6 +142,10 @@ await check('look_once: a page that passes with a drawing no check sees, built, 
   assert.equal(await run([press], good), 0, said.join('\n')); assert.match(said.join('\n'), /^for the report — \/p at 360, 1440: canvas\.a shows nothing by itself on the live page, by the run's own reading of the script: filled after a press \(https:\/\/x\.test\/b\.js, character 7\)$/m); assert.match(last(), /^close-run: done · 1 of 2 pages pass \(1 on the run's own reading of a script\), .*look_once 0$/);
   assert.equal(await run([wave, press], good), 5, said.join('\n')); assert.match(said.join('\n'), /^a person looks once — \/w at 360, 1440: canvas\.a .*blocks\/wave/m); assert.match(last(), /^close-run: look_once · 1 of 2 pages pass \(1 after one look by a person, 1 on the run's own reading of a script\), .*look_once 1$/); assert.equal(JSON.parse(readFileSync('stardust/replica/closing.json', 'utf8')).lookOnce.length, 1);
 });
+await check('a text that ends by itself passes on the run\'s own reading, and is counted as such', async () => {
+  const row = { slug: 'l', path: '/l', pass: true, widths: { 1440: { pass: true, reasons: [], unseen: [{ kind: 'ends', name: 'Last day in cards', answer: { why: 'the offer ends', place: 'https://x.test/a.js, character 9' } }] } } };
+  assert.equal(await run([row], good), 0, said.join('\n')); assert.match(said.join('\n'), /^for the report — \/l at 1440: Last day in cards ends by itself on the live page too, by the run's own reading/m); assert.match(last(), /pages pass \(1 text\(s\) that end by themselves, by the run's own reading\),/);
+});
 await check('rounds_used: only when every page that fails has every check used, and nothing else is open', async () => {
   const row = page('a', 'gone.png', { 1440: [ELSEWHERE] }); const record = (more) => put('stardust/replica/gates/check/pages/a.json', { slug: 'a', again: true, late: true, widths: { 1440: { pass: false, fails: 3 }, 2560: { pass: true } }, ...more });
   record(); assert.equal(await run([row], good), 6, said.join('\n')); assert.match(said.join('\n'), /"event":"blocked","detail":"rounds_used: \/a at 1440: something/); assert.match(last(), /^close-run: rounds_used/);
