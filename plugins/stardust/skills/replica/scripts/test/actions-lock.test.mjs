@@ -19,7 +19,13 @@ const reached = []; const server = createServer((q, r) => {
   r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><html lang="en"${u.searchParams.get('f') === 'cookies' ? ' class="show--consent"' : ''}><meta charset="utf-8"><title>t</title>${PAGE(u.searchParams.get('f') || '')}</html>`);
 });
 await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${server.address().port}`; const copy = `http://localhost:${server.address().port}`;
-const PAGE = (f) => `<style>body{margin:0;font:16px/24px sans-serif}header{height:60px;padding:10px 40px}.p{display:none;position:absolute;top:60px;left:0;width:500px;background:#eee}#bk:hover .p{display:block}main{padding:40px}button{min-width:60px;min-height:30px;display:block;margin:6px}[hidden]{display:none}</style>
+// a footer button that says only "Cookies", and others of that name that are the page's own
+const COOKIES = `<style>body{margin:0;font:16px/24px sans-serif}main,footer{padding:40px}button{min-width:120px;min-height:30px;display:block;margin:6px}[hidden]{display:none}#cc-main{position:fixed;inset:0;background:#ddd}</style>
+  <main><h1>Bakery</h1><button data-o="a">Cookies</button><p id="a" hidden>Baked on the day</p><button data-o="b">Cookies and cream</button><p id="b" hidden>With real cream</p></main>
+  <footer><button role="tab" aria-selected="false" data-o="c">Cookies</button><p id="c" hidden>What is kept on your device</p><button aria-expanded="false" data-o="d">Cookies</button><p id="d" hidden>How long it is kept</p>
+  <a href="/cookies">Cookies</a><button id="tool">Cookies</button><button data-o="e">Load more</button><p id="e" hidden>Bread and rolls</p></footer><div id="cc-main" hidden><button>Accept</button></div>
+  <script>document.querySelectorAll('[data-o]').forEach((b)=>{b.onclick=()=>{const p=document.getElementById(b.dataset.o);p.hidden=!p.hidden}});document.getElementById('tool').onclick=()=>{document.getElementById('cc-main').hidden=false}</script>`;
+const PAGE = (f) => (f === 'bare-word' ? COOKIES : `<style>body{margin:0;font:16px/24px sans-serif}header{height:60px;padding:10px 40px}.p{display:none;position:absolute;top:60px;left:0;width:500px;background:#eee}#bk:hover .p{display:block}main{padding:40px}button{min-width:60px;min-height:30px;display:block;margin:6px}[hidden]{display:none}</style>
   <header><div id="bk"><button type="button">Book</button><div class="p"><p>Rooms and cabins</p><p>For a day or a week</p></div></div></header>
   <main><h1>Shop</h1>${f === 'bare' ? '' : '<button id="cart">Add to basket</button>'}<button id="icon"><svg width="24" height="24"><rect width="24" height="24"/></svg></button><button id="more">More about it</button><p id="m" hidden>It is made of wood</p>
   <button id="sea">Only sea</button><ul id="l"><li>Boat</li><li>Hut</li></ul><button id="like">Good one</button><p id="n" hidden>Thank you for that</p><button id="dead">Quiet</button>
@@ -28,7 +34,7 @@ const PAGE = (f) => `<style>body{margin:0;font:16px/24px sans-serif}header{heigh
   document.addEventListener('click',count);if($('cart'))$('cart').onclick=()=>post('/cart');$('icon').onclick=()=>post('/fav');$('more').onclick=()=>{navigator.sendBeacon('${base}/seen','1');$('m').hidden=!$('m').hidden};
   $('sea').onclick=()=>post('/filter').then((r)=>r.json()).then((d)=>{$('l').innerHTML='<li>'+d.list[0]+'</li>'},()=>{$('l').innerHTML='<li>Something went wrong</li>'});
   if($('sub'))$('sub').onclick=(e)=>{e.preventDefault();$('w').hidden=!$('w').hidden;if('${f}'==='sub-post')post('/subscribe')};
-  $('like').onclick=()=>post('/vote').then(()=>{$('n').hidden=false})</script>`;
+  $('like').onclick=()=>post('/vote').then(()=>{$('n').hidden=false})</script>`);
 let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions-lock (no browser: ${e.message.split('\n')[0]})`); process.exit(0); }
 const use = async (origin, f = '', options = {}) => {
   const c = await newContext(browser, { viewport: { width: options.width || 1440, height: 900 } }); await c.addInitScript({ content: watchScript(false) }); const p = await c.newPage(); await p.goto(`${origin}/?f=${f}`, { waitUntil: 'networkidle' }); reached.length = 0;
@@ -64,5 +70,12 @@ await check('a button that is not on ours is missing all the same', async () => 
 await check('where nobody points, a word of that name is not used at all', async () => { const phone = await use(base, '', { width: 360 }); assert.equal(phone.of('Book').unused, UNUSED.changes); assert.deepEqual(phone.got, []); });
 await check('a cookie tool that writes its state on the page itself does not make the page another company\'s; its own dialog is', async () => {
   const r = (await use(base, 'cookies')).r; const at = (n) => r.controls.find((c) => nameOf(c) === n); assert.equal(at('More about it').foreign, false); assert.ok(at('More about it').did.appeared.length); assert.equal(at('Preferences').unused, UNUSED.foreign);
+});
+await check('a footer button that says only "Cookies" opens the cookie tool: not pressed, so its window lies over nothing; a link, a tab, an opener and a longer name are the page\'s own', async () => {
+  const { r } = await use(base, 'bare-word'); const named = (n) => r.controls.filter((c) => nameOf(c) === n);
+  assert.equal(named('Cookies').length, 4, 'the page\'s own button, a tab, an opener and the tool\'s button'); const by = (test) => named('Cookies').filter(test);
+  assert.deepEqual(r.controls.filter((c) => c.unused === UNUSED.foreign).map((c) => [nameOf(c), c.at]), [['Cookies', 'footer']]);
+  assert.ok(by((c) => c.at === 'footer' && c.did?.appeared.length).length === 2, 'the tab and the opener in the footer are pressed'); assert.ok(by((c) => c.at === 'page').every((c) => c.did?.appeared.length), 'and the button in the page');
+  assert.ok(named('Cookies and cream')[0].did.appeared.length); assert.ok(r.links.some((l) => l.t === 'Cookies' && l.href.endsWith('/cookies')), 'the link is an ordinary link'); assert.ok(named('Load more')[0].did, 'what comes after it is within reach');
 });
 await browser.close(); server.close(); console.log(`\nactions-lock: ${failed ? `${failed} check(s) failed` : 'all checks passed'}`); process.exit(failed ? 1 : 0);

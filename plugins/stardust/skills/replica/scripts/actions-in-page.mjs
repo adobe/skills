@@ -110,6 +110,8 @@ export function installActions() {
     '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].map((s) => `${s}:not(html):not(body)`).join();
   const WALL = '[class*=storystream i],[id*=storystream i],[class*=stackla i],[class*=flockler i],[class*=taggbox i],[class*=curalate i],[class*=instagram i]';
   const FOREIGN_WORDS = /\bcookie[- ]?(control|pref|setting|consent|notice)|(manage|set|tailor|your|accept|reject)( \w+)? cookies?\b|accessibility (tool|menu|widget)|enable accessibility/i;
+  // the footer's button for the cookie window often has one word only, and its window would then lie over everything used after it. A link to the site's own page of that name, a tab and an opener are the page's own
+  const opensCookies = (e, kind) => /^(button|plain)$/.test(kind) && /^cookies?$/i.test(spoken(e)) && where(e) === 'footer' && !goes(link(e)) && !(link(e) && chapter(link(e))) && !e.matches('summary,[role=tab],[aria-expanded],[aria-selected],[aria-pressed]');
   const listens = (e) => window.__sdActions?.listens.has(e);
   const up = (e) => e.parentElement || e.getRootNode().host || null;
 
@@ -324,7 +326,7 @@ export function installActions() {
       const form = e.form || e.closest('form'); const a = link(e); const to = a && chapter(a);
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
-        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: switchedOff(e), ...(facts ? { facts } : {}), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || opensCookies(e, kind) || !!e.closest(WALL), off: switchedOff(e), ...(facts ? { facts } : {}), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
         ...(/^(button|plain|hover)$/.test(kind) && !chooses(e) ? { made: madeOf(e), full: clean(e.innerText || e.textContent).slice(0, 2000) } : {}),
         ...(!form && !a && e.matches('[role=option]:not(input)') ? { loose: true } : {}), // a choice with no form around it; what opened its list may still stand in one
         ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to), toY: startOf(to), ...(!named(to) && { heads: headsLike(to, a.textContent) }) } : goes(a) ? { href: a.href } : {}),
