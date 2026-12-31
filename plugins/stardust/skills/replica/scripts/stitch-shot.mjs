@@ -200,6 +200,7 @@ import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
 import { MOVE_WIDTHS, drawingsNow, emptyItems, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
+import { watchPhotos } from './photo-sums.mjs';
 import { keepPoints, watchPoints } from './served-from.mjs';
 import { SHEETS_DIR, saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
 
@@ -757,7 +758,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, drawn = liveSession.DRAWN, shaders = null, clock = null, servedFrom = null, follow = null, broken = null, overlays = null, waits = null, moves = null, empty = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, drawn = liveSession.DRAWN, shaders = null, clock = null, servedFrom = null, follow = null, broken = null, overlays = null, waits = null, moves = null, empty = null, photos = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -784,6 +785,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     ...(empty ? { empty } : {}), // the large drawings that show nothing, [] = none (capture-moves.mjs)
     ...(moves ? { moves } : {}), // the drawings that move by themselves, [] = none (capture-moves.mjs)
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
+    ...(photos ? { photos } : {}), // a checksum of the bytes of each photo (photo-sums.mjs)
   };
 }
 
@@ -1424,7 +1426,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
     if (opts.holdTimers || opts.still || opts.whenStill || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : opts.whenStill ? `${stillScript(LONGEST_MS)}(${installReports})(window);` : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
-    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const points = opts.build ? null : watchPoints(page); const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page, opts.whenStill ? url : null); const net = opts.still ? requests : null; const restless = [];
+    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const photos = opts.build ? null : await watchPhotos(page); const points = opts.build ? null : watchPoints(page); const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page, opts.whenStill ? url : null); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const looks = {}; // how often a look found the page not still yet, by what it was doing
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, seen: looks, ...how }); if (why && how.timers === true) restless.push(why); }; opts.rest = net ? () => pause(CONSENT_MS, { timers: CONSENT_MS }) : null;
@@ -1701,9 +1703,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // torn PNG a gate round would read as the origin. A normal capture keeps the plain write.
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
-    const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom); const shaders = await liveSession.shadersOf(page);
+    const sums = photos ? await photos() : null; const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom); const shaders = await liveSession.shadersOf(page);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves, empty }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves, empty, photos: sums }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
@@ -1723,7 +1725,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(sums ? { photos: sums } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
