@@ -75,7 +75,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   a `section-metadata` block. A page has exactly one `h1`: if the source has none, its main visible heading becomes the
   `h1` and keeps its look.
 - A link alone in bold is a primary button, in italics a secondary one. `/nav` and `/footer` are documents, read by the
-  `header` and `footer` blocks. Paths have no extension, no trailing slash, no underscore, lower case.
+  `header` and `footer` blocks. Paths have no extension, no trailing slash, no underscore, lower case,
+  no accents (`/Café_Menü/` → `/cafe-menu`; any other sign is a dash). Where that changes a page's address, put a row with
+  the old and the new one into `stardust/redirects.tsv`.
 - The platform makes a heading's `id` from its words. Where links lead to another `id` on the live page (`#faq`), let the
   block's or the page's code set that one, before the page scrolls to it.
 - The platform wraps every image in `<p><picture>` and serves it as `/media_<hash>`. A cell that starts with text or an

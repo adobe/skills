@@ -53,7 +53,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handNow } from './by-hand.mjs';
 import { forClose } from './not-seen.mjs';
-import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
+import { oldAddresses, oldAddressFile, oldAddressLine, pagesMoved, redirected } from './old-address.mjs';
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
 import { cardRepairs, overRepairs } from './card-links.mjs';
@@ -233,6 +233,9 @@ export async function closeRun(argv, tools = TOOLS) {
   const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
   const kept = recordOrNone(); if (kept) for (const t of filesSide({ content: arg('content') || 'content' }).texts) { const l = leftFiles(t.text, kept); if (l.length) open.push(`${t.name}: ${leftLine(l)}`); } // a document that is no checked page has nobody else to say it
   const paths = rowsLeft(kept); if (paths.length) open.push(`${paths.length} old path(s) of files have no redirect, other sites link to them. Add to stardust/redirects.tsv: ${paths.slice(0, 5).map((x) => x.join(' → ')).join('; ')}${paths.length > 5 ? `; and ${paths.length - 5} more, site-files.mjs prints them` : ''}`);
+  const { sourcePathOf } = await import('./gate-all.mjs'); const { documentUrl } = await import(new URL(`file://${other('stardust', 'contracts.mjs')}`).href);
+  const { pages: listed } = readJson('stardust/state.json', {}); const served = (url) => documentUrl(arg('content') || 'content', sourcePathOf(url) || ''); let moved = pagesMoved(listed, served); if (moved.rows.length) moved = pagesMoved(listed, served, await redirected(live));
+  if (moved.rows.length) open.push(`${moved.rows.length} page(s) have another address here and no redirect from the old one on ${live}: other sites link to it. Put the rows into stardust/redirects.tsv and publish them in the sheet /redirects: ${moved.rows.slice(0, 5).map((x) => x.join(' → ')).join('; ')}${moved.rows.length > 5 ? `; and ${moved.rows.length - 5} more of these pages` : ''}`);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { alikeLine, noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const alike = alikeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const looked = forClose(checked.rows); const person = [...looked.person, ...f.person]; const word = answer({ open, owner, blind, person, used });
@@ -241,7 +244,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
-  for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept)]) console.log(`for the owner's list — ${l}`);
+  for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept), ...moved.cdn.map(([from, to]) => `the old address of a page needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`)]) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(alike ? [alike] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);

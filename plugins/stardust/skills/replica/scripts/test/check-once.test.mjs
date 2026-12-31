@@ -229,7 +229,8 @@ check('pagesToCheck on real documents: capitals, an underscore, a folder index, 
   const go = (pages, coverage = null) => pagesToCheck({ only: null, edsHost: HOST, stage: 'published', state: 'state.json' }, { state: { pages }, coverage, gateAll, has: (u) => existsSync(docFile(u)) });
   const at = (x) => x.pages.map((p) => [p.liveUrl.replace(HOST, ''), docFile(p.liveUrl).replaceAll('\\', '/').toLowerCase()]);
   try {
-    doc('news/story.html', 'Old/Spelling.html', 'about-us.html', 'folder/index.html', 'both.html', 'both/index.html', 'raw_name.html');
+    doc('news/story.html', 'Old/Spelling.html', 'about-us.html', 'folder/index.html', 'both.html', 'both/index.html', 'raw_name.html', 'cafe/menu.html', 'king-s-day.html');
+    assert.deepEqual(at(go(['/caf%C3%A9/men%C3%BC', '/king%E2%80%99s-day'].map(page))), [['/cafe/menu', 'content/cafe/menu.html'], ['/king-s-day', 'content/king-s-day.html']], 'an accent and a sign, as the platform names them');
     const paths = ['/News/Story.html', '/Old/Spelling', '/about_us', '/folder/', '/both', '/raw_name', '/Nowhere']; const x = go(paths.map(page));
     assert.deepEqual(at(x), [['/news/story', 'content/news/story.html'], ['/old/spelling', 'content/old/spelling.html'], ['/about-us', 'content/about-us.html'], ['/folder/', 'content/folder/index.html'], ['/both', 'content/both.html']]);
     assert.deepEqual(x.left, ['raw-name', 'Nowhere'].map((slug) => ({ slug: slug === 'raw-name' ? 'raw_name' : slug, why: 'no document in content/ yet' })), 'not found is said, by name');
@@ -267,6 +268,9 @@ check('an address that ends in a sign is the one without it only where we redire
   const at = 'https://www.x.test/news'; const moved = signsDropped([{ Source: '/news/open-day-2026.', Destination: '/news/open-day-2026' }, { Source: '/news/old.', Destination: '/news/new' }, { Source: '/News/Big', Destination: '/news/big' }], [{ url: 'https://www.x.test/news/our-dogs!', path: '/news/our-dogs' }], at);
   assert.deepEqual([...moved], [['/news/open-day-2026-', '/news/open-day-2026'], ['/news/our-dogs-', '/news/our-dogs']]);
   const says = (href, to, m = moved) => contentProblems({ url: at, moved: m, full: [{ role: 'cta', text: 'Read this story', href, srOnly: false }], items: [{ kind: 'link', state: 'visible', text: 'Read this story', href, y: 0, h: 20 }] }, { url: 'https://main--x--y.aem.page/news', text: 'Read this story', links: [{ text: 'Read this story', href: to }], alts: [], hidden: [], shown: [] }).length;
+  const named = signsDropped([{ Source: '/caf%C3%A9', Destination: '/bar' }], [{ url: 'https://www.x.test/caf%C3%A9/men%C3%BC', path: '/cafe/menu' }, { url: 'https://www.x.test/stra%C3%9Fe', path: '/stra-e' }, { url: 'https://www.x.test/a', path: '/a' }], at);
+  assert.equal(says('/café/menü', '/cafe/menu', named), 0); assert.equal(says('/caf%C3%A9/men%C3%BC', '/cafe/menu', named), 0); assert.equal(says('/stra%C3%9Fe', '/stra-e', named), 0); assert.equal(says('/caf%C3%A9/men%C3%BC', '/cafe', named), 1); assert.equal(says('/caf%C3%A9', '/bar', named), 1); assert.equal(named.size, 2);
+  assert.equal(linkKey('/100%-wool', at, ['www.x.test']), '/100-wool', 'a bare % stops nothing');
   assert.equal(says('/news/open-day-2026.', '/news/open-day-2026'), 0); assert.equal(says('/news/our-dogs!', '/news/our-dogs'), 0); assert.equal(says('/news/nobody.', '/news/nobody'), 1); assert.equal(says('/news/open-day-2026.', '/news/open-day-2026', null), 1); assert.equal(says('/news/open-day-2026.', '/news'), 1);
 });
 check('pageRow: a page whose check began and did not end passes nowhere, whatever it had', () => {

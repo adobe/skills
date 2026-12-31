@@ -51,6 +51,27 @@ export function oldAddresses({ source, content = 'content', root = '.' }) {
   return [...found.values()].sort((a, b) => rank(a.kind) - rank(b.kind) || b.at.length - a.at.length || a.path.localeCompare(b.path));
 }
 
+/**
+ * The run's pages whose own address is another one here (`/a.html`, `/a/`, `/About_Us`, `/café`), and nothing leads on from the old one: other sites, search
+ * engines and bookmarks have it. pages = state.json's, served(url) = the address of the page's document, null without one, has = the old addresses with a
+ * redirect. → { rows: [[old, new]], cdn: the ones the platform's sheet can't match (a "%" in it), a rule at the CDN }. Pure.
+ */
+export function pagesMoved(pages, served, has = new Set()) {
+  const seen = new Set(has); const out = { rows: [], cdn: [] };
+  for (const { url } of pages || []) {
+    let old; try { old = new URL(url).pathname; } catch { continue; } // eslint-disable-line no-continue
+    const to = served(url); if (!to || to === old || seen.has(old)) continue; // eslint-disable-line no-continue
+    seen.add(old); out[/[^A-Za-z0-9._~/-]/.test(old) ? 'cdn' : 'rows'].push([old, to]);
+  }
+  return out;
+}
+const sourcesOf = (sheet) => ((sheet || {}).data || []).map((x) => x && (x.Source || x.source)).filter(Boolean);
+/** The old addresses with a redirect: what the published site's sheet says, for that is what visitors get; only when it gives no answer, the lists of this project. */
+export async function redirected(live, { tsv = 'stardust/redirects.tsv', json = 'content/redirects.json', ask = fetch } = {}) {
+  try { const r = await ask(`${live}/redirects.json?limit=10000`, { signal: AbortSignal.timeout(15000) }); if (r.status === 404) return new Set(); if (r.ok) return new Set(sourcesOf(await r.json())); } catch { /* the lists here */ }
+  return new Set([...(existsSync(tsv) ? readFileSync(tsv, 'utf8').split('\n').map((l) => l.split(/\t+|\s{2,}/)[0].trim()) : []), ...sourcesOf(existsSync(json) && parsed(json))]);
+}
+
 /** The one line for the owner; '' when nothing leads back. */
 export function oldAddressLine(list, source, file) {
   if (!list.length) return ''; const { host } = new URL(source); const of = (k) => list.filter((e) => e.kind === k); const some = (l, n) => `${l.slice(0, n).map((e) => e.path).join(', ')}${l.length > n ? ` and ${l.length - n} more` : ''}`;

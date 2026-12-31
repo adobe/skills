@@ -44,6 +44,18 @@
  *   urlForm(outputPath)            migrate urlFormOf — a migrated file's URL form: `index.html` dropped, nothing else
  */
 
+/**
+ * One path segment as the platform names a document (sanitizeName of adobe/helix-shared: `Café Menü` → `cafe-menu`), read
+ * from its URL form: `caf%C3%A9` and `café` are one name. Letters of other scripts keep their codes (`%E6%9D%B1` →
+ * `e6-9d-b1`): dropped, two pages would get one address.
+ */
+function segmentName(segment) {
+  const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  let text = segment;
+  try { text = decodeURIComponent(segment); } catch { /* a bare %: as it is */ }
+  return plain(text.replace(/(?![\p{Script=Latin}\p{Script=Inherited}])[\p{L}\p{M}]/gu, encodeURIComponent)) || plain(segment);
+}
+
 /** The URL a source path is served at on EDS. Pure. */
 export function deliveredUrl(path) {
   let p = String(path || '/').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
@@ -51,7 +63,7 @@ export function deliveredUrl(path) {
   if (p.endsWith('.html')) p = p.slice(0, -5);
   else if (p.endsWith('.htm')) p = p.slice(0, -4);
   if (p.endsWith('/index')) p = `${p.slice(0, -6)}/`;
-  const out = p.split('/').map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).join('/');
+  const out = p.split('/').map(segmentName).join('/');
   return out.startsWith('/') ? out : `/${out}`;
 }
 

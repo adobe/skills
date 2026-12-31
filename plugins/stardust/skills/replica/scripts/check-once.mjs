@@ -246,16 +246,18 @@ export function linkKey(href, base, own = []) {
   let u; try { u = new URL(href, base); } catch { return String(href); }
   if (!/^https?:$/.test(u.protocol)) return u.href.toLowerCase();
   const host = own.includes(u.host) ? '' : u.host.replace(/^www\./, '');
-  return `${host}${decodeURIComponent(u.pathname).toLowerCase().replace(/\.(html?|aspx?|php|jsp)$/, '').replace(/\/(index|default)?$/, '').replace(/[^\p{L}\p{N}/]+/gu, '-')}`;
+  let path = u.pathname; try { path = decodeURIComponent(path); } catch { /* a bare %: as it is */ }
+  return `${host}${path.toLowerCase().replace(/\.(html?|aspx?|php|jsp)$/, '').replace(/\/(index|default)?$/, '').replace(/[^\p{L}\p{N}/]+/gu, '-')}`;
 }
 /**
- * The platform serves no address that ends in a sign ("/news/open-day-2026."): its page stands at the one without. A link of the live page to such an address is
- * the same as one of ours to that page, where our redirects have the old address, or the page is one of the run and has its document. Pure. redirects = the rows of
- * the sheet, pages = [{ url, path }], path = where ours stands. → Map linkKey on the live page → linkKey on ours
+ * The platform serves no address that ends in a sign ("/news/open-day-2026."), or has an accent ("/café"): its page stands at the one without. A link of the live
+ * page to such an address is the same as one of ours to that page, where our redirects have the old address (a sign at its end only: a row can lead elsewhere), or the
+ * page is one of the run and has its document. Pure. redirects = the rows of the sheet, pages = [{ url, path }], path = where ours stands. → Map linkKey on the live
+ * page → linkKey on ours
  */
 export function signsDropped(redirects, pages, base) {
-  const own = [new URL(base).host]; const out = new Map(); const add = (from, to) => { const [k, v] = [from, to].map((x) => linkKey(x || '', base, own)); if (k !== v && k === `${v}-`) out.set(k, v); };
-  for (const r of redirects) add(r.Source || r.source, r.Destination || r.destination); for (const p of pages) add(p.url, p.path); return out;
+  const own = [new URL(base).host]; const out = new Map(); const add = (from, to, page) => { const [k, v] = [from, to].map((x) => linkKey(x || '', base, own)); if (k !== v && (page || k === `${v}-`)) out.set(k, v); };
+  for (const r of redirects) add(r.Source || r.source, r.Destination || r.destination); for (const p of pages) add(p.url, p.path, true); return out;
 }
 /** Does it lead to a part of the page it stands on? Then it is the same link on both sides, whatever the page's address is on each. Pure. */
 export function ownPart(href, base) { try { const u = new URL(href, base); const b = new URL(base); return u.hash.length > 1 && u.host === b.host && u.pathname === b.pathname && u.search === b.search; } catch { return false; } }
@@ -633,7 +635,7 @@ const browseLive = (o, what, fn, over = null) => { // over() = it needs no place
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
-const { contentCandidates, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { contentCandidates, deliveredUrl, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
@@ -1194,7 +1196,7 @@ const deadCards = (live, read) => { try { const own = [live.url, read.url].map((
 let movedNow = null;
 /** signsDropped of this project; the pages of the run count with a document under content/ only. And the files that came along (site-files.mjs): a link of the live page to one is the same as ours to where it is now. */
 function movedOf(o, base) {
-  if (!movedNow) { const rows = (readJson('content/redirects.json') || {}).data; const pages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url).flatMap((p) => { try { const { pathname, origin } = new URL(p.url); const path = pathname.replace(/[^\p{L}\p{N}/]+$/u, ''); return path !== pathname && [p.url, `${origin}${path}`].some((u) => existsSync(docFile(u))) ? [{ url: p.url, path }] : []; } catch { return []; } }); movedNow = signsDropped(Array.isArray(rows) ? rows : [], pages, base); const own = [new URL(base).host]; movedNow.files = new Set(); for (const f of (fileRecord() || {}).files || []) if (f.state === 'taken') { const k = linkKey(f.address, base, own); movedNow.files.add(k); movedNow.set(k, linkKey(f.ours, base, own)); } }
+  if (!movedNow) { const rows = (readJson('content/redirects.json') || {}).data; const pages = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url).flatMap((p) => { try { const { origin } = new URL(p.url); const path = deliveredUrl(new URL(p.url).pathname); return [p.url, `${origin}${path}`].some((u) => existsSync(docFile(u))) ? [{ url: p.url, path }] : []; } catch { return []; } }); movedNow = signsDropped(Array.isArray(rows) ? rows : [], pages, base); const own = [new URL(base).host]; movedNow.files = new Set(); for (const f of (fileRecord() || {}).files || []) if (f.state === 'taken') { const k = linkKey(f.address, base, own); movedNow.files.add(k); movedNow.set(k, linkKey(f.ours, base, own)); } }
   return movedNow;
 }
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
