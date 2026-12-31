@@ -17,6 +17,9 @@ await check('a line of its own for what comes before it, for a film beside it an
   const well2 = { late: false, in: '.hero', section: 1 }; const l = firstRepairs([page('a', { ...well2, ahead: ['/scripts/embed.js'] }), page('b', { ...well2, ahead: ['/scripts/embed.js'], film: '/media/a.mp4', twice: '/media_1.jpeg' }), page('c', { ...late('.x'), ahead: ['/styles/fonts.css'] })]); assert.equal(l.length, 4);
   assert.match(l[0], /^c — first picture: the largest/); assert.match(l[1], /^2 pages \(a, b\) — first picture: these are asked for before it, and it waits for them: \/scripts\/embed\.js\. /); assert.match(l[2], /^b — first picture: a film .*: \/media\/a\.mp4\. /); assert.match(l[3], /^b — first picture: it is loaded twice, in two sizes: \/media_1\.jpeg\. /);
 });
+await check('one line for the pages whose words wait for a picture beside them, also without a large one', () => {
+  const l = firstRepairs([page('a', { ...well, waits: true }), page('b', { late: false, in: 'plain content', section: 1, waits: true }), page('c', well)]); assert.equal(l.length, 1); assert.match(l[0], /^2 pages \(a, b\) — first picture: the words of the first section stand beside it/);
+});
 let there = true; try { createRequire(import.meta.url).resolve('playwright'); } catch { there = false; console.log('skip  our page in a browser (playwright not importable from the scripts dir)'); }
 if (there) {
   const browser = await (await import('../../../stardust/scripts/browser.mjs')).openBrowser({ mode: 'chrome' });
@@ -52,7 +55,28 @@ if (there) {
         const menu = `${css('/blocks/header/header.css')} await import('/blocks/header/header.js');`; const eager = pic.replace('i.src', "i.setAttribute('loading', 'eager'); i.src"); assert.deepEqual(await go(`${menu}${eager}${come}${end}`, '', sec('bar')), { late: false, in: '.hero', section: 2 });
         await p.setViewportSize({ width: 360, height: 900 }); assert.equal((await go(`${css('/fragments/form.css')}${eager}${come}${end}`, '', sec('bar'))).ahead, undefined); await p.setViewportSize({ width: 1000, height: 900 });
         assert.deepEqual((await go(`${css('/styles/fonts.css')}${menu}${eager}${come}${end}`, '', sec('bar'))).ahead, ['/styles/fonts.css']);
+        // words that wait for the picture beside them: only with the platform's own line, and not where they lie on it
+        const stock = "const loadSection = () => {}; const waitForFirstImage = 0; await loadSection(document.querySelector('.section'), waitForFirstImage);"; const shown = "const loadSection = () => {}; const waitForFirstImage = () => {}; await loadSection(document.querySelector('.section')); await waitForFirstImage(document.querySelector('.section'));";
+        const words = (w, more = '') => sec(`<h1 style="margin:0;height:60px;${more}">Words</h1><p><img src="/media_2.gif" style="display:block;width:${w}px;height:${w / 2}px"></p>`);
+        assert.deepEqual(await go(`${stock}${end}`, '', words(800)), { late: false, in: 'plain content', section: 1, waits: true }); assert.deepEqual(await go(`${stock}${end}`, '', words(40)), { late: false, in: 'plain content', section: 1, waits: true });
+        assert.deepEqual(await go(`${shown}${end}`, '', words(800)), { late: false, in: 'plain content', section: 1 }); assert.equal(await go(`${shown}${end}`, '', words(40)), null); assert.deepEqual(await go(`${stock}${end}`, '', words(800, 'position:absolute;top:100px')), { late: false, in: 'plain content', section: 1 });
       } finally { srv.closeAllConnections(); srv.close(); }
+    });
+    await check('the lines in SKILL.md, run as they stand there while the picture is held back: words beside it show, words on it and beside one without a height come with it, a full window ends the search, a bar leads on', async () => {
+      const { readFileSync } = await import('node:fs'); const skill = readFileSync(new URL('../../SKILL.md', import.meta.url), 'utf8'); const blocks = [...skill.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]); const loop = blocks.find((x) => x.includes('const top = ')); const own = blocks.find((x) => x.includes('function firstPicture')); assert.ok(loop && own);
+      // the platform's two functions, from aem.js
+      const PLATFORM = `async function loadSection(section, loadCallback) { section.dataset.sectionStatus = 'loading'; await 0; loaded.push(section.id); if (loadCallback) await loadCallback(section); section.dataset.sectionStatus = 'loaded'; section.style.display = null; }
+        async function waitForFirstImage(section) { const c = section.querySelector('img'); await new Promise((ok) => { if (c && !c.complete) { c.setAttribute('loading', 'eager'); c.addEventListener('load', ok); c.addEventListener('error', ok); } else ok(); }); }`;
+      let come; const hold = async (route) => { await new Promise((ok) => { come = ok; }); await route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAAAAACw=', 'base64') }); }; await p.route('**/held.gif', hold);
+      const run = async (main, w = 1000) => { await p.setViewportSize({ width: w, height: 900 }); come = null; await p.route('http://made-up.test/', (route) => route.fulfill({ contentType: 'text/html', body: `<style>body{margin:0}h1{margin:0;height:60px}img{max-width:100%;height:auto;display:block}.section[data-section-status='loading']{display:none}</style><header></header><main>${main}</main>` })); await p.goto('http://made-up.test/');
+        await p.evaluate(`window.loaded = []; window.over = false; window.menu = 0; ${PLATFORM} ${own} const loadHeader = () => { window.menu += 1; }; (async () => { const doc = document; const main = doc.querySelector('main'); ${loop} window.over = true; })(); 0`);
+        const look = () => p.evaluate(() => ({ h1: document.querySelector('h1').checkVisibility(), over: window.over, loaded: window.loaded.join(), menu: window.menu })); await p.waitForTimeout(150); const before = await look(); if (come) come(); await p.waitForTimeout(150); return [before, await look()]; };
+      const PIC = '<p><picture><img loading="lazy" src="/held.gif" width="800" height="400"></picture></p>'; const s = (id, h) => `<div class="section" id="${id}" style="display:none">${h}</div>`; const H = '<h1>Words</h1>';
+      const [a, b] = await run(s('a', H + PIC) + s('b', 'x')); assert.deepEqual(a, { h1: true, over: false, loaded: 'a', menu: 0 }); assert.deepEqual(b, { ...a, over: true });
+      const [c, d] = await run(s('a', `<h1 style="position:absolute;top:80px">Words</h1>${PIC}`)); assert.equal(c.h1, false); assert.deepEqual([d.h1, d.over], [true, true]);
+      const [e, f] = await run(s('a', `${H}<p><img loading="lazy" src="/held.gif"></p>`)); assert.equal(e.h1, false); assert.equal(f.h1, true); const [g] = await run(s('a', H)); assert.deepEqual(g, { h1: true, over: true, loaded: 'a', menu: 0 });
+      const [full] = await run(s('a', `${H}<div style="height:900px"></div>`) + s('b', PIC)); assert.deepEqual(full, { h1: true, over: true, loaded: 'a', menu: 0 }); // a film fills the window
+      const [bar, there2] = await run(s('a', H) + s('b', PIC) + s('c', 'x')); assert.deepEqual(bar, { h1: true, over: false, loaded: 'a,b', menu: 1 }); assert.equal(there2.over, true); assert.equal((await run(s('a', H) + s('b', PIC), 360))[0].over, true);
     });
   } finally { await browser.close(); }
 }

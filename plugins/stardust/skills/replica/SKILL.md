@@ -108,19 +108,36 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   twice. The check lists photos that came narrower, or from a file twice as wide or more, as `REPAIR`: no page fails by it,
   repair them all the same.
 - What a visitor sees first is the words and the large picture at the top, and only what they need comes before them. The
-  first step of a page shows the first section alone and waits for its first `img`. Where that section is a bar, breadcrumbs
-  or a text, go on in `loadEager` up to the one with the picture, in place of its `loadSection` line: its words show at
-  once, the menu starts beside it, and on a wide screen what comes further down waits for the picture:
+  platform's first step keeps the first section hidden until its first `img` has come, words and all, and looks no further.
+  In `loadEager` of every site, in place of its `loadSection` line: words beside the picture show at once, words on it come
+  with it. Where the first section is a bar, breadcrumbs or a text, it goes on to the one with the picture, with the menu
+  beside it, and on a wide screen what comes further down waits for the picture:
   ```js
   const sections = [...main.querySelectorAll('.section')];
   const top = Math.max(0, sections.slice(0, 3).findIndex((s) => s.querySelector('picture img')));
   for (let i = 0; i <= top; i += 1) {
-    await loadSection(sections[i], top ? undefined : waitForFirstImage);
-    if (!i && top) loadHeader(doc.querySelector('body > header'));
+    await loadSection(sections[i]);
+    if (i < top && sections[i].getBoundingClientRect().bottom >= window.innerHeight) break; // the window is full
+    if (!top) await firstPicture(sections[0]);
+    else if (i === top && window.innerWidth >= 900) await waitForFirstImage(sections[i]);
+    else if (!i) loadHeader(doc.querySelector('body > header'));
   }
-  if (top && window.innerWidth >= 900) await waitForFirstImage(sections[top]);
+  ```
+  above it:
+  ```js
+  async function firstPicture(section) { // runs before the section is painted
+    const boxes = (what) => [...section.querySelectorAll(what)].map((e) => e.getBoundingClientRect());
+    const pictures = boxes('img');
+    const on = (r) => pictures.some((p) => r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom);
+    const words = boxes(':is(h1, h2, h3, p, li):not(:has(img))');
+    if (pictures.length && (!pictures[0].height || words.some(on))) section.style.display = 'none';
+    await waitForFirstImage(section);
+    section.style.display = null;
+  }
   ```
   and in `loadLazy`: `if (!doc.querySelector('body > header .header')) loadHeader(doc.querySelector('body > header'));`.
+  The picture keeps its place by its `width` and `height`, which the platform writes: a block that builds its own `img` sets
+  them too, and the style says `height: auto` or a shape. One without a height yet holds the words back.
   Where a small picture comes first, look for the large one by its block. `scripts.js` imports `aem.js` and nothing else:
   each other file is a round trip more before anything shows, on every page. A film behind or beside that picture gets its
   address when the picture is there (`load` or `error`). Its still is the picture itself, left in the page under the film: a

@@ -5,19 +5,23 @@
  * section is a bar or a text, the large picture stays "lazy" and stands in line: up to 4 s on a slow line (1.6 Mbit/s, measured). Behind a small picture in
  * the first section it waits 0.3 s: not named. Nor is one on a phone's width: there it comes no sooner for it (three builds measured), and what stands under it later. Named too, from the order in which our page asked for its files: what was asked for before that picture and is
  * not needed for it (a file scripts.js imports: a round trip on every page; fonts; the menu, unless the picture stands further down and the menu starts beside it), a film that was asked for before the picture had come,
+ * a first section whose words stand beside its picture and are kept hidden until it has come (the platform's own `loadSection(…, waitForFirstImage)`: up to 2 s on a slow line),
  * and a second copy of the same picture, as a film's `poster` made from the picture's address asks for. Names, fails nothing. Not seen: a film's or a background's picture, and one that had not come when the page
  * was read. Imported by check-once.mjs and close-run.mjs.
  */
 export const FIRST_WIDTHS = [1440, 360]; // where a visitor's desktop and phone stand: the other widths say the same
 
-/** In our page, loaded and read: the picture that covers most of the first window, from 40,000 px² → { late, in, section, ahead?: [path], film?: path, twice?: path } | null. Loads nothing and waits for nothing. */
-export function firstInPage(height = 900) {
+/** In our page, loaded and read: the picture that covers most of the first window, from 40,000 px² → { late, in, section, waits?: true, ahead?: [path], film?: path, twice?: path } | null. `waits` also without a large picture: a small one keeps the words back just as long. Asks only for scripts.js, which the page has. */
+export async function firstInPage(height = 900) {
   const seen = (e) => { const r = e.getBoundingClientRect(); const top = r.top + window.scrollY; return Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(top + r.height, height) - Math.max(top, 0)); };
   let best = null; for (const e of document.querySelectorAll('main img')) { const n = e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? seen(e) : 0; if (n >= 40000 && n > (best ? best.n : 0)) best = { e, n }; }
-  if (!best) return null; const { e } = best; const section = e.closest('.section'); const block = e.closest('.block');
+  const lead1 = document.querySelector('main .section'); const pics = lead1 ? [...lead1.querySelectorAll('img')].map((e) => e.getBoundingClientRect()) : []; const on = (r) => pics.some((p) => r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom);
+  const words = pics.length && pics[0].height ? [...lead1.querySelectorAll(':is(h1, h2, h3, p, li):not(:has(img))')].filter((e) => e.textContent.trim()) : []; const beside1 = words.some((e) => seen(e) > 0) && !words.some((e) => on(e.getBoundingClientRect())); // the same question as firstPicture() in replica/SKILL.md asks
+  const own1 = beside1 && document.querySelector('script[src*="/scripts/scripts.js"]'); const waits = own1 && /loadSection\([^;{}]*\bwaitForFirstImage\s*\)/.test(await fetch(own1.src, { cache: 'force-cache' }).then((x) => x.text()).catch(() => '')) ? { waits: true } : {};
+  if (!best) return waits.waits ? { late: false, in: 'plain content', section: 1, waits: true } : null; const { e } = best; const section = e.closest('.section'); const block = e.closest('.block');
   const at = section ? [...document.querySelectorAll('main .section')].indexOf(section) + 1 : 0;
   const lead = section && section.querySelector('img'); const l = lead && lead.getBoundingClientRect(); const urgent = [e, l && l.width * l.height >= 40000 ? lead : null].some((x) => x && x.getAttribute('loading') === 'eager'); // a large first picture stands for its section: a card beside the largest one comes at the same moment. A small one doesn't
-  const first = { late: at !== 1 && !urgent && window.innerWidth >= 900, in: block ? `.${block.classList[0]}` : 'plain content', section: at };
+  const first = { late: at !== 1 && !urgent && window.innerWidth >= 900, in: block ? `.${block.classList[0]}` : 'plain content', section: at, ...waits };
   const asked = performance.getEntriesByType('resource'); const own = asked.find((x) => x.name === e.currentSrc); if (!own) return first;
   const path = (u) => { const { host, pathname } = new URL(u); return `${host === window.location.host ? '' : host}${pathname}`; }; const FILM = /\.(mp4|webm|mov|m4v|m3u8)$/i; const same = path(own.name);
   const blocks = [...document.querySelectorAll('main .section')].slice(0, Math.max(1, at)).flatMap((x) => [...x.querySelectorAll('.block')].map((b) => b.classList[0])); // up to its section: the page shows them in turn
@@ -35,6 +39,7 @@ export function firstRepairs(rows) {
   const found = (is) => rows.map((r) => ({ slug: r.slug, f: Object.values(r.widths || {}).map((x) => x.first).find((x) => x && is(x)) })).filter((x) => x.f); const some = (l, n = 3, by = ', ') => `${l.slice(0, n).join(by)}${l.length > n ? `${by}…` : ''}`;
   const who = (l) => (l.length > 1 ? `${l.length} pages (${some(l.map((x) => x.slug))})` : l[0].slug); const each = (l, of) => some([...new Set(l.flatMap(of))], 4, '; '); const out = []; const say = (is, line) => { const l = found(is); if (l.length) out.push(`${who(l)} — first picture: ${line(l)}`); };
   say((f) => f.late, (l) => `the largest one of the first screen is loaded behind scripts and other pictures (${each(l, (x) => [`${x.f.in}${x.f.section ? `, section ${x.f.section}` : ''}`])}). Load the sections up to it first, as replica/SKILL.md says under "Platform facts"`);
+  say((f) => f.waits, () => 'the words of the first section stand beside it and stay hidden until it has come, up to 2 s on a slow line. In loadEager, put the lines of replica/SKILL.md ("What a visitor sees first") in place of loadSection(…, waitForFirstImage)');
   say((f) => !f.late && f.ahead, (l) => `these are asked for before it, and it waits for them: ${each(l, (x) => x.f.ahead)}. What scripts.js imports has to come before the page shows anything: write the few lines it needs into it, import the rest where it is used. Fonts and all else come after the picture; the menu too, or beside it where the picture is not in the first section`);
   say((f) => f.film, (l) => `a film is asked for before it has come, and both share the line: ${each(l, (x) => [x.f.film])}. Give the film its address when the picture is there`);
   say((f) => f.twice, (l) => `it is loaded twice, in two sizes: ${each(l, (x) => [x.f.twice])}. A film needs no \`poster\` where the picture itself stands under it`);
