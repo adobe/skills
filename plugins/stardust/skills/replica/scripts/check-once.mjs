@@ -917,14 +917,15 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
-  await Promise.all([...watches, files]);
+  await Promise.all(watches);
   // what the time did not suffice for on the live page, or what came after a control had left it: after all first records, one load at a time, as long as a load brings something.
   // Only the check of such a page waits for it, never that of the home page or of a page that has none open
   const due = () => (o.stage === 'prototype' || ended ? [] : order.flatMap((p) => used.map((w) => ({ p, w, dir: join(placeOf(p, w), 'actions') }))).filter(({ dir }) => { const r = actionRecord(dir); return r && missingOf(r.controls).length > 0 && !r.more?.end && (r.more?.loads || 0) < MORE_LOADS; }));
   const wait = (l) => { const now = new Set(l.filter((x) => pathOf(x.p.url) !== home).map((x) => x.p.slug)); for (const slug of waiting) if (!now.has(slug)) { waiting.delete(slug); hold(slug, false); } for (const slug of now) if (!waiting.has(slug)) { waiting.add(slug); hold(slug, true); } }; const waiting = new Set(); const extra = { loads: 0, joined: 0 };
+  wait(due()); await files; // held before the files behind links are all here, which can take minutes; the loads begin after them: never two askers of the live site at once
   let more = due(); if (more.length) console.log(`NOW: freeze: every page has its record. ${more.length} of them (${some([...new Set(more.map((x) => x.p.slug))], 6, ', ')}) had no time for all their controls: the live page is loaded again for those alone, one at a time, as long as a load brings something. Go on meanwhile; only the check of these pages waits for it`); wait(more);
   for (; more.length; more = due(), wait(more)) for (const { p, w, dir } of more) {
-    tellChecks();     if (halted(p, w)) { more = []; break; } const aside = join(dir, '../actions-only'); rmSync(aside, { recursive: true, force: true }); await take(p, w, aside, { missing: true }, false, join(dir, 'record.json')); if (halted(p, w)) break;
+    tellChecks(); if (halted(p, w)) { more = []; break; } const aside = join(dir, '../actions-only'); rmSync(aside, { recursive: true, force: true }); await take(p, w, aside, { missing: true }, false, join(dir, 'record.json')); if (halted(p, w)) break;
     const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);

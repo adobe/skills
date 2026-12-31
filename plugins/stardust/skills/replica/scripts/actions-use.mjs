@@ -8,7 +8,7 @@
  * (check-once, after a page was read); actions-compare.mjs compares the two records. A library: no CLI.
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
 import { noteUnder } from './opened-words.mjs';
@@ -574,7 +574,7 @@ export async function recordActions(page, dir, { more = () => ({}), ...options }
   const r = { ...await useActions(page, { ...options, shot }), ...more(), at: new Date().toISOString() }; writeRecord(dir, r); return r;
 }
 const writeRecord = (dir, r) => {
-  writeFileSync(join(dir, 'record.md'), actionsText(r)); if (r.controls.some((c) => c.at === 'header')) writeFileSync(join(dir, 'header.md'), actionsText(r, { header: true })); writeFileSync(join(dir, 'record.json'), `${JSON.stringify(r)}\n`);
+  writeFileSync(join(dir, 'record.md'), actionsText(r)); if (r.controls.some((c) => c.at === 'header')) writeFileSync(join(dir, 'header.md'), actionsText(r, { header: true })); const f = join(dir, 'record.json'); writeFileSync(`${f}.new`, `${JSON.stringify(r)}\n`); renameSync(`${f}.new`, f); // whole at any moment: another page reads the menu's owner while its record is made longer
 };
 /**
  * What another load of the live page (`next`, used for `missing` alone) has seen, into the record of the first one: only where it is the same page, by the version of these scripts, its header, its height and the list of its
