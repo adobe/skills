@@ -159,6 +159,8 @@ then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and star
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
+A page with a service that refuses this address (a map, reviews; the check names it) is built and checked once like any other. Enter the refusal for
+the owner, let the pages that can pass go first, then repair its other faults and check it again. The home page keeps its place.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
 On a site with several designs build the home page's first and nothing of the others.
