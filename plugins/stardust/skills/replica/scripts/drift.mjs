@@ -5,11 +5,14 @@
  * A picture's room that is a few hundredths of a pixel too high moves nothing at first. After twenty of them all that follows stands one pixel off, and the page
  * fails with a percentage that names no place. Where most of the difference goes away once each strip of the picture may move by a pixel or two
  * (pixel-compare.mjs `nudged`), the exact boxes of both sides say where it begins: those of the live page from its snapshot, ours from the load of its picture.
+ * Where ours is a step of HIGH px or more too high or low at one place, the same boxes say between what, or which one (`namedStep`).
  * A page that passes may have a gap too many or too few as well: the comparison moves the rest back, so it weighs little. Those places are named (`stepsOff`).
  * It is a hint: the verdict and the percentage stay as they are. Imported by check-once.mjs.
  */
 export const HIGH = 12; // px of height at one place that a page which passes is told about
 export const STEP = 0.05; // px: below that it is how the browser rounds
+const NEAR = 700; // px: how far from the place where the comparison noticed a step its cause is looked for
+const WIDE = 800; // px: a room larger than this says no place
 const LASTS = 6; const OF = 5; // of so many boxes from there on so many have to stand off to the same side: one alone (a cell that is centred otherwise) moves nothing after it
 const GONE = 0.6; // of the percentage: so little is left once the strips may move
 const key = (i) => `${i.kind} ${String(i.text || i.file || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60)}`;
@@ -52,6 +55,33 @@ export function firstDrift(live, ours) {
 }
 /** Where the comparison had to move ours by HIGH px or more to find the live page again: [[y on the live page, px ours has too much, or too little (-)]]. Pure. */
 export const stepsOff = (px) => (px?.aligned?.used ? (px.aligned.steps || []).filter((s) => Math.abs(s.shift) >= HIGH).map((s) => [s.y, s.shift]) : []);
+/**
+ * What makes one of these steps: the box that is higher or lower by as much, or the room between two → { y, kind, text, live, ours, next?, around?, own? } or null. next = the box
+ * below, where it is the room; around = not the words or the picture themselves, own px high, but the box around them. Of several the nearest; what no box and no room explains is not named. Pure.
+ */
+export function namedStep([y, by], live, ours) {
+  const count = (l) => l.reduce((m, i) => m.set(i.key, (m.get(i.key) || 0) + 1), new Map()); const [a, b] = [count(live), count(ours)]; const queue = new Map(); for (const i of ours) queue.set(i.key, [...(queue.get(i.key) || []), i]);
+  const pairs = live.filter((i) => i.box[1] > 0 && a.get(i.key) === b.get(i.key)).map((i) => ({ l: i, o: queue.get(i.key).shift() })).filter((p) => p.o.box[1] > 0).sort((p, q) => p.l.box[2] - q.l.box[2] || p.l.box[0] - q.l.box[0]);
+  const near = (v, w) => Math.abs(v - w) <= Math.max(3, Math.abs(by) * 0.15); const end = (i) => i.box[2] + i.box[3]; const off = (p) => p.o.box[2] - p.l.box[2]; let best = null; let far = NEAR;
+  for (let i = 1; i < pairs.length; i += 1) {
+    const p = pairs[i]; const away = Math.abs(p.l.box[2] - y); if (away > far) continue; const last = pairs.slice(0, i).filter((q) => end(q.l) <= p.l.box[2] + 1).at(-1); if (!last || !near(off(p) - off(last), by)) continue;
+    const next = pairs.slice(i, i + LASTS - 1); if (next.filter((q) => near(off(q), off(p))).length < Math.min(3, next.length)) continue; // it lasts: one that stands elsewhere alone is no step
+    const [tall, room] = [[last.l, last.o].map((x) => x.box[3]), [p.l.box[2] - end(last.l), p.o.box[2] - end(last.o)]]; const inside = [last.l, last.o].every((x) => x.box[3] >= x.box[1] - 2); const which = [...(inside ? [tall] : []), room].find(([l, o]) => near(o - l, by)); // what stands out of its box says nothing by the box's height
+    if (!which || (which === room && Math.max(...room) > WIDE)) continue;
+    const own = [last.l, last.o].map((x) => x.box[1]); const itself = near(own[1] - own[0], by); const above = [last.l, last.o].map((x) => x.box[0] - x.box[2]); // what is off: the words or picture, or only the room in the box around them
+    const extra = which === room ? { next: { kind: p.l.kind, text: p.l.text || '' } } : itself ? {} : { around: Math.abs(own[1] - own[0]) > 2 ? true : near(above[1] - above[0], by) ? 'above' : Math.abs(above[1] - above[0]) <= 2 ? 'below' : 'around', own: Math.round(own[0]) };
+    const [v, w] = which === tall && itself ? own : which; far = away; best = { y: Math.round(last.l.box[2]), kind: last.l.kind, text: last.l.text || '', live: Math.round(v), ours: Math.round(w), ...extra };
+  }
+  return best;
+}
+/** The steps of a page that fails, by what stands there: a line, or null. Whatever is wrong with a record, no check ends here. */
+export function stepHint(px, live, read) {
+  try {
+    const l = stepsOff(px); if (px.pass || !l.length || !read.exact) return null; const there = live.exact(); const named = l.map((s) => namedStep(s, there, read.exact)).filter(Boolean).filter((n, i, all) => all.findIndex((m) => m.y === n.y && m.text === n.text) === i); if (!named.length) return null;
+    const what = (i) => `the ${i.kind === 'image' ? 'picture' : i.kind} "${i.text.slice(0, 40)}"`; const say = (n) => (n.next ? `from the end of ${what(n)} (y ${n.y}) to the top of ${what(n.next)} it is ${n.live} px on the live page and ${n.ours} here` : `${n.around ? 'the box around ' : ''}${what(n)} (y ${n.y}) is ${n.live} px high on the live page and ${n.ours} here${typeof n.around === 'string' ? `, the ${n.kind === 'image' ? 'picture' : n.kind} itself ${n.own} px on both: what differs is the room ${n.around} it` : ''}`);
+    return `hint: heights that are off, each moves all that is below it: ${named.slice(0, 4).map(say).join('; ')}. Repair them together`;
+  } catch { return null; }
+}
 /** One line for a page, of its widths whose pictures pass (whatever else fails there), or null: with the verdict it has nothing to do. widths = { <w>: { pass, reasons, steps } }. Pure. */
 const drawnRight = (r) => r.pass || (!!(r.reasons || []).length && !r.error && !r.reasons.some((x) => /^(pixel|height|Δh|overflow)/.test(x)));
 export function heightLine(slug, widths) {
