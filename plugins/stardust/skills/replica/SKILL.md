@@ -174,6 +174,10 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   leaves out `/library/**`, the documents for authors. A field with a page's text, for a search, takes what a visitor reads: not the
   heading, which has its own field, and no block that holds settings or links for the code, nor an
   address on a line of its own that a block turns into something else (a film, a frame, a map).
+- What a document's metadata says is true on the live page: it stands in the page, its structured data, its address or the
+  list that names it. Never make up the rest: where the list shows `November 2024`, the field says that, not a day. Metadata
+  is public, and so is the index. What only the order needs is a field of its own that says so (`Order`, a number, the
+  newest page the highest), or the order in which the list itself names its pages.
 - A list whose data you copy into a sheet gets every column its filters, tabs and day choice ask for: without the column a
   filter finds nothing, whatever a visitor chooses, and its page fails.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
