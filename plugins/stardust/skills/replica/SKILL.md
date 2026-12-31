@@ -96,6 +96,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   pass, unless the file is too large, the site refused it, or three askings, ten minutes or more apart, did not bring it.
   `close-run.mjs` names those for the owner, each calendar or table with the day of its copy, and the old paths that need a
   rule at the CDN.
+- A film over 36 MB is too large for DA: make a smaller copy from the file that `da-media-upload.mjs` has saved, with the
+  same picture size and length (`ffmpeg`), and say in the report from what to what; where that is not possible, name the
+  film to the owner.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
   it again. Where the source lists copies of an image (`srcset`), take its largest resized copy, not the original upload,

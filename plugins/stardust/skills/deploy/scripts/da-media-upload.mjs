@@ -31,8 +31,10 @@
  *       (main_Video01.mp4 → main-video01.mp4): stored as is, its preview 404s.
  *   PDF up to 20 MB, the content-source limit for it: as a video, previewed and published itself, author
  *       /media/<scope>/<file>. A file that does not begin as a PDF is refused as FAIL not-a-pdf.
- *       Larger mp4s and PDFs, other video and audio are listed as SKIP and stay on
- *       the code origin or an external host.
+ *       Larger PDFs, other video and audio are listed as SKIP and stay on the code origin or an external
+ *       host. An mp4 over 36 MB that comes from its `source` is saved outside the project and its SKIP
+ *       line names the file: write a smaller copy (same picture size and length) to the local path of the
+ *       manifest and run the same command again.
  *   source fetch (manifest entries whose local file is absent but name a
  *       `source` URL): 2xx image bytes are saved to the local path and then
  *       uploaded; 401/403 is a hot-link bot wall — the asset EXISTS, capture it
@@ -117,9 +119,11 @@
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len, no-await-in-loop */
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { mergeLedger } from './file-lock.mjs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -160,8 +164,9 @@ start; skills/stardust/scripts/lib/da-token.mjs); never printed, never in the re
 to the ledger.
 Video (#161) and PDF: an mp4 up to 36 MB, a PDF up to 20 MB is uploaded, then previewed and published itself; author the printed
 root-relative /media/<scope>/<file>, never its content.da.live URL. Two files with one stored name: the
-later one FAILs name-collision, nothing sent for it. Bigger mp4s and PDFs, other video and audio are
-skipped and stay on the code origin or an external host.
+later one FAILs name-collision, nothing sent for it. Bigger PDFs, other video and audio are skipped and
+stay on the code origin or an external host. A bigger mp4 from a manifest is saved, and its SKIP line says
+where: write a smaller copy to the manifest's local path and run this again.
 Writes: stardust/.work/deploy/media-upload.txt, one line per file; the ledger at --ledger (not with --dry-run) and, for a manifest entry whose local
 file is absent but names a source, the fetched image bytes saved to that entry's file path.
 Prints one line per file (OK / SKIP / FAIL / HALT / DRY) and a summary. Exit 0 = no failures, 1 = any FAIL,
@@ -179,6 +184,7 @@ const SVG_MAX_BYTES = 40 * 1024;
 const VIDEO_TYPES = { '.mp4': 'video/mp4' };
 // The content-source limit for mp4 (aem.live docs, limits): a bigger file fails its preview.
 export const VIDEO_MAX_BYTES = 36 * 1024 * 1024;
+const FILM_KEEP_BYTES = 1024 * 1024 * 1024; // a larger film is only named
 // The same page's limit for a PDF.
 export const PDF_MAX_BYTES = 20 * 1024 * 1024;
 const RETRYABLE = new Set([0, 408, 425, 429, 500, 502, 503, 504]);
@@ -278,7 +284,7 @@ export function readManifest(path) {
 export function classify(name, bytes) {
   const ext = extname(name).toLowerCase();
   if (VIDEO_TYPES[ext]) {
-    if (bytes && bytes.length > VIDEO_MAX_BYTES) return { ok: false, skip: 'video-too-large', why: `${bytes.length} bytes is over the 36 MB content-source limit — ship it from the code origin or an external video host` };
+    if (bytes && bytes.length > VIDEO_MAX_BYTES) return { ok: false, skip: 'video-too-large', why: `${bytes.length} bytes is over the 36 MB content-source limit: make a smaller copy of it, with the same picture size and length (ffmpeg), and say in the report from what to what; where that is not possible, name it to the owner` };
     return { ok: true, type: VIDEO_TYPES[ext], ownPath: true };
   }
   if (ext === '.pdf') {
@@ -328,9 +334,17 @@ async function withRetries(doFetch, { retries, backoffMs, retryStatuses = RETRYA
   }
 }
 
+// A film over the limit is kept outside the project, where no commit takes it: the smaller copy is made from it.
+const filmPlace = (url) => join(tmpdir(), 'stardust-films', `${createHash('sha256').update(url).digest('hex').slice(0, 8)}-${basename(new URL(url).pathname)}`);
+async function keepFilm(url, body) {
+  const to = filmPlace(url); const part = `${to}.${process.pid}`; mkdirSync(dirname(to), { recursive: true });
+  try { await pipeline(body, createWriteStream(part)); renameSync(part, to); return to; } catch (e) { rmSync(part, { force: true }); throw e; }
+}
+
 async function fetchSource(url, opts) {
   let referer = '';
   try { referer = new URL(url).origin + '/'; } catch { return { kind: 'bad-url' }; }
+  if (opts.type === 'video/mp4' && existsSync(filmPlace(url))) return { kind: 'ok', bytes: null, size: statSync(filmPlace(url)).size, saved: filmPlace(url) };
   if (liveStopped(url)) return { kind: 'bot-wall', status: 'none: not asked, the site answered with a block page' };
   const { res, status, err } = await withRetries(() => fetch(url, { headers: { 'user-agent': SOURCE_UA, referer, accept: opts.ownPath ? `${opts.type},*/*;q=0.8` : 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, redirect: 'follow' }), opts);
   if (status === 0) return { kind: 'network', why: err };
@@ -339,10 +353,15 @@ async function fetchSource(url, opts) {
   if (status < 200 || status >= 300) { await drain(res); return { kind: 'http', status }; }
   const ct = (res.headers.get('content-type') || '').split(';')[0].trim();
   if (!ct.startsWith('image/') && !(opts.ownPath && ct.split('/')[0] === opts.type.split('/')[0])) { await drain(res); return { kind: 'not-media-response', status, contentType: ct || 'none' }; }
-  // An over-limit video or PDF is skipped on its declared length, before its body is buffered.
-  const len = Number(res.headers.get('content-length'));
-  if (opts.ownPath && Number.isFinite(len) && len > (opts.type === 'application/pdf' ? PDF_MAX_BYTES : VIDEO_MAX_BYTES)) { await res.body?.cancel().catch(() => {}); return { kind: 'ok', status, bytes: null, size: len, contentType: ct }; }
-  return { kind: 'ok', status, bytes: Buffer.from(await res.arrayBuffer()), contentType: ct };
+  // An over-limit PDF is skipped on its declared length, before its body is buffered; an over-limit film goes to disk.
+  const len = Number(res.headers.get('content-length')); const film = opts.type === 'video/mp4';
+  if (opts.ownPath && Number.isFinite(len) && len > (film ? VIDEO_MAX_BYTES : PDF_MAX_BYTES)) {
+    if (!film || len > FILM_KEEP_BYTES) { await res.body?.cancel().catch(() => {}); return { kind: 'ok', status, bytes: null, size: len, contentType: ct }; }
+    try { const saved = await keepFilm(url, res.body); return { kind: 'ok', status, bytes: null, size: statSync(saved).size, saved, contentType: ct }; } catch (e) { return { kind: 'network', why: `the film broke off: ${e.message}` }; }
+  }
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (film && bytes.length > VIDEO_MAX_BYTES) return { kind: 'ok', status, bytes: null, size: bytes.length, saved: await keepFilm(url, [bytes]), contentType: ct };
+  return { kind: 'ok', status, bytes, contentType: ct };
 }
 
 async function putMedia(bytes, type, name, daPath, opts) {
@@ -513,7 +532,7 @@ async function main() {
       if (got.kind === 'missing') { fail(`source ${got.status}`, 'missing at origin — try the rendition/delimiter repairs first, then omit; never substitute a placeholder'); return; }
       if (got.kind === 'not-media-response') { fail(`source ${got.status}`, `answered ${got.contentType}, not ${pre.ownPath ? pre.type : 'image'} bytes`); return; }
       if (got.kind !== 'ok') { fail(`source ${got.status || got.kind}`, got.why || 'fetch failed'); return; }
-      if (!got.bytes) { skipOn(classify(e.name, { length: got.size })); return; }
+      if (!got.bytes) { const c = classify(e.name, { length: got.size }); skipOn(got.saved ? { ...c, why: `${c.why}. It is saved as ${got.saved}: write the smaller copy to ${e.file}, then run this again` } : c); return; }
       bytes = got.bytes; const no = pre.ownPath ? null : pictureFault(bytes);
       if (no) { fail('not-a-picture', `${e.source} answered ${got.status} with ${no} — not saved; ask again later`); return; }
       mkdirSync(dirname(resolve(e.file)), { recursive: true });

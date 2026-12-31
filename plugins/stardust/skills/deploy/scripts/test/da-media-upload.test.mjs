@@ -626,7 +626,7 @@ await check('video: webPath gives the name the preview resolves; an underscore/u
   const urls = requests.slice(before).map((q) => `${q.method} ${q.url}`);
   assert.deepEqual(urls, [`PUT /source/${ORG}/${REPO}/media/home/main-video01.mp4`, `POST /hlx/preview/${ORG}/${REPO}/main/media/home/main-video01.mp4`, `POST /hlx/live/${ORG}/${REPO}/main/media/home/main-video01.mp4`]);
 });
-await check('video: an over-limit mp4 fetched from a manifest source is SKIP video-too-large (declared length: body never buffered; chunked: after download) — never PUT, never an image-style OK', async () => {
+await check('video: an over-limit mp4 fetched from a manifest source is SKIP video-too-large (declared length or chunked) and saved outside the project; its smaller copy goes up with the same command, nothing is fetched twice — never PUT, never an image-style OK', async () => {
   const m = join(proj, 'vmanifest.json');
   writeFileSync(m, JSON.stringify([{ file: 'fetched/big.mp4', source: `${BASE}/src/big.mp4` }, { file: 'fetched/bigchunked.mp4', source: `${BASE}/src/bigchunked.mp4` }, { file: 'fetched/small_One.mp4', source: `${BASE}/src/small.mp4` }]));
   const before = requests.length;
@@ -638,7 +638,12 @@ await check('video: an over-limit mp4 fetched from a manifest source is SKIP vid
   assert.match(r.out, /3 file\(s\) — 1 uploaded, 2 skipped \(0 not an image, 2 over the size limit\), 0 failed/);
   const puts = requests.slice(before).filter((q) => q.method === 'PUT').map((q) => q.url);
   assert.deepEqual(puts, [`/source/${ORG}/${REPO}/media/home/small-one.mp4`]);
-  assert.ok(!existsSync(join(proj, 'fetched', 'big.mp4')), 'the declared-length clip was never buffered to disk');
+  const saved = [...r.out.matchAll(/^SKIP (fetched\/big(?:chunked)?\.mp4) .* It is saved as (.+): write the smaller copy to \1, then run this again\)$/gm)].map((x) => x[2]); assert.equal(saved.length, 2, r.out);
+  for (const f of saved) { assert.equal(statSync(f).size, VIDEO_MAX_BYTES + 1); assert.ok(f.startsWith(tmpdir()) && !f.startsWith(proj)); }
+  assert.ok(!existsSync(join(proj, 'fetched', 'big.mp4')), 'nothing too large in the project');
+  writeFileSync(join(proj, 'fetched', 'big.mp4'), randomBytes(900)); const from = requests.length; const again = await run(['--scope', 'home', '--manifest', 'vmanifest.json', '--ledger', 'video-ledger.json']);
+  assert.match(again.out, /^OK fetched\/big\.mp4 -> \/media\/home\/big\.mp4/m); assert.match(again.out, /^SKIP fetched\/bigchunked\.mp4 video-too-large/m); assert.ok(!requests.slice(from).some((q) => q.url.startsWith('/src/')), 'nothing asked for again');
+  for (const f of saved) rmSync(f, { force: true });
 });
 await check('video: a 401 that persists on the preview POST halts the batch (exit 3, HALT, not failed, the rest not attempted)', async () => {
   const v5 = join(proj, 'videos5'); mkdirSync(v5, { recursive: true });
