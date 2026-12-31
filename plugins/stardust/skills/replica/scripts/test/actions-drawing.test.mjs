@@ -46,5 +46,10 @@ await check('a drawing that a control takes away, one that stands lower here, a 
   assert.deepEqual(asPicture([{ k: 'text', t: 'Paid out', drawn: true }], [{ k: 'img', t: 'Paid out' }]), []); assert.deepEqual(asPicture([row], [img]), [row]); assert.deepEqual(asPicture([row], [img], 500), []);
   const link = { ...row, href: 'https://a.example/' }; assert.deepEqual(asPicture([link], [img], 500), [link]); const { drawn, ...old } = row; assert.ok(drawn); assert.deepEqual(asPicture([old], [img], 500), [old]);
 });
+await check('a label that ours writes as text too, over a picture whose alternative text happens to hold it: text on both sides, as often as it is written', () => {
+  const pic1 = { k: 'img', t: 'Soup from a recipe in our book', x: 0, y: 0, w: 100, h: 100 }; const label = (y, more) => ({ k: 'text', t: 'Recipe', x: 10, y, w: 50, h: 20, ...more }); const drawn = { drawn: true };
+  const live = [label(10, drawn), label(300, drawn)]; assert.deepEqual(asPicture(live, [pic1, label(10), label(300)]), live); assert.deepEqual(asPicture(live, [pic1, label(300)]), [live[1]], 'written once: the other one is in the picture');
+  const text = [label(10, drawn), label(300)]; assert.deepEqual(asPicture(text, [pic1, label(300)]), [text[1]], 'what the live page writes as text takes ours first');
+});
 await browser.close(); rmSync(root, { recursive: true, force: true });
 console.log(failed ? `\nactions-drawing: ${failed} check(s) failed` : '\nactions-drawing: all checks passed'); process.exit(failed ? 1 : 0);

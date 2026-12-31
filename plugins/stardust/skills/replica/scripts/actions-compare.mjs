@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 23; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 24; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -48,13 +48,16 @@ const now = (c) => (c.after?.shows ? c.after.y : c.y);
 
 /**
  * What the live page shows, without the words of its drawings (`drawn`: actions-in-page.mjs) that stand in the alternative text of a picture of ours in the same place: a drawing is
- * one picture here (SKILL.md), and a word that is not in it stays asked for. With a name, the drawing's name counts for all its words. down = px ours stands lower. Pure.
+ * one picture here (SKILL.md), and a word that is not in it stays asked for. With a name, the drawing's name counts for all its words. Where ours writes the
+ * words as text, once for each time, they are compared as text: a picture beside them that happens to name them is another one. down = px ours stands lower. Pure.
  */
 export function asPicture(rows, ours, down = 0) {
   const pictures = ours.filter((r) => r.k === 'img' && words(r.t).length).map((r) => ({ ...r, has: new Set(words(r.t)) })); if (!pictures.length || !rows.some((r) => r.drawn)) return rows;
   const on = (r, p) => r.x === undefined || p.x === undefined || [0, down].some((d) => { const x = r.x + r.w / 2; const y = r.y + r.h / 2 + d; return x >= p.x - PLACE_TOL && x <= p.x + p.w + PLACE_TOL && y >= p.y - PLACE_TOL && y <= p.y + p.h + PLACE_TOL; });
+  const key = (r) => words(r.t).join(' '); const written = new Map(); const count = (r, n) => written.set(key(r), (written.get(key(r)) || 0) + n); const over = (r) => (r.k === 'text' && r.drawn && !r.href ? pictures.filter((p) => on(r, p)) : []);
+  ours.filter((r) => r.k === 'text').forEach((r) => count(r, 1)); rows.filter((r) => r.k === 'text' && !over(r).length).forEach((r) => count(r, -1));
   return rows.flatMap((r) => {
-    const its = r.k === 'text' && r.drawn && !r.href ? pictures.filter((p) => on(r, p)) : []; if (!its.length) return [r]; if (typeof r.drawn === 'string' && its.some((p) => words(r.drawn).every((w) => p.has.has(w)))) return [];
+    const its = over(r); if (!its.length) return [r]; if (written.get(key(r)) > 0) { count(r, -1); return [r]; } if (typeof r.drawn === 'string' && its.some((p) => words(r.drawn).every((w) => p.has.has(w)))) return [];
     const left = its.map((p) => words(r.t).filter((w) => !p.has.has(w))).sort((a, b) => a.length - b.length)[0]; return left.length ? [{ ...r, t: left.join(' ') }] : [];
   });
 }
