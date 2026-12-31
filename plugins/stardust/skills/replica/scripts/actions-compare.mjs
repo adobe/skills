@@ -154,16 +154,18 @@ export function edgesApart(l, b, shots, { read }) {
   }
   return { off, drawn: best && best.drawn, ground: best && best.ground };
 }
+/** The same link in two looks: called the same, to the same place, and it stands about there (`near` px). Another one of that name elsewhere is another link. Pure. */
+export const sameLink = (a, b, near = 150) => a.to === b.to && nameOf(a) === nameOf(b) && Math.abs(a.x - b.x) <= near && Math.abs(a.y - b.y) <= near;
 /** All that is inside these controls, however deep. */
 const inner = (list) => list.flatMap((c) => (c.inside || []).flatMap((x) => [x, ...inner([x])]));
 /**
  * Links of ours to a place in their own page that is not there: pressed they do nothing, or they were left out beside chapter links that work. The live page is asked only whether its own do the same
- * (the same place, or the same words), and where its link leads. A link our script answers (a panel, a closing cross) or that is another company's is none. Pure.
+ * (the same place, or the same words; for one that stood in a card while its controls were used, `nowhere`: the same link at about the same place), and where its link leads. A link our script answers (a panel, a closing cross) or that is another company's is none. Pure.
  */
 export function deadPlaces(live, build) {
   const all = (r) => [...r.controls, ...inner(r.controls)]; const nowhere = all(live).filter((l) => l.to && l.there === null); const told = new Set();
   const still = (d) => !d.appeared.length && !d.gone.length && !d.media.length && [d.dx, d.dy, d.scroll].every((v) => Math.abs(v || 0) < 3);
-  return all(build).filter((b) => b.to && b.there === null && !b.foreign && (b.did ? still(b.did) && (!b.did.goes || b.did.goes.endsWith(`#${b.to}`)) : b.unused === UNUSED.link) && !nowhere.some((l) => l.to === b.to || (nameOf(l) && nameOf(l) === nameOf(b)))).flatMap((b) => {
+  return all(build).filter((b) => b.to && b.there === null && !b.foreign && (b.did ? still(b.did) && (!b.did.goes || b.did.goes.endsWith(`#${b.to}`)) : b.unused === UNUSED.link) && !nowhere.some((l) => l.to === b.to || (nameOf(l) && nameOf(l) === nameOf(b))) && !(live.nowhere || []).some((l) => sameLink(l, b))).flatMap((b) => {
     if (told.has(`${b.to} ${nameOf(b)}`)) return []; told.add(`${b.to} ${nameOf(b)}`); const there = (live.links || []).find((x) => { const [page, to] = (x.href || '').split('#'); return page && to === b.to; });
     return [{ control: [nameOf(b).slice(0, 40)], what: 'leads nowhere', detail: `there is no #${b.to} on the page${there ? `, on the live page a link leads to ${there.href.slice(0, 200)}` : ''}`, ...(b.at === 'header' ? { header: true } : {}) }];
   });
@@ -241,7 +243,9 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (missing.length) say('words missing', some(missing, 14), { of: missing, instead: more.length }); if (more.length) say('words too many', some(more, 14), { of: more, instead: missing.length });
     const here = addresses(e.appeared, B); const there = addresses(d.appeared, L); const gone = [...there].filter((x) => !here.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...here].filter((x) => !there.has(x)).length });
     const past = pastScreen(l.did.appeared, e.appeared, width); if (past.length) say('ends past the screen', some(past.map(([x, y]) => `"${y.t.slice(0, 40)}" by ${y.x + y.w - width} px, on the live page it fits: ${sizes([x, y])}`), 3, '; '), { of: past.map(([x]) => x.t) });
-    const p = textBox(d.appeared); const q = textBox(e.appeared); if (!p || !q || missing.length || more.length) return;
+    // a sign without a word, the cross of a card: new here, while on the other side the card before this one had it already and it stayed. That is the order of the presses and no place. A side that never shows it lacks it
+    const stood = (r, o, record) => r.k === 'text' && r.t && !words(r.t).length && o.gone.some((g) => g.k === 'text' && words(g.t).length) && ![...o.gone, ...o.appeared].some((x) => x.t === r.t) && [...record.controls, ...inner(record.controls)].some((c) => c.text === r.t || [...(c.did?.appeared || []), ...(c.did?.gone || [])].some((x) => x.t === r.t));
+    const p = textBox(d.appeared.filter((r) => !stood(r, e, build))); const q = textBox(e.appeared.filter((r) => !stood(r, d, live))); if (!p || !q || missing.length || more.length) return;
     const apart = (k) => { const v = q[k] - p[k]; const own = v - (now(b) - now(l)); return (k === 'top' || k === 'bottom') && Math.abs(own) < Math.abs(v) ? [own, ' from its control'] : [v, '']; }; const away = (k) => Math.abs(apart(k)[0]); // in height: on the page, or from its control, whichever is less
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (!off.some((k) => k !== 'right')) return; const drawn = eyes ? drawnWords(l, b, eyes) : null; if (drawn === null || drawn > WORDS_MAX) say('another place', ((h) => (h ? `"${h[1].t.slice(0, 40)}" is ${sizes(h)}; ` : ''))(higher(l.did.appeared, e.appeared)) + off.map((k) => { const [v, of] = apart(k); return `${k} ${v > 0 ? '+' : ''}${Math.round(v)} px${of}`; }).join(', '), { by: Object.fromEntries(off.filter((k) => k !== 'right').map((k) => [k, q[k] - p[k]])) });
   };

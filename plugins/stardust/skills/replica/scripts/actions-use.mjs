@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { armScript, inFrames, installActions, lockChanges, markStart, startNow, waitedFor, whyNot, withAnswers } from './actions-in-page.mjs';
 import { noteUnder } from './opened-words.mjs';
-import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, pairs, sayLeft, sayStart, sayUnused, told } from './actions-compare.mjs';
+import { BACK, CLOSE, MORE, NEXT, SHUT_MS, UNUSED, isArrow, isDot, nameOf, pairs, sameLink, sayLeft, sayStart, sayUnused, told } from './actions-compare.mjs';
 
 export const ACTIONS_VERSION = 13; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
@@ -108,6 +108,14 @@ export function sortOfUse(c) {
 export function didTheSame(of) {
   const l = of.filter((c) => c.did); const sorts = l.map((c) => sortOfUse({ ...c, closed: undefined, inside: undefined })); const ends = new Set(l.map((c) => c.closed).filter((x) => x !== undefined));
   return l.filter((c) => !c.inside?.some((x) => x.unused === UNUSED.time && !x.ofPage)).length >= KIND_USED && sorts[0] !== null && sorts.every((s) => s === sorts[0]) && ends.size < 2;
+}
+/**
+ * A pin pressed while its own card is open takes the card away: that says nothing of what the pin brings, and it is pressed once more (`twice` in the record). Only where a control used before (`before`) had brought its name, all that
+ * went had been brought by such controls (two cards share a word like their sort: it stays when one takes the other's place), and nothing came. One that does something else at the first press is never pressed again. d = what the press did. Pure.
+ */
+export function itsCardWasOpen(c, d, before) {
+  const texts = (l) => l.filter((x) => x.k === 'text' && words(x.t) === 'words').map((x) => x.t); const gone = texts(d.gone); const name = nameOf(c); if (d.appeared.some((x) => x.k !== 'layer') || !gone.includes(name)) return false;
+  const had = new Set(before.filter((x) => x !== c && x.did).flatMap((x) => texts(x.did.appeared))); return had.has(name) && gone.every((t) => had.has(t));
 }
 /**
  * Does one of them, used, say something that is to be read nowhere else on the page, and not in another one of them either? The answer to a question, a person's life: such texts are written one by one,
@@ -321,9 +329,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // a link to another part of the page: what comes into view there was not opened by it. A list that turns its page and scrolls up changes many things
   const jumps = (d) => Math.abs(d.scroll) > 200; const seenThere = (d) => (jumps(d) && Math.min(d.appeared.length, d.gone.length) < 3 ? { ...d, appeared: [], gone: [], moved: [] } : d);
-  const result = ({ by, d: all, unclear = [], apart = false, settled = false, runs = false, stopped = null, mouse: at = null }) => { const d = seenThere(all); return {
+  const result = ({ by, d: all, unclear = [], apart = false, settled = false, runs = false, stopped = null, mouse: at = null, twice = false }) => { const d = seenThere(all); return {
     by, appeared: d.appeared.map(({ id, s, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(parts.length ? { x: g.x, y: g.y } : {}), ...(g.drawn ? { drawn: g.drawn } : {}), ...(g.href ? { href: g.href } : {}) })),
-    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12), ...(apart ? { apart } : {}) } : {}), ...(settled ? { settled } : {}), ...(stopped ? { stopped } : {}), ...(at ? { mouse: at } : {}),
+    dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, stands: d.stands, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !runs && !nav && !popup, ...(runs ? { runs } : {}), ...(unclear.length ? { unclear: unclear.slice(0, 12), ...(apart ? { apart } : {}) } : {}), ...(settled ? { settled } : {}), ...(stopped ? { stopped } : {}), ...(at ? { mouse: at } : {}), ...(twice ? { twice } : {}),
   }; };
   // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
   const links = new Map(); const learn = (c) => { if (c.kind === 'plain' && c.did.goes && !c.did.appeared.length) leads.add(c.among); if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
@@ -394,7 +402,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   // each use, with what it showed and how many parts were known to play by then: one that was credited with what such a part did is used once more (parted)
   const uses = []; const note = (c, path, r, use) => { uses.push({ c, path, use, known: parts.length, ids: [...r.d.appeared, ...r.d.gone].map((x) => x.id) }); };
-  const unsure = []; const tried = []; let lastUse = null; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
+  const unsure = []; const tried = []; const nowhere = []; let lastUse = null; let stays = null; // the last panel that did not close: { ids of what it shows, by: the control that opened it }
   const useOne = async (c, atEnd = false) => {
     tried.push(c); c.unused = c.foreign || c.off || !(c.at === 'header' && twin) ? skip(c) : UNUSED.header; if (c.unused) return;
     if (!atEnd && (isTongue(c) || leaver(c))) { c.unused = LATER; leaves.push({ c, path: [], known: leaver(c), use: async () => { tried.splice(tried.indexOf(c), 1); await useOne(c, true); } }); return; } delete c.unused; attempts += 1; alive(); let r = null;
@@ -403,7 +411,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (!r && c.barred) { c.unused = UNUSED.changes; return; }
     if (!r && !await act('here', c.id)) { const again = same(await controls(), c); if (again) { c.id = again.id; r = await press(c).catch(() => null); } if (r) delete c.unused; else c.unused ??= UNUSED.gone; } // the page has rebuilt it
     if (!r) { if (!c.unused && stays && await act('under', c.id, stays.ids)) { c.unused = UNUSED.under; c.under = stays.by; } c.unused ??= UNUSED.reach; if (c.unused === UNUSED.reach) await behind(c); return; }
-    const { d } = r; used += 1; lastUse = c; c.did = result(r); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
+    if (kindOf(c) && !quit && itsCardWasOpen(c, r.d, tried)) { const more = await press(c).catch(() => null); if (quit) { c.unused = UNUSED.left; return; } if (more?.d.appeared.length) r = { ...more, twice: true }; }
+    const { d } = r; used += 1; lastUse = c; c.did = result(r); if (!ours && !quit && (d.appeared.length || d.gone.length)) (await act('nowhere').catch(() => [])).forEach((x) => { if (nowhere.length < 60 && !nowhere.some((o) => sameLink(o, x, 20))) nowhere.push(x); }); const again = async () => { tried.splice(tried.indexOf(c), 1); await useOne(c); }; note(c, [], r, again); if (r.asks) unsure.push({ c, path: [], use: again }); learn(c); if (c.to) c.did.top = await act('topOf', c.to); c.after = await act('after', c.id); if (!c.did.none && !quit) await picture(c, String(c.n));
     const swaps = d.gone.filter((g) => g.k !== 'layer').length * 2 > d.appeared.length; const jumped = jumps(d); const asks = c.at === 'header' && d.appeared.some((x) => x.k === 'field'); // a search that opens in the header's own place, however much it takes away, is a panel and no swap
     const within = !!missing?.some((m) => m.startsWith(`${c.step}\n`) && m !== `${c.step}\n`) || !!only?.way.startsWith(`${wayOf([], c)} › `); // something in it is what this load is for
     const opens = d.appeared.length > 0 && (!swaps || asks || within) && !jumped;
@@ -504,7 +513,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const learnt = lost && quit.by.id !== undefined && !quit.by.href && !leavers.some((x) => x.way === quit.by.way) ? [{ way: quit.by.way, to: quit.to }] : []; const goers = [...leavers.filter((x) => leaves.some((l) => l.known === x)), ...learnt];
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
+    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(nowhere.length ? { nowhere } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
 // how one of a kind is made stays with those that were used: another load of the page counts them (`had`)
@@ -532,7 +541,7 @@ export function actionsText(r, { header = false } = {}) {
   const read = (c, pad) => { // → { its line, and below it: the words that appear, the controls among them }
     const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`); const { name, x: left, y: top } = nameAt(c);
     const did = c.unused ? (c.kind === 'send' ? 'form, not pressed: what the page says to an empty form is not known, read it in its code' : `not used: ${sayUnused(c)}${c.stopped ? ` (stopped: ${c.stopped.join(', ')})` : ''}`) : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
-      d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
+      d.twice ? 'pressed twice (its own card was open and closed at the first press)' : d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.runs ? 'sets something moving that does not stop' : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '', d.stopped ? `stopped: ${d.stopped.join(', ')}, what shows then may be its failure` : '',
     ].filter(Boolean).join('; ');
     const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.late ? `; not there at first: it came ${c.came ? `after "${c.came}" was pressed` : 'later'}` : ''}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
@@ -587,10 +596,11 @@ export function joinMissing(r, next, rename = (f) => f) {
   let joined = 0; const pictures = (c) => { if (c.did?.picture) c.did.picture.f = rename(c.did.picture.f); (c.inside || []).forEach(pictures); };
   const walk = (had, got) => { for (const c of had) {
     const m = got.find((x) => stepOf(x, got) === stepOf(c, had)); if (!m) continue; // eslint-disable-line no-continue
-    if (![UNUSED.time, UNUSED.left].includes(c.unused)) { if (c.inside && m.inside && names(c.inside) === names(m.inside)) walk(c.inside, m.inside); } else if (m.did || !NO_ANSWER.includes(m.unused)) { pictures(m); delete c.unused; for (const k of ['unused', 'did', 'after', 'closed', 'shut', 'atOnce', 'went', 'inside', 'unsure', 'under', 'stopped', 'came']) if (m[k] !== undefined) c[k] = m[k]; if (c.did) c.apart = true; joined += 1; }
+    if (![UNUSED.time, UNUSED.left].includes(c.unused)) { if (c.inside && m.inside && names(c.inside) === names(m.inside)) walk(c.inside, m.inside); } else if (m.did || !NO_ANSWER.includes(m.unused)) { pictures(m); delete c.unused; for (const k of ['unused', 'did', 'after', 'closed', 'shut', 'atOnce', 'went', 'inside', 'unsure', 'under', 'stopped', 'came', 'made']) if (m[k] !== undefined) c[k] = m[k]; if (c.did) c.apart = true; joined += 1; }
   } }; if (!why) walk(r.controls, next.controls);
   // a pin of the page's own map, met again in a card: it is answered for where it stands in the page
   const answered = new Set(r.controls.filter((c) => c.did || c.unused === UNUSED.kind).map((c) => `${c.kind} ${nameOf(c)}`)); const settle = (l) => l.forEach((c) => { if (c.ofPage && c.unused === UNUSED.time && answered.has(`${c.kind} ${nameOf(c)}`)) { c.unused = UNUSED.kind; joined += 1; } settle(c.inside || []); }); if (!why) settle(r.controls);
+  if (!why) for (const x of next.nowhere || []) if (!(r.nowhere ||= []).some((o) => sameLink(o, x, 20))) r.nowhere.push(x);
   if (next) { r.forms.push(...next.forms); r.requests.push(...next.requests); r.ms += next.ms; r.at = next.at; if (joined) { r.used += next.used; r.tries += next.tries; } for (const m of (joined && next.restless) || []) if (!r.restless.some((x) => x.k === m.k && x.t === m.t)) r.restless.push(m); }
   r.late = lateOf(r.controls); if (r.left) { r.left.lost = unusedOf(r.controls, UNUSED.left); if (!r.left.lost && !r.left.open) delete r.left; }
   r.more = { loads: (r.more?.loads || 0) + 1, joined: (r.more?.joined || 0) + joined, ms: (r.more?.ms || 0) + (next?.ms || 0), ...(why ? { why } : {}), ...(joined ? {} : { end: true }) }; return { joined, why };

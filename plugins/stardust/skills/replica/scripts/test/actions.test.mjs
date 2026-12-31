@@ -342,6 +342,9 @@ await check('a link of ours to a place that is not on its page is a fault, also 
   assert.deepEqual(says([], dead()), ['action "Bed" leads nowhere: there is no #rooms on the page']); assert.deepEqual(says([], dead(), [{ t: '', href: 'https://a.example/hotel#rooms' }]), ['action "Bed" leads nowhere: there is no #rooms on the page, on the live page a link leads to https://a.example/hotel#rooms']);
   assert.deepEqual(says([], dead({ did: undefined, unused: UNUSED.link })).length, 1); assert.deepEqual(says([dead()], dead()), []); assert.deepEqual(says([dead({ text: 'Other', says: 'Other' })], dead()), []);
   for (const more of [{ there: 'Rooms' }, { did: did({ goes: '/a#rooms', gone: [row('Bed')] }) }, { did: did({ goes: '/hotel' }) }, { did: undefined, unused: UNUSED.time }, { did: undefined, foreign: true, unused: UNUSED.foreign }]) assert.deepEqual(says([], dead(more)), []);
+  // noted on the live page while its cards were open: that same link, at about that place. Another one of the name, or to another place, does not speak for it
+  const noted = (more) => compareActions(rec([], { nowhere: [{ text: '×', says: 'Close popup', to: 'close', x: 340, y: 1000, ...more }] }), rec([dead({ text: '×', says: 'Close popup', to: 'close', x: 335, y: 1045, did: did({ goes: '/a#close' }) })]), { place }).problems.filter((p) => p.what === 'leads nowhere').length;
+  assert.deepEqual([{}, { y: 3000 }, { x: 20 }, { to: 'shut' }, { says: 'Close the menu' }].map(noted), [0, 1, 1, 1, 1]);
 });
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {
@@ -389,6 +392,12 @@ await check('page links: another page number fails; one side that counts from 0 
 await check('goes elsewhere; 8 px is no other place, 9 px is', () => {
   assert.deepEqual(said([c('Go', { did: did({ goes: 'http://a/x' }) })], [c('Go', { did: did({ goes: 'http://b/y' }) })])[0], ['action "Go" goes elsewhere: to /y, on the live page to /x']);
   const at = (x) => [c('Go', { did: did({ appeared: [row('hello', { x })] }) })]; assert.deepEqual(said(at(100), at(108))[0], []); assert.match(said(at(100), at(109))[0][0], /another place: left \+9 px/);
+});
+await check('a card\'s cross that stayed from the card before is no other place; one that stands elsewhere, or is not there at all, is told', () => {
+  const x = (o = {}) => row('×', { x: 300, y: 40, w: 9, ...o }); const card = (n, ...more) => [row(`House ${n}`, { x: 100 }), ...more]; const two = (first, second, gone) => [c('A', { x: 20, did: did({ appeared: first }) }), c('B', { x: 60, did: did({ appeared: second, gone }) })];
+  const fresh = two(card(1, x()), card(2, x()), []); const stayed = two(card(1, x()), card(2), [row('House 1', { x: 100 })]); assert.deepEqual([said(fresh, stayed)[0], said(stayed, fresh)[0]], [[], []], 'on either side');
+  const none = two(card(1), card(2), [row('House 1', { x: 100 })]); assert.ok(said(fresh, none)[0].some((p) => /^action "B" another place/.test(p)), 'ours never shows it'); const first = two(card(1, x()), card(2), []); assert.ok(said(fresh, first)[0].some((p) => /^action "B" another place/.test(p)), 'no card was open before');
+  const moved = two(card(1, x()), [row('House 2', { x: 140 })], [row('House 1', { x: 100 })]); assert.ok(said(fresh, moved)[0].some((p) => /^action "B" another place/.test(p)), 'the words stand elsewhere'); const off = two(card(1, x()), card(2, x({ x: 60 })), []); assert.ok(said(fresh, off)[0].some((p) => /^action "B" another place/.test(p)), 'the cross stands elsewhere');
 });
 await check('a picture that differs is a note; a link the live page shows as a button is no fault', () => {
   const one = (x) => c('Go', { did: did({ appeared: [row('hello')], box: { x: 100, y: 140, r: 190, b: 160 }, picture: { f: 'a.png', y: 0 } }), x }); const img = { width: 400, height: 300, data: Buffer.alloc(400 * 300 * 4) };

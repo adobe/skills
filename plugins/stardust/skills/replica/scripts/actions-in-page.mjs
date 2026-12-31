@@ -331,6 +331,8 @@ export function installActions() {
       }];
     });
   };
+  /** Links that show now and lead to a place of the page that is not there. A closing cross that comes only with a card is met here, also where no time is left to go through the page again. */
+  S.nowhere = () => (fresh(), all().some((e) => { const k = e.localName === 'a' && chapter(e); return k && !named(k) && shown(e); }) ? S.controls(null).filter((c) => c.to && c.there === null && !c.foreign).map(({ text: t, says, to, x, y }) => ({ text: t, says, to, x, y })) : []);
   /** The header with everything in it, hidden panels too: on two pages with the same one its menus need to be used once. */
   S.header = () => {
     const heads = [...document.querySelectorAll('header,[role=banner],nav')].filter((e) => !e.closest('main,article,footer') && !e.closest(FOREIGN)); const out = new Set();
