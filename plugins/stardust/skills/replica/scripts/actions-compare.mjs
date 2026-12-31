@@ -20,6 +20,7 @@ export const isArrow = (c) => STEP.test(nameOf(c)) && !/\d/.test(nameOf(c)); exp
 export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', choice: 'a choice with no form around it', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', under: 'under a panel that stays open', gone: 'no longer there', kind: 'like others that were used, which all did the same', left: 'the page was left before', header: 'same header as an earlier page', changes: 'would change something', stopped: 'not pressed through: would change something' };
 export const SHUT_MS = 1200; // a menu that opens under the mouse may take this long to go after the mouse has left it: many wait a moment, so that a hand that slips loses nothing
 export const PLACE_TOL = 8; // px an open panel may be away from its place
+const MENU_TOP = 300; // px from the top of a page in which a header's own controls stand
 const INSTEAD = 0.6; // the least share of what the live page shows or moves that ours has to have in its place. Two states of one panel are seldom equally long, so not 1; a panel with only its heading, or half empty, stays below it
 const WORDS_MAX = 1; // % of the pixels of the opened words that may differ where their boxes stand elsewhere: more than that, and they do
 const LOOKS_MAX = 10; // % of an open area that may differ before it is noted
@@ -34,6 +35,11 @@ const lost = (a, b) => [...a].flatMap(([w, n]) => Array(Math.max(0, n - (b.get(w
 const net = (a, b) => { const m = new Map(); lost(bag(a), bag(b)).forEach((w) => m.set(w, (m.get(w) || 0) + 1)); return m; };
 const overlap = (a, b) => { const x = new Set(words(a)); const y = new Set(words(b)); return x.size && y.size ? [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size) : 0; };
 const some = (list, n, sep = ' ') => list.slice(0, n).join(sep) + (list.length > n ? ` … (${list.length})` : '');
+/**
+ * Which menu this is, by the controls a header has at its place at the top: their words, height on the page and size. Not the header's key, in which every page has its own link marked and its own
+ * path: nine pages with one menu had nine of them. Two records of one menu say the same, '' = none there. Pure.
+ */
+export const menuOf = (record) => ((record || {}).controls || []).filter((c) => c.at === 'header' && !c.foreign && c.y < MENU_TOP).map((c) => [nameOf(c), ...[c.y, c.w, c.h].map((n) => Math.round(n / 4))].join('|')).sort().join('\n');
 /** The number of the page an address asks for: ?page=3, /page/3. */
 const pageNo = (a) => { const m = /[?&](?:page|paged|pg|p)=(\d+)|\/page\/(\d+)/i.exec(a || ''); return m ? Number(m[1] ?? m[2]) : null; };
 /** Do both links lead to the same place in the page? The name of the place may stand on a heading here and on the box around it there. */

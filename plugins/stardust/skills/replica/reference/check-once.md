@@ -259,8 +259,8 @@ not on the live page, or when a control in what it opens starts or ends more tha
 (`shows controls that start or end elsewhere` names one, both edges and how far; how wide the unseen area of a link is
 doesn't count). The menus of a header that several pages
 share are used on the first one, and fail that page. A page's actions are used once its pictures and texts pass at every
-width, or when it fails a second time, the home page's in its first check already, so that you can repair both in one
-round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a
+width, or when it fails a second time, the home page's in its first check already, as those of the first page with
+another menu, so that you can repair both in one round; and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a
 script can break without a pixel changing. When only `styles/` changed since the page passed, it is `actions owed`: not
 passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them by
 itself, but not while a page that was set aside still has its `--again` (the home page's it uses all the same). So end

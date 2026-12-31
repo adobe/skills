@@ -25,7 +25,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-states.mjs';
-import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
+import { ONCE_MORE, RULES, UNUSED, bothSay, compareActions, headerOnce, livesOwn, menuOf, notCome, pressItems, sayAction, sayNotCome, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, MORE_LOADS, apartOf, barredOf, heldOf, joinRecord, missingOf, recordActions, useOwed } from './actions-use.mjs';
 import { CHOICES_MS, judgeChoices, tryChoices, worthALoad } from './choices.mjs';
 import { watchScript, withAnswers } from './actions-in-page.mjs';
@@ -1622,6 +1622,15 @@ async function checkNow(o) {
   const waits = new Map(); const ended = (slug, w) => { const x = waits.get(`${slug} ${w}`); if (x) x.done(); };
   // (unless it is judged after them: then the first of them uses the menus)
   const turn = new Map(); const menusFirst = async (slug, w) => { const live = liveActions(o, slug, w); const at = live && live.first.header.same; const x = at && !(turn.get(at) > turn.get(slug)) && waits.get(`${at} ${w}`); if (x) await x.ready; };
+  /**
+   * The first page with a menu that no check has used yet uses it in its first check, as the home page does, also where its picture fails: on a site with two headers
+   * what is wrong with the second one was known an hour later than it could have been. The home page's own is taken as used. → true for one page of a menu (menuOf) and width.
+   */
+  const menuSeen = new Map(); const firstWithMenu = (slug, w) => {
+    if (!wants(w)) return false; const of = (s) => { const l = liveActions(o, s, w); return l ? menuOf(l.first.header.same ? l.owner : l.first) : ''; }; const it = of(slug); if (!it) return false;
+    if (!menuSeen.has(w)) menuSeen.set(w, new Set(readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).filter((f) => (((readJson(join(out, 'pages', f)) || {}).widths || {})[w] || {}).actions).map((f) => of(f.slice(0, -5))).concat([...chosen.values()].filter(isHome).map((p) => p.slug === slug ? '' : of(p.slug)))));
+    if (menuSeen.get(w).has(it)) return false; menuSeen.get(w).add(it); return true;
+  };
   /** The answer about the actions of a page × width that were used with the code of now. A use that failed has none: an older record is no answer. */
   const actionsOf = async (slug, w, old) => { const u = used.get(`${slug} ${w}`); if (u && u.error) { const lost = lostUse(u.error); return { error: `its actions could not be used: ${u.error}`, ...(lost ? { lost } : {}) }; } await Promise.all([...menus.values()].map((m) => m.ready)); return judgeActions(o, slug, w, old); };
   const lane = lanes(o.browsers);
@@ -1815,7 +1824,7 @@ async function checkNow(o) {
     const seen = {}; const told = {}; const all = Promise.all(o.widths.map((w) => new Promise((ok) => { told[w] = () => { if (!seen[w]) seen[w] = see(w); ok(seen[w].ok); }; }))).then((l) => l.every(Boolean));
     for (const w of o.widths) if (!open.includes(w)) told[w]();
     const dueNow = (w) => acts.get(`${slug} ${w}`) === 'now' && !used.has(`${slug} ${w}`); const giveUp = () => { for (const w of o.widths) ended(slug, w); }; // nobody waits for its menus
-    const inLoad = o.widths.every((w) => (open.includes(w) ? rows[w].pass : seen[w].ok)) ? open.filter(dueNow) : []; const opening = isHome(chosen.get(slug)) && !Object.values(prev.widths || {}).some((r) => r.actions || r.fails > 0); if (!inLoad.length && open.length && !opening) giveUp();
+    const inLoad = o.widths.every((w) => (open.includes(w) ? rows[w].pass : seen[w].ok)) ? open.filter(dueNow) : []; const opening = isHome(chosen.get(slug)) && !Object.values(prev.widths || {}).some((r) => r.actions || r.fails > 0); const newMenu = o.widths.filter((w) => dueNow(w) && !((prev.widths || {})[w] || {}).actions && firstWithMenu(slug, w)); if (!inLoad.length && open.length && !opening && !newMenu.length) giveUp();
     await Promise.all(inLoad.map((w) => menusFirst(slug, w)));
     if (open.length) await lane(() => browse(o, null, async () => {
       const b = await front.openBrowser({ mode: 'chrome' });
@@ -1827,9 +1836,9 @@ async function checkNow(o) {
       } finally { await b.close().catch(() => {}); }
     }), true);
     // or where it failed before and still does: what its actions do wrong is on the list while it has rounds left. The home page's, with the menus, are
-    // on it from its first check on: their repair takes as long as that of the pictures
-    const early = !await all && (opening || Object.values(prev.widths || {}).some((r) => r.fails > 0)); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
-    const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || judged(w))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
+    // on it from its first check on: their repair takes as long as that of the pictures. So are those of the first page with another menu
+    const known = opening || Object.values(prev.widths || {}).some((r) => r.fails > 0); const early = !await all && (known || newMenu.length > 0); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
+    const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || (judged(w) && (known || newMenu.includes(w))))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
     await watchOurs(slug, build, seen); await allDay(slug, build, seen, got); await daysOn(slug, build, seen, got); await pressCards(slug, build, seen);
     const old = filesLeft(p); for (const x of Object.values(seen)) if (x.read && !x.read.error) x.read.files = old;
     const own = Object.keys(entriesOf.get(slug) || {}).filter((k) => k.startsWith('block ')).map((k) => k.slice(6)); const asks = {}; // the files it asked for, as they are now
