@@ -254,7 +254,7 @@ export function cssIconsInPage(most) {
   } }; walk(document); return out;
 }
 /** The boxes of a map: its tiles, pins and words are the service's own, and others at every load. */
-const MAP = /\.(gm-style|mapboxgl-map|maplibregl-map|leaflet-container|ol-viewport|esri-view)(?![\w-])/;
+export const MAP = /\.(gm-style|mapboxgl-map|maplibregl-map|leaflet-container|ol-viewport|esri-view)(?![\w-])/;
 const inMaps = (els) => { const m = new Set(); for (const e of els) if (e && (m.has(e.parent) || MAP.test(e.sel || ''))) m.add(e.i); return m; };
 /** Widths of a page whose pixels passed its last check. */
 const passedAt = (slug) => { try { return Object.entries(JSON.parse(readFileSync(`${GATES}/check/pages/${slug}.json`, 'utf8')).widths).filter(([, x]) => x.pixelPass).map(([w]) => Number(w)); } catch { return []; } };
