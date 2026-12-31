@@ -180,6 +180,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   newest page the highest), or the order in which the list itself names its pages.
 - A list whose data you copy into a sheet gets every column its filters, tabs and day choice ask for: without the column a
   filter finds nothing, whatever a visitor chooses, and its page fails.
+- A list that drops past days (events, opening hours) gets every day ahead that the live list gives a visitor, not only those
+  your captures show: one that runs empty next week is broken next week. Your report says after which day it is empty.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
   documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait, not at the end
