@@ -52,6 +52,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 // browser.mjs lives in the master skill's scripts dir: the plugin tree (skills/diff/scripts ↔ skills/stardust/scripts)
 // or the project copy (scripts/diff ↔ scripts/stardust).
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
