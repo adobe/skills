@@ -398,6 +398,8 @@ const captureFile = (slug, w) => join(GATES, `all-${w}`, slug, 'live-snapshot.js
 const frozen = (widths) => [...new Set(widths.flatMap((w) => { const d = join(GATES, `all-${w}`); return existsSync(d) ? readdirSync(d).filter((s) => existsSync(captureFile(s, w))) : []; }))].sort();
 /** The style sheets that the freeze has kept of a page, of all its widths. */
 const keptSheets = (slug) => [...new Map(WIDTHS.flatMap((w) => { try { return JSON.parse(readFileSync(join(dirname(captureFile(slug, w)), 'baseline.json'), 'utf8')).sheets || []; } catch { return []; } }).map((s) => [`${s.at} ${s.file}`, s])).values()];
+/** A page of the source as it was saved: { html, files, kept } for savedSheets, or null. */
+export const savedPage = (slug) => { const f = `stardust/current/pages/${slug}.html`; return existsSync(f) ? { html: readFileSync(f, 'utf8'), files: cssFiles('stardust/current'), kept: keptSheets(slug) } : null; }; // eslint-disable-line no-use-before-define
 const load = (slug, widths) => widths.filter((w) => existsSync(captureFile(slug, w))).map((w) => JSON.parse(readFileSync(captureFile(slug, w), 'utf8')));
 const lineKey = (e) => `${keyOf(e)}|${e.attrs.href || ''}|${file(sourceOf(e))}`;
 const OTHERS = 3; // pages whose header and footer are read to know what is shared

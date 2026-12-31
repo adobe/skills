@@ -1720,7 +1720,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
     if (words) {
       await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })); await page.evaluate(layerPassScript(0));
-      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); read.above = await reader.overBeside(page); read.jumps = await reader.jumpsBeside(page); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
+      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); read.above = await reader.overBeside(page); read.jumps = await reader.jumpsBeside(page); read.reach = await reader.reachBeside(page, false); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1

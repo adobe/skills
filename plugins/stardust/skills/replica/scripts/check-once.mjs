@@ -51,13 +51,14 @@ import { headRepairs, headsInPage, lostHeads } from './reader-heads.mjs';
 import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
-import { frameLine, readSide, STOOD_STILL } from './page-file.mjs';
+import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
 import { readPng } from './png-fast.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, savedLists, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
+import { askReach, savedReach, toAsk, unreached } from './menu-reach.mjs';
 import { jumpRepairs, jumpsInPage, LEAST, watchSections } from './page-jumps.mjs';
 import { keepPoints, placesLine, pointIn, pointsHere } from './served-from.mjs';
 import { dataRepairs, kindsIn, searchDataInPage } from './search-data.mjs';
@@ -467,7 +468,7 @@ export function widthResult(row, read) {
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!pixelOk && read && read.drift) r.reasons = r.reasons.map((l) => (/^pixel /.test(l) ? `${l} (${read.drift})` : l)); // on the line it explains: a line of its own would count as a cause
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
-  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []), ...(read.dead || []), ...(read.lapsed || [])); if (read.files) r.reasons.push(read.files);
+  if (read.still) r.reasons.push(read.still); r.reasons.push(...(read.stands || []), ...(read.designs || []), ...(read.dead || []), ...(read.unreached || []), ...(read.lapsed || [])); if (read.files) r.reasons.push(read.files);
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"${m.held ? ' (it is in our page, but a visitor does not see it at this width)' : ''}`).join(', ')}`);
   if (read.actions) { r.actions = read.actions; r.reasons.push(...actionReasons(r.actions)); if (r.actions.error) return { ...r, error: r.actions.error, ...actionsLost(r) }; }
@@ -1086,6 +1087,8 @@ export const lookBeside = async (page, refused) => { await page.emulateMedia({ r
 export const overBeside = (page) => page.evaluate(overLink).catch(() => ({ cards: 0, asked: 0, places: [], failed: true }));
 /** What of the page moved while it came (page-jumps.mjs): last, it takes the header's style away for a moment. */
 export const jumpsBeside = (page) => page.evaluate(jumpsInPage, LEAST).catch(() => null);
+/** Which links and buttons of header, menu and footer the mouse does not reach there (menu-reach.mjs): after all else, it goes one screen down and back. */
+export const reachBeside = (page, used) => askReach(page, used).catch((e) => ({ failed: last(e.message.split('\n')[0]) }));
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is scrolled through once more and read again, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
 export async function readPage({ newContext, newPage, goto, uncountedScript, keepIn, keptIn }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, tidy = null, clock = null, first = [], locale = 'en-US' } = {}) {
@@ -1115,7 +1118,7 @@ export async function readPage({ newContext, newPage, goto, uncountedScript, kee
       let prev = sig(); let still = 0;
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
-    const take = async () => { const late = await drawn(); const said = await sayPage(page, asks, own, { res, late }); if (tidy) await tidy(page).catch(() => {}); tidy = null; return { ...said, look: await page.evaluate(lookInPage, [...own.refused].sort()).catch(() => null), above: await overBeside(page), jumps: await jumpsBeside(page) }; };
+    const take = async () => { const late = await drawn(); const said = await sayPage(page, asks, own, { res, late }); if (tidy) await tidy(page).catch(() => {}); tidy = null; return { ...said, look: await page.evaluate(lookInPage, [...own.refused].sort()).catch(() => null), above: await overBeside(page), jumps: await jumpsBeside(page), reach: await reachBeside(page, !!use) }; };
     let read = await take(); const lacked = lacks ? lacks(read) : [];
     if (lacked.length) {
       const room = () => limitMs - (Date.now() - begun) - 5000; await page.evaluate(strollInPage, Math.max(0, Math.min(ARRIVE_MS, room())));
@@ -1549,6 +1552,17 @@ async function checkNow(o) {
     });
     for (const [w, lines] of Object.entries(overFaults(reads))) reads[w].dead = lines;
   };
+  /** What of our header, menu and footer the mouse does not reach, held against the saved page of the source where something is covered (menu-reach.mjs): a fault at its width. */
+  const savedSays = new Map(); const menuReach = async (slug, seen) => {
+    const l = Object.entries(seen).filter(([, x]) => x && x.read && !x.read.error && !x.reused && x.read.reach).map(([w, { read }]) => ({ w: Number(w), read, reach: read.reach, live: liveSide(o, slug, w) })).filter((x) => x.live); const key = (x) => `${slug} ${x.w}`;
+    for (const { read, reach } of l.filter((x) => x.reach.failed)) read.notes = [...(read.notes || []), `header, menu and footer: whether the mouse reaches them was not asked: ${reach.failed}`]; const asked = l.filter((x) => !x.reach.failed);
+    const ask = asked.filter((x) => !savedSays.has(key(x)) && toAsk(x.reach, x.live).length); const saved = ask.length ? savedPage(slug) : null;
+    if (saved) await browse(o, { step: 'menu on the saved page', slug, widths: ask.map((x) => x.w) }, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' });
+      try { await Promise.all(ask.map(async (x) => { savedSays.set(key(x), await savedReach(front, b, { ...saved, url: x.live.url, width: x.w }).catch((e) => { log(o, 'menu on the saved page', { slug, width: x.w, error: last(e.message.split('\n')[0]) }); return null; })); })); } finally { await b.close().catch(() => {}); }
+    });
+    for (const x of asked) { const said = unreached(x.reach, x.live, savedSays.get(key(x)) || null); if (said.length) x.read.unreached = said; }
+  };
   /** Where the live page keeps several designs in one place and our code reads the hour: ours once at every hour of a day (day-designs.mjs), at the widest width up to 1440. A line, no fault. */
   const days = new Map(); const allDay = async (slug, build, seen, got) => {
     if (o.stage === 'prototype') return; const w = o.widths.filter((x) => x <= 1440).sort((a, b) => b - a)[0]; const { read, reused } = seen[w] || {}; if (!read || read.error || reused) return; if (days.has(slug)) { read.day = days.get(slug); return; }
@@ -1832,7 +1846,7 @@ async function checkNow(o) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const items = [...emptyItems(live.empty), ...stillItems(readJson(seenFile(outDir(o), slug)), w)]; const unseen = judgedUnseen(items, { slug, width: w, answers: answersNow(), now: items.length ? unseenState(w) : {} });
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
-          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), cards: deadCards(live, read), above: read.above, jumps: read.jumps, refusedBy: read.refusedBy, heads: lostHeads(live, read.heads), notes: [...embedNotes(live.embeds, here.embeds, how), ...filmNotes(live.films, here.films), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less, here.lessDiffers), ...(here.stuckNotes || []).map((n) => `${w}: the note "${n.slice(0, 60)}" is open in our picture: a press on its control closed nothing, on the live page it closes`)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...unseen.problems, ...text.content], ...(unseen.unseen.length ? { unseen: unseen.unseen, unseenAt: { doc: docPath(p), dir: live.dir } } : {}) };
+          read = { ...text, ...changingText(referenceOf(o, slug, w)?.base?.other), ...turning(turnsAt(o, slug, w), here.timers), stands: stoodStill(live, here), follows: onlyOurs(live, here), cards: deadCards(live, read), above: read.above, jumps: read.jumps, reach: read.reach, refusedBy: read.refusedBy, heads: lostHeads(live, read.heads), notes: [...embedNotes(live.embeds, here.embeds, how), ...filmNotes(live.films, here.films), ...brokenNotes(referenceOf(o, slug, w)?.base?.broken, here.leaves, w), ...moveNotes(live.moves, here.moves, w, here.less, here.lessDiffers), ...(here.stuckNotes || []).map((n) => `${w}: the note "${n.slice(0, 60)}" is open in our picture: a press on its control closed nothing, on the live page it closes`)], content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...moveProblems(live.moves, here.moves, MOVE_WIDTHS.includes(Number(w))), ...unseen.problems, ...text.content], ...(unseen.unseen.length ? { unseen: unseen.unseen, unseenAt: { doc: docPath(p), dir: live.dir } } : {}) };
           const px = readJson(join(td, 'pixel.json')); const drift = driftHint(px, live, got[w]); const tall = drift || heightHint(px, live.pictures, got[w].pictures); const rule = tall && !ruled && (!drift || / of the picture "/.test(drift)) ? frameLine(slug) : ''; ruled ||= !!rule; const step = drift ? null : stepHint(px, live, got[w]); const hints = [step, rule ? `${tall}. Measured on the source, first one: ${rule}` : tall, copyHint(live.pictures, got[w].pictures, live, px)].filter(Boolean); if (hints.length) read.drift = hints.join('; '); if (px?.recoloured) read.content.push(...photoProblems(px.recoloured, liveWidths(o, slug))); read.steps = stepsOff(px); read.spaces = hardSpaces(live, got[w], px?.spots); // beside the percentage; and what no percentage shows
           const high = again ? { of: 0 } : heights(live.pictures, got[w].pictures); if (high.of) logStep(o, 'picture heights', { slug, width: Number(w), ...high, ...(px?.pictures ? { inside: px.pictures } : {}), ...(tall ? { hint: drift ? 'drift' : 'pictures' } : {}), ...(step ? { step: true } : {}) });
         }
@@ -1861,7 +1875,7 @@ async function checkNow(o) {
     // on it from its first check on: their repair takes as long as that of the pictures. So are those of the first page with another menu
     const known = opening || Object.values(prev.widths || {}).some((r) => r.fails > 0); const early = !await all && (known || newMenu.length > 0); const judged = (w) => rows[w] && !rows[w].error && seen[w].read && !seen[w].read.error;
     const rest = await all || early ? o.widths.filter((w) => dueNow(w) && (!early || (judged(w) && (known || newMenu.includes(w))))) : []; if (rest.length) { await Promise.all(rest.map((w) => menusFirst(slug, w))); await actNow(slug, rest); } giveUp();
-    await watchOurs(slug, build, seen); await allDay(slug, build, seen, got); await daysOn(slug, build, seen, got); await pressCards(slug, build, seen);
+    await watchOurs(slug, build, seen); await allDay(slug, build, seen, got); await daysOn(slug, build, seen, got); await pressCards(slug, build, seen); await menuReach(slug, seen);
     const old = filesLeft(p); for (const x of Object.values(seen)) if (x.read && !x.read.error) x.read.files = old;
     const own = Object.keys(entriesOf.get(slug) || {}).filter((k) => k.startsWith('block ')).map((k) => k.slice(6)); const asks = {}; // the files it asked for, as they are now
     for (const w of o.widths) { const l = reuse(w) ? (prev.widths[w] || {}).asked : got[w] && got[w].asked && Object.fromEntries(filesAsked(got[w].asked, own).map((f) => [f, noteOf(f, began)])); if (l && Object.keys(l).length) asks[w] = l; }
