@@ -151,19 +151,21 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; build the home page alone first: shared styles, header, footer and its blocks, publish that one document
-with `nav` and `footer`, check it, and stay with it until it passes: when its check ends, put other work down as it is, repair what
-the check names on the home page, publish, and check it alone again. Only while that check runs (from its second on) build the page
-type its first line names: its own blocks and documents, no shared code. Where it lists other pages (the latest news), publish those
-it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
+with `nav` and `footer`, check it, and stay with it for one hour from the start of that check: when a check of it ends, put other work
+down as it is, repair what it names on the home page, publish, and check it alone again. Within the hour, only while
+such a check runs (from its second on) build the page type its first line names: its own blocks and documents, no shared code. Where it lists other pages (the latest news), publish those it shows,
+not all. If the home page still fails after the hour, note what is open and let the other page types go first; repair and check it again when
+those that can pass have passed. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
 then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`../dynamics/reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
 A page with a service that refuses this address (a map, reviews; the check names it) is built and checked once like any other. Enter the refusal for
-the owner, let the pages that can pass go first, then repair its other faults and check it again. The home page keeps its place.
+the owner, let the pages that can pass go first, then repair its other faults and check it again. The home page keeps its place within its hour.
+Work on no page for more than 25 minutes without a check, finished or not: a drawing that is not right yet does not hold up what the check says about menus and words.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
-On a site with several designs build the home page's first and nothing of the others.
+On a site with several designs build the home page's first; the next one begins with the home page's second check, not after its pass.
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
