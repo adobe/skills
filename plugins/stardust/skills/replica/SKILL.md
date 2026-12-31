@@ -165,6 +165,7 @@ the owner, let the pages that can pass go first, then repair its other faults an
 Work on no page for more than 25 minutes without a check, finished or not: a drawing that is not right yet does not hold up what the check says about menus and words.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
+A repair is reported with the widths at which it was looked at.
 On a site with several designs build the home page's first; the next one begins with the home page's second check, not after its pass.
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
