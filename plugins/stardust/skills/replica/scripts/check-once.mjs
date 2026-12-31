@@ -1490,8 +1490,10 @@ async function checkNow(o) {
   const lacksOf = (slug, w) => { const live = liveSide(o, slug, w); const but = readJson(join(out, 'text-allow.json'), {})[slug]; return live && ((read) => { const t = textRead(live, read, but); return [...t.missing, ...t.content.filter((x) => /^(words|link|alt)$/.test(x.kind))].map((x) => `${x.kind} ${x.text}`); }); };
   /** Closes on our page what was closed on the live one (closedNotes), after its words are read: its picture is taken without it, its look is that picture's, and its actions are used without it. */
   const tidyOf = (slug, w) => {
-    if (o.pass.includes('--no-dismiss')) return null; const v = (k) => { const i = o.pass.indexOf(k); return i < 0 ? [] : list(o.pass[i + 1]); }; const notes = (referenceOf(o, slug, w)?.base || {}).closedNotes || null;
-    return (page) => front.dismissOverlays(page, { extra: [...v('--consent'), ...v('--dismiss')], notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false });
+    // what the freeze was given and this check was not is taken from there, as the pictures do: else the cookie question lies over every control of ours
+    const base = referenceOf(o, slug, w)?.base || {}; const given = (k) => { const i = o.pass.indexOf(k); return i < 0 ? null : o.pass[i + 1]; };
+    const how = gateAll.inheritedOpts({ consent: given('--consent'), dismiss: given('--dismiss'), noDismiss: o.pass.includes('--no-dismiss') }, base.flags); if (how.noDismiss) return null; const notes = base.closedNotes || null;
+    return (page) => front.dismissOverlays(page, { extra: [how.consent, how.dismiss].filter(Boolean).flatMap(list), notes, lateWindowMs: notes?.length ? front.NOTE_MS : 0, settleMs: 100, saveState: false });
   };
   const load = async (browser, slug, url, w, newer, use = null) => { // at the hour of its live picture (capture-clock.mjs)
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();

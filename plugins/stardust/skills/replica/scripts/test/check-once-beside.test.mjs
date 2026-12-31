@@ -15,11 +15,13 @@ const CSS = 'body{margin:0;font:16px/24px sans-serif;color:#222}main{height:2600
 const fade = '<p class="low fade">Shown by a scroll</p><script>new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting) e.target.classList.add("on"); })).observe(document.querySelector(".fade"));</script>';
 const note = '<div class="n popup"><h3>Our letter once a month</h3><p>News from the house</p><button type="button" aria-label="Close"></button></div><script>const n = document.querySelector(".n"); setTimeout(() => n.classList.add("on"), 300); n.querySelector("button").onclick = () => n.classList.remove("on");</script>';
 const more = { noted: 80 }; // px that ours is too high
-const t = await siteFixture('check-once-beside', { slugs: ['fades', 'hides', 'lacks', 'noted'], width: 768, css: CSS, body: (p, side) => `<main><h1>Page ${p}</h1><p><a href="/there">The way there</a></p>${{
-  fades: fade, hides: `<p${side === 'build' ? ' class="never"' : ''}>A line that ours never shows</p>`, lacks: side === 'live' ? '<p>A line that ours lacks</p>' : '<p>Another line</p>', noted: note }[p]}</main>${side === 'build' && more[p] ? `<div style="height:${more[p]}px;background:#f7ede8"></div>` : ''}` });
+// a question that no list of ours knows: only the freeze was told which button answers it
+const asks = '<div id="q" style="position:fixed;inset:0;background:#dec"><p>May we count this visit?</p><button type="button" id="q-no" onclick="this.parentNode.remove()">Rather go on</button></div>';
+const t = await siteFixture('check-once-beside', { slugs: ['fades', 'hides', 'lacks', 'noted', 'asks'], width: 768, css: CSS, body: (p, side) => `<main><h1>Page ${p}</h1><p><a href="/there">The way there</a></p>${{
+  fades: fade, hides: `<p${side === 'build' ? ' class="never"' : ''}>A line that ours never shows</p>`, lacks: side === 'live' ? '<p>A line that ours lacks</p>' : '<p>Another line</p>', noted: note, asks }[p]}</main>${side === 'build' && more[p] ? `<div style="height:${more[p]}px;background:#f7ede8"></div>` : ''}` });
 if (!t) process.exit(0);
 mkdirSync(join(t.cwd, 'blocks')); // without this folder no pass has a key, and nothing could stand
-const G = 'stardust/replica/gates/all-768'; const freeze = await t.freeze(); const read = (slug) => t.steps('read').filter((x) => x.slug === slug).map(({ alone, beside }) => alone || beside);
+const G = 'stardust/replica/gates/all-768'; const freeze = await t.freeze('--consent', '#q-no'); const read = (slug) => t.steps('read').filter((x) => x.slug === slug).map(({ alone, beside }) => alone || beside);
 let r;
 await t.check('a page whose text comes with a scroll passes in one load, read beside its picture', async () => {
   assert.equal(freeze.code, 0, freeze.out); const before = t.loads.build; r = await t.run('--only', 'fades'); assert.equal(r.code, 0, r.out); assert.deepEqual(read('fades'), [true]); assert.equal(t.loads.build - before, 1, 'loads of our page');
@@ -33,5 +35,9 @@ await t.check('a note closed for the picture: the look is the same in a load of 
   r = await t.run('--only', 'noted'); assert.equal(t.record('noted').look, look, r.out); assert.equal(t.record('noted').fails, 1, r.out);
   more.noted = 0; t.put('content/noted.html', '<main><div>noted, repaired</div></main>'); r = await t.run('--only', 'noted'); assert.equal(r.code, 0, r.out); const was = t.record('noted').look;
   t.put('content/noted.html', '<main><div>noted, other source, same page</div></main>'); r = await t.run('--only', 'noted'); assert.equal(r.code, 0, r.out); const { due, stands } = t.steps('pages that draw the same').pop() || {}; assert.deepEqual([due, stands], [1, 1], `its picture stands: it draws the same ${JSON.stringify([was, JSON.parse(t.get(`${G}/noted/eds.read.json`)).look])} ${r.out}`);
+});
+await t.check('what closes the cookie question is told to the freeze once: a check without it closes it too', async () => {
+  r = await t.run('--only', 'asks'); assert.equal(r.code, 0, r.out); const { look } = t.record('asks'); t.put('content/asks.html', '<main><div>asks, other source, same page</div></main>'); r = await t.run('--only', 'asks'); assert.equal(r.code, 0, r.out);
+  const { due, stands } = t.steps('pages that draw the same').pop() || {}; assert.deepEqual([due, stands, t.record('asks').look], [1, 1, look], r.out);
 });
 t.end();
