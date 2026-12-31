@@ -42,7 +42,6 @@ process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'crawl-live-state-')); // the sh
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'crawl.mjs');
-const ROSTER = join(HERE, '..', '..', '..', 'replica', 'scripts', 'extend-roster.mjs'); // writes the roster --pages-file replays
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const checkAsync = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${String(e.message).split('\n').join('\n  ')}`); } };
@@ -476,17 +475,13 @@ check('CLI: --skip-captured with a --pages list that is all captured exits 0 wit
     assert.match(plainQuery.stderr, /^\[crawl\] --skip-captured: /m);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
-check('--pages-file: one url per line, taken whole — a roster url holding a comma replays exactly (composition with extend-roster select); exclusive with --pages; missing, empty or flag-shaped exits as a usage error', () => {
+check('--pages-file: one url per line, taken whole — a roster url holding a comma replays exactly; exclusive with --pages; missing, empty or flag-shaped exits as a usage error', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crawl-pages-file-'));
   try {
-    const roster = join(dir, 'urls.txt'); const cand = join(dir, 'cand.txt');
-    writeFileSync(join(dir, 'state.json'), JSON.stringify({ site: { originUrl: 'https://example.test' }, pages: [] }));
-    writeFileSync(join(dir, 'cov.json'), JSON.stringify({ pages: [] }));
-    writeFileSync(cand, 'https://example.test/search?tags=a,b\n');
-    const sel = spawnSync(process.execPath, [ROSTER, 'select', '--candidates', cand, '--out', roster, '--state', join(dir, 'state.json'), '--coverage', join(dir, 'cov.json'), '--content', join(dir, 'none')], { encoding: 'utf8' });
-    assert.equal(sel.status, 0, sel.stderr);
+    const roster = join(dir, 'urls.txt');
+    writeFileSync(roster, 'https://example.test/search?tags=a,b\n');
     const a = parseArgs(['node', 'crawl.mjs', '--url', 'https://example.test/', '--pages-file', roster]);
-    assert.deepEqual(a.pages, ['https://example.test/search?tags=a,b'], 'one page, as selected');
+    assert.deepEqual(a.pages, ['https://example.test/search?tags=a,b'], 'one page, as listed');
     assert.deepEqual(parseArgs(['node', 'crawl.mjs', '--url', 'https://example.test/', '--pages', 'https://example.test/search?tags=a,b']).pages.length, 2, '--pages splits on commas (unchanged)');
     assert.throws(() => parseArgs(['node', 'crawl.mjs', '--pages-file', roster, '--pages', '/x']), /exclusive/);
     assert.throws(() => parseArgs(['node', 'crawl.mjs', '--pages', '/x', '--pages-file', roster]), /exclusive/);
@@ -1697,7 +1692,7 @@ if (playwrightHere) {
     const root = mkdtempSync(join(tmpdir(), 'crawl-app-'));
     const crawlOf = async (args) => {
       const out = join(root, String(args.length) + args.join('').replace(/\W/g, ''));
-      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore' });
+      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore', cwd: root });
       const code = await Promise.race([new Promise((ok) => { run.on('exit', ok); }), new Promise((ok) => { setTimeout(() => ok('timeout'), 90000); })]);
       if (code === 'timeout') run.kill();
       assert.equal(code, 0, `the crawl ends: ${args.join(' ')}`);

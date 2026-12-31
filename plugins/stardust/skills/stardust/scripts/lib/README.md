@@ -3,9 +3,7 @@
 One copy of every rule more than one stardust skill's scripts apply (the table below names each). Pure ESM, no I/O at
 import.
 Consumers import it through `../contracts.mjs`, which re-exports every file here.
-Each file's header says what it owns and which consumers it replaced; the characterization test
-(`../test/contracts-characterize.test.mjs`) pins every variant's output and the golden chain (`evals/golden/`) pins the
-pipeline's bytes, so a change here is visible before it ships.
+Each file's header says what it owns and which consumers it replaced; `../test/lib.test.mjs` pins what they answer.
 
 | file | owns |
 |---|---|
@@ -16,21 +14,18 @@ pipeline's bytes, so a change here is visible before it ships.
 | `resolve.mjs` | `layout`, `siblingCandidates`, `sibling`/`siblingPath`/`loadSibling`; `findFile`, a page's content file under a root; `documentUrl`, the URL of that document |
 | `sizing.mjs` | the measured sizing model's file (`SIZING_FILE`, `stardust/replica/sizing.json`), `readSizing` (missing model = `SizingError` naming the capture, never a default width), `mergeSizing`; used by replica's `cap-probe`/`gate-all`/`breakpoint-lint`, deploy's `qa-gate`, reskin's deployed parity |
 | `tokens.mjs` | the design tokens (`design/tokens/`, DTCG 2025.10): `flatten`, CSS names and values, `tokensCss` (the generated `styles/tokens.css`), `frontMatterTokens` (the Stitch front matter of the default mode), `impeccableSidecar`, the reverse reader `tokensFromCss`, `unresolvedAliases`; used by `design-tokens.mjs` and `design-validate.mjs` |
-| `foundation.mjs` | the foundation the tokens lack, from how the site renders; used by `design-tokens.mjs from-css`, `design-seed.mjs current` |
 | `design-files.mjs` | the optional Stitch linter (`loadLinter`: `@google/design.md` 0.4.0 when the project has it, else the lint is skipped with a note), `loadYaml` (with a built-in front-matter reader as the last fallback), `splitFrontMatter`, `toYaml`; used by `design-validate.mjs` and `design-tokens.mjs` |
 | `same-page.mjs` | when two URLs are one page (`reference-url.mjs`, gotoLive `expectUrl`); when a URL is a site's page (`sitePage`, `pathIsUrl`: crawl, spec-inventory) |
 | `live-stop.mjs` | the end of all loads of a live site that answered with a block page, for the whole run (`stardust/replica/live-stopped/<host>.json`): `liveStopped`, `stopLive`, `refuseStopped`, `stoppedLine`; used by `live-session.mjs`, extract's `crawl` and every script that asks a live site without a browser |
+| `shader-limits.mjs` | what a page's shader gets for `clamp` with its limits the wrong way round, written out before the page hands it over: `limitsInOrder`, `shadersOf`, `drawingUnsure`; read by `live-session.mjs` and `browser.mjs`, not through `contracts.mjs` |
 | `eds-fetch.mjs` | the paced fetch for the delivery hosts (`edsFetcher`, `RATE_LIMITED`, `EDS_RPS`); used by rollout's `done-check` and `verify`, and deploy's `deploy-batch` |
 | `picture.mjs` | when bytes are a picture, whatever the name, status or type say (`pictureKind`, `pictureFault`); used by deploy's `da-media-upload`, rollout's `record-delivery` and `media-reconcile` |
 | `findings.mjs` | how a lint of many pages prints a repeated finding: once, with its pages (`eachOnce`); used by deploy's `davids-model-lint` and rollout's `delivery-lint` |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
 
-Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
-`KNOWN_DIVERGENCE` rows from the characterization test and says why.
-
 ## Layout
 
-The library ships the way `browser.mjs` does (0.38.0): Setup step 7 (`../../SKILL.md`) copies the master's whole
+The library ships the way `browser.mjs` does (0.38.0): the setup (`skills/replica/SKILL.md` § Tools) copies the master's whole
 `scripts/` dir, `lib/` and `contracts.mjs` included, to `stardust/scripts/stardust/` before any other skill's script
 runs; every other skill's scripts sit at `stardust/scripts/<skill>/`.
 

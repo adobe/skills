@@ -30,7 +30,7 @@ export function stopLive(url, marker, { final = false } = {}) {
   const host = hostOf(url); if (!host) return null;
   const was = liveStopped(url); if (was && (was.final || !final)) return was;
   const stop = { host, at: new Date().toISOString(), url: String(url).split(/[?#]/)[0], marker, final };
-  if (!existsSync('stardust') || existsSync(path.join('stardust', 'SKILL.md'))) return stop; // no project here, or the plugin's own folder
+  if (!existsSync('stardust') || existsSync(path.join('replica', 'SKILL.md'))) return stop; // no project here, or the plugin's own folder
   const temp = `${fileOf(host)}.${process.pid}`;
   try { mkdirSync(LIVE_STOPPED, { recursive: true }); writeFileSync(temp, `${JSON.stringify(stop, null, 1)}\n`); renameSync(temp, fileOf(host)); } catch (e) { console.error(`[live-stop] ${fileOf(host)} could not be written, other processes go on: end them. ${e.message}`); }
   console.error(stoppedLine(stop)); return stop;

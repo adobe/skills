@@ -12,7 +12,7 @@
  *   our record:   moves [{ at, share, fields, moved, distance, limit, colour }] for each live one that moves; moved and colour only fail when two loads say so
  * The picture: a canvas shows another moment in every load. Where the live one stands still when a visitor asks for less motion (prefers-reduced-motion) and still
  * shows its drawing, that state is put into the picture, on both sides at the same place. Nothing is masked. Else the moment counts, and the record says why.
- * An animation without an end is shown at its first frame, on both sides (endlessAtStart).
+ * An animation without an end is shown at its first frame, on both sides (endlessAtStart), also one of SVG's own (<animate>). One in a picture file is out of reach.
  * Not seen: a drawing in SVG or HTML that a script moves, and what moves only under the mouse. Imported by stitch-shot.mjs and check-once.mjs.
  */
 import { readFileSync } from 'node:fs';
@@ -29,8 +29,10 @@ const FULL = 0.8; // of the drawn cells: less than that is no full drawing
 const FLOOR = 10; const CEILING = 20; // the colour distance that is always allowed, and the most that ever is
 const SEARCH_MS = Number(process.env.STARDUST_MOMENT_MS) || 24000; const SEARCH_STEP = 500; // so long ours may look for a moment that fits
 const FIRST = 1000; const LAST = 4000; // ms: the two moments after the first
+const BETWEEN = [4150, 4400]; // ms: two more for an animation without an end that shows no change in those: at 1 s and 3 s apart one that repeats every second looks the same each time
 const NEAR = 200; // px a drawing of ours may stand higher or lower
 export const SAME = 4; // fields a side
+export const EMPTY_FROM = 200 * 200; const EMPTY_PART = 0.01; const PATIENCE_MS = 5000; // px: a drawing of this size that paints less than 1 % of its open cells, also when it is given this long, is not seen
 
 /** Runs IN THE PAGE: the drawings, in document order; the elements stay behind in window.__sdMoves. `animations`: those without an end as well. */
 export function drawingsNow({ animations = true, keep = true } = {}) {
@@ -59,12 +61,19 @@ export function drawingsNow({ animations = true, keep = true } = {}) {
   }
   if (keep) { delete window.__sdOurs; window.__sdMoves = found.map((f) => f.all); window.__sdPlace = place; } return found.map(({ all: _, ...f }) => f);
 }
-/** Runs IN THE PAGE, once it is frozen: an animation without an end is shown at its start, on both sides. Frozen where it was, it stood at another moment in every load. One that began before the page (a negative delay) keeps that. */
+/** Runs IN THE PAGE, once it is frozen: an animation without an end is shown at its start, on both sides. Frozen where it was, it stood at another moment in every load. One that began before the page (a negative delay) keeps that.
+ * A drawing in SVG has a clock of its own (<animate>, begin="-3s"): it is set to its start as well, or to where the last of its animations that end has ended. */
 export function endlessAtStart() {
   const roots = [document]; for (const r of roots) for (const e of r.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot); let n = 0; const held = (window.__sdHeld ??= []);
   for (const a of new Set(roots.flatMap((r) => (r.getAnimations ? r.getAnimations() : [])))) {
     const t = a.effect && a.effect.getComputedTiming(); if (!t || t.iterations !== Infinity || a.timeline !== document.timeline || !(a.playState === 'running' || (a instanceof CSSAnimation && a.playState === 'paused'))) continue;
     try { if (a.playState === 'running') { a.pause(); held.push(a); } a.currentTime = Math.max(0, t.delay); n += 1; } catch { /* the page holds it: it stays where it is */ }
+  }
+  // where one that ends has ended, in s; one that waits for a press or for another one: 0. Its getStartTime throws once it is over
+  const ends = (a) => { const [, at, ms] = /^\s*(-?[\d.]+)(ms|s)?\s*$/.exec(a.getAttribute('begin') || '0') || []; try { return at === undefined ? 0 : at / (ms === 'ms' ? 1000 : 1) + a.getSimpleDuration() * (Number(a.getAttribute('repeatCount')) || 1); } catch { return 0; } };
+  for (const svg of roots.flatMap((r) => [...r.querySelectorAll('svg')])) {
+    if (svg.ownerSVGElement) continue; const own = [...svg.querySelectorAll('animate,animateTransform,animateMotion')]; const endless = own.filter((a) => [a.getAttribute('repeatCount'), a.getAttribute('repeatDur')].includes('indefinite')); if (!endless.length) continue;
+    if (!svg.animationsPaused()) { svg.pauseAnimations(); held.push({ play: () => svg.unpauseAnimations() }); } svg.setCurrentTime(Math.max(0, ...own.filter((a) => !endless.includes(a)).map(ends))); n += 1;
   }
   return n;
 }
@@ -186,26 +195,40 @@ const settle = (page, to) => page.evaluate(async (y) => { window.scrollTo({ top:
 const stage = async (page, list) => { const over = await page.evaluate(aloneInPage, { list, cell: CELL }); await page.waitForTimeout(100); return over; };
 /** Whatever happens in between, the page is shown whole again. */
 const whole = async (page, fn) => { try { return await fn(); } catch (e) { const n = await page.evaluate(() => (window.__sdMoves || []).length).catch(() => 0); await page.evaluate(hideDrawings, { which: Array.from({ length: n }, (_, i) => i), hide: false, all: true }).catch(() => {}); await page.evaluate(aloneInPage, { list: null }).catch(() => {}); throw e; } };
-const drawing = async (page) => { await page.waitForTimeout(600); }; // it starts to draw when it comes into view
+const drawing = async (page, ms = 600) => { await page.waitForTimeout(ms); }; // it starts to draw when it comes into view
 /** Photographs the open page at moments counted from the first: `shot` → { width, height, data }. */
 function camera(shot) { let since = 0; return { async at(ms, page) { const wait = since ? since + ms - Date.now() : 0; if (wait > 0) await page.waitForTimeout(wait); const start = Date.now(); const p = await shot(); if (!since) since = start; return p; } }; }
 
-/** The live side, before the page is frozen. → what the record keeps as `moves`; [] = nothing on it moves by itself or could. */
-export const measureDrawings = (page, how) => whole(page, () => drawingsOf(page, how));
-async function drawingsOf(page, { shot, vh, animations = true, alive = () => {} }) {
+/** Of all pairs of these pictures the one in which most of the box has changed: → changedCells of it. */
+const mostChanged = (pictures, box) => pictures.flatMap((x, k) => pictures.slice(k + 1).map((y) => changedCells(x, y, box))).reduce((a, b) => (count(b) > count(a) ? b : a));
+
+/**
+ * The live side, before the page is frozen. → { moves, empty }: what the record keeps as `moves` ([] = nothing on it moves by itself or could), and the large drawings that show
+ * nothing though nothing lies over them, not in a second look that waits longer either. Such a place is not seen: a visitor's own computer may draw something there.
+ */
+export async function measureDrawings(page, how) {
+  const names = async () => (await page.evaluate(drawingsNow, { animations: false, keep: false })).map((a) => a.name).sort().join();
+  const look = async (rest) => { const there = await names(); const empty = []; const moves = await whole(page, () => drawingsOf(page, { ...how, empty, rest })); return { there, moves, empty: empty.map(({ name, at }) => ({ name, at })) }; };
+  let r = await look(600); if (r.empty.length || await names() !== r.there) r = await look(PATIENCE_MS); // some pages put a drawing in only once its place was in view
+  return { moves: r.moves, empty: r.empty };
+}
+async function drawingsOf(page, { shot, vh, animations = true, alive = () => {}, empty, rest }) {
   await settle(page, 0); const areas = await page.evaluate(drawingsNow, { animations }); const out = [];
   for (const { from, which } of windowsOf(areas, vh)) {
-    const scroll = await settle(page, from); await drawing(page); alive(); const first = await shot(); const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, first)]));
+    const scroll = await settle(page, from); await drawing(page, rest); alive(); const first = await shot(); const now = await page.evaluate(placesNow, which); const box = new Map(which.map((i, k) => [i, inWindow(now[k], scroll, first)]));
     for (const seen of roundsOf(which.filter((i) => box.get(i)[2] > CELL && box.get(i)[3] > CELL), box)) {
       const over = await stage(page, seen.map((i) => ({ i, box: box.get(i) }))); const cam = camera(shot); const p = [await cam.at(0, page), await cam.at(FIRST, page)]; alive();
       const early = new Map(seen.map((i) => [i, changedCells(p[0], p[1], box.get(i))])); const all = (i) => new Uint8Array(early.get(i).length).fill(1); const enough = (m) => m.share >= LIVE_SHARE && m.fields >= LIVE_FIELDS;
       if (seen.some((i) => areas[i].kind === 'canvas' || !enough(movedBy(early.get(i), all(i), box.get(i))))) p.push(await cam.at(LAST, page)); const end = p.at(-1); const late = new Map(seen.map((i) => [i, changedCells(p[1], end, box.get(i))])); alive();
+      const hidden = p.length > 2 ? seen.filter((i) => areas[i].kind === 'animation' && ![early, late].some((l) => enough(movedBy(l.get(i), all(i), box.get(i))))) : [];
+      if (hidden.length) { const more = [...p]; for (const ms of BETWEEN) more.push(await cam.at(ms, page)); for (const i of hidden) late.set(i, mostChanged(more, box.get(i))); alive(); }
       await page.evaluate(hideDrawings, { which: seen, hide: true, all: true }); await page.waitForTimeout(100); const blank = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false, all: true });
       await stage(page, null); const full = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: true }); await page.waitForTimeout(100); const without = await shot(); await page.evaluate(hideDrawings, { which: seen, hide: false });
       for (const i of seen) {
         const b = box.get(i); const drawn = changedCells(end, blank, b); const shows = changedCells(full, without, b); const solid = new Set(over[i]);
         for (let k = 0; k < drawn.length; k += 1) if (solid.has(k) || (drawn[k] && !shows[k])) { drawn[k] = 0; early.get(i)[k] = 0; late.get(i)[k] = 0; } // a visitor does not see it there
         const own = count(drawn); for (let k = 0; k < drawn.length; k += 1) if (early.get(i)[k] || late.get(i)[k]) drawn[k] = 1; // what passed there
+        const open = drawn.length - solid.size; if (areas[i].kind === 'canvas' && b[2] * b[3] >= EMPTY_FROM && open >= drawn.length / 2 && count(drawn) < EMPTY_PART * open) empty.push({ ...areas[i], at: [b[0], b[1] + scroll, b[2], b[3]] });
         if (!count(drawn)) continue; let gap = 1; let by = movedBy(early.get(i), drawn, b);
         if (!enough(by) && p.length > 2) { gap = 3; by = movedBy(late.get(i), drawn, b); }
         const colours = p.map((x) => coloursOf(x, b, drawn)); const at = [b[0], b[1] + scroll, b[2], b[3]];
@@ -245,6 +268,8 @@ async function looked(page, live, { shot, vh, alive, every = live }) {
       // a drawing may rest between its movements, after every load at the same moment: ours gets the later pair too, as the live one did
       const rests = [...look].filter(([i, l]) => l.fits && found[i] && l.a.gap !== 3 && !movesEnough(l.a, l.by)).map(([, l]) => l);
       if (rests.length) { if (p.length < 3) p.push(await cam.at(LAST, page)); alive(); for (const l of rests) { const later = pair(l, 1); if (movesEnough(l.a, later)) l.by = later; } }
+      const hidden = [...look].filter(([i, l]) => l.fits && found[i] && l.a.kind === 'animation' && !movesEnough(l.a, l.by)).map(([, l]) => l);
+      if (hidden.length) { if (p.length < 3) p.push(await cam.at(LAST, page)); const more = [...p]; for (const ms of BETWEEN) more.push(await cam.at(ms, page)); alive(); for (const l of hidden) { const any = movedBy(mostChanged(more, l.b), l.drawn, l.b); if (movesEnough(l.a, any)) l.by = any; } }
       const near = (x) => { // no moment is looked for of one that does not move: that is its fault already
         let open = false; for (const [i, l] of look) { if (!l.fits || !found[i] || l.a.kind !== 'canvas') continue; const c = coloursOf(x, l.b, l.drawn); l.distance = Math.min(l.distance, ...l.a.colours.map((y) => apart(y, c))); if (l.distance > colourLimit(l.a.own, l.a.gap) && movesEnough(l.a, l.by)) open = true; } return open; };
       let open = false; for (const x of p) open = near(x);
@@ -352,6 +377,8 @@ export function moveProblems(live, ours, asked = true) {
     if (!b.moved) return [bad(`${what} at ${placed(a)} moves on the live page and ${b.share > 0.01 ? `hardly does here: ${Math.round(b.share * 100)} % of it changes in ${b.fields} of 16 fields, there ${Math.round(a.share * 100)} % in ${a.fields}` : 'stands still here'}: rebuild its movement with our own code`)];
     return b.colour === false ? [bad(`the drawing at ${placed(a)} moves here through other colours than on the live page: ${b.distance} apart at the nearest moment, ${b.limit} is allowed. With less motion it can look right and still be another drawing`)] : []; });
 }
+/** What nobody has seen: a large drawing that is empty in the live picture. The page does not pass on it. Pure. */
+export const emptyItems = (empty) => (empty || []).map((a) => ({ kind: 'empty', name: a.name, text: `the drawing at ${placed(a)} is empty in the live picture, in two looks: NOT SEEN, a visitor may see one there. Read in the live page's script what it draws and when; if it draws something by itself, build that` }));
 /** What the owner and the builder are told, and what fails nothing. Pure. */
 export function moveNotes(live, ours, width = '', less = null, differs = null) {
   if (!live) return ['the live picture is from before movement was measured: nobody has checked whether its drawings move here too']; const out = [];

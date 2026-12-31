@@ -21,9 +21,10 @@ const PAGES = { ready: '<p>All here</p>', logo: `<p>Text</p><footer></footer><sc
 const later = { late: () => 1500, second: () => 1500, step: () => 700, any: () => Math.random() * 1800, panel: () => 0 };
 const srv = createServer((q, r) => {
   const p = q.url.slice(1); if (PAGES[p]) { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>t</title><body style="margin:0">${PAGES[p]}`); return; }
+  if (p === 'says.js') { r.setHeader('content-type', 'text/javascript'); r.end("console.error('Reviews is not configured for the domain ' + location.hostname)"); return; } if (p === 'no.js') { r.statusCode = 403; r.end(); return; }
   asked.push(p); const f = later[p.split(/[-.]/)[0]]; if (f) setTimeout(() => { r.setHeader('content-type', 'image/svg+xml'); r.end(SVG); }, f()); else if (p !== 'never.svg') { r.statusCode = 404; r.end(); }
 });
-await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const browser = await front.openBrowser({ mode: 'chrome' });
+await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); PAGES.widget = `<p>Text</p><script src="http://localhost:${srv.address().port}/says.js"></script>`; PAGES.closed = PAGES.widget.replace('says', 'no'); const browser = await front.openBrowser({ mode: 'chrome' });
 const read = async (p) => { const t0 = Date.now(); const r = await readPage(front, browser, `http://127.0.0.1:${srv.address().port}/${p}`, 360, null); return { ...r, ms: Date.now() - t0 }; };
 try {
   const ready = await read('ready'); const never = await read('never'); const panel = await read('panel');
@@ -33,6 +34,7 @@ try {
   });
   await check('a lazy picture that is put in while others are waited for: asked for too', async () => { const x = await read('second'); assert.ok(asked.includes('step-3.svg'), String(asked.filter((n) => n.startsWith('step')))); assert.ok(!x.late); });
   await check('a picture that never answers: some seconds, and it is named', () => { assert.ok(never.ms < ready.ms + PICTURES_MS + 1500, `${never.ms} ms`); assert.deepEqual(never.late.map((x) => x.split('/').pop()), ['never.svg']); });
+  await check('another host that does not serve our address: named, by its own words and by its answer', async () => { const by = async (p) => ((await read(p)).refusedBy || []).map((x) => `${x.host.split(':')[0]} ${x.why}`); assert.deepEqual(await by('widget'), ['localhost says "Reviews is not configured for the domain 127.0.0.1"']); assert.deepEqual(await by('closed'), ['localhost answers 403']); assert.equal(ready.refusedBy, undefined); });
   await check('a lazy picture in a closed panel is not asked for and holds nothing', () => { assert.ok(!asked.includes('panel.svg')); assert.ok(panel.ms < ready.ms + 700, `${panel.ms} ms, with nothing to wait for ${ready.ms}`); assert.ok(!panel.late); });
 } finally { await browser.close(); srv.closeAllConnections(); srv.close(); }
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed'); process.exit(failed ? 1 : 0);

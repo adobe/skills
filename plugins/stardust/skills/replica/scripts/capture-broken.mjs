@@ -19,8 +19,10 @@ export async function pictureAnswers(page) {
   const answers = new Map(); const asked = new Map();
   try {
     const cdp = await page.context().newCDPSession(page); await cdp.send('Network.enable');
-    cdp.on('Network.requestWillBeSent', (e) => { if (e.type === 'Image') asked.set(e.requestId, [...(asked.get(e.requestId) || []), e.request.url]); });
-    cdp.on('Network.responseReceivedExtraInfo', (e) => { const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === 'content-type'); for (const url of asked.get(e.requestId) || []) answers.set(url, { status: e.statusCode, type: type ? type[1] : '' }); });
+    // the two events of a request come in either order: the second puts them together. A picture that redirects has several addresses under one id, and the last answer is that of each
+    const got = new Map(); const add = (m, id, x) => { m.set(id, [...(m.get(id) || []), x]); const last = (got.get(id) || []).at(-1); if (last) for (const url of asked.get(id) || []) answers.set(url, last); };
+    cdp.on('Network.requestWillBeSent', (e) => { if (e.type === 'Image') add(asked, e.requestId, e.request.url); });
+    cdp.on('Network.responseReceivedExtraInfo', (e) => { const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === 'content-type'); add(got, e.requestId, { status: e.statusCode, type: type ? type[1] : '' }); });
   } catch { /* no protocol: nothing is known to be broken */ }
   return answers;
 }

@@ -752,7 +752,7 @@ const sibling = (paths) => paths.map((p) => new URL(p, import.meta.url)).find((u
 async function loadSession() {
   const live = sibling(['../../diff/scripts/measure-live.mjs', '../diff/measure-live.mjs']);
   const front = sibling(['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']);
-  if (!live || !front) throw new Error(`${live ? 'browser.mjs' : 'measure-live.mjs'} not found beside this script — copy the diff and master skills' scripts dirs to stardust/scripts/ (replica SKILL.md § Setup)`);
+  if (!live || !front) throw new Error(`${live ? 'browser.mjs' : 'measure-live.mjs'} not found beside this script — copy the diff and master skills' scripts dirs to stardust/scripts/ (replica SKILL.md § Tools)`);
   const [m, f] = await Promise.all([import(live.href), import(front.href)]);
   return { ...m, isLiveHttpUrl: f.isLiveHttpUrl };
 }

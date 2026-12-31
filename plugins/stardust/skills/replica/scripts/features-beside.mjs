@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { notInMine } from './run-queue.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DYNAMICS = ['../../dynamics/scripts', '../dynamics'].map((p) => join(HERE, p)).find((d) => existsSync(join(d, 'used.mjs')));
@@ -41,7 +42,7 @@ export function featuresBeside({ origin, first, ready, home, browsers, children,
     await first; if (over || !await ready()) return; const u = await import(join(DYNAMICS, 'used.mjs')); const now = u.featuresNow(origin);
     if (!now.list) { console.log(noList(u.seenOnSource())); return; } if (!now.due.length) return; const from = Date.now();
     const code = await new Promise((ok) => {
-      child = spawn(process.execPath, [join(DYNAMICS, 'dynamics-check.mjs'), '--origin', origin, '--open', ...(home ? ['--home', home] : [])], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, STARDUST_MAX_BROWSERS: String(browsers) } });
+      child = spawn(process.execPath, [join(DYNAMICS, 'dynamics-check.mjs'), '--origin', origin, '--open', ...(home ? ['--home', home] : [])], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...notInMine(), STARDUST_MAX_BROWSERS: String(browsers) } });
       let said = ''; child.stderr.on('data', (d) => { said = (said + d).slice(-2000); }); children.add(child); child.on('error', () => ok(1)); child.on('close', (c) => { children.delete(child); if (![0, 1, 143].includes(c)) console.log(`the features were not used: ${said.trim().split('\n').pop()}`); ok(c); });
     });
     const then = u.featuresNow(origin); log('features', { due: now.due.length, left: then.never.length, broken: then.broken.length, exit: code, took: Math.round((Date.now() - from) / 1000) });

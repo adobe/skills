@@ -63,7 +63,7 @@ await check('the page is as it was: the same styles, the same focus, and it has 
   const b = await openBrowser({ mode: 'chrome' }); try {
     const c = await newContext(b, { viewport: { width: 800, height: 900 } }); const page = await c.newPage(); await page.goto(`${at}/trace`); await page.waitForTimeout(500);
     const state = () => page.evaluate(() => ({ styles: [...document.querySelectorAll('body *:not(.card)')].map((e) => e.hasAttribute('style') && e.style.cssText), shows: [...document.querySelectorAll('body *')].map((e) => getComputedStyle(e).visibility).join(), focus: document.activeElement.id, sheets: document.adoptedStyleSheets.length })); const before = await state(); await page.evaluate(() => { window.heard.length = 0; });
-    const m = await measureDrawings(page, { shot: async () => PNG.sync.read(await page.screenshot()), vh: 900 }); assert.equal(m.length, 1); assert.equal(m[0].moves, true); await page.waitForTimeout(500);
+    const { moves: m } = await measureDrawings(page, { shot: async () => PNG.sync.read(await page.screenshot()), vh: 900 }); assert.equal(m.length, 1); assert.equal(m[0].moves, true); await page.waitForTimeout(500);
     assert.deepEqual(await state(), before); assert.equal(before.focus, 'f'); assert.deepEqual(await page.evaluate(() => window.heard), []);
     let n = 0; await assert.rejects(measureDrawings(page, { shot: async () => { n += 1; if (n === 6) throw new Error('no picture'); return PNG.sync.read(await page.screenshot()); }, vh: 900 }), /no picture/); await page.waitForTimeout(500); assert.deepEqual(await state(), before, 'also when a picture fails in between');
   } finally { await b.close(); }

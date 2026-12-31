@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url';
 // contracts.mjs: the plugin tree or the Setup step 7 copy. live-session.mjs gotoLive applies the same rule.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
-if (!CONTRACTS) { console.error('reference-url: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
+if (!CONTRACTS) { console.error('reference-url: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).'); process.exit(1); }
 const { TRACKING, urlParts, renderingChanges } = await import(CONTRACTS.href);
 export { TRACKING, urlParts, renderingChanges };
 
@@ -59,12 +59,11 @@ page-mode=static, another path, another host) is another rendering: REFUSED, exi
 entry has a "- **Reference substitution:**" field naming both URLs: SUBSTITUTED, exit 0, and the line says a pass is
 against that rendering. When the record followed a redirect from <live-url>, the same-page line ends
 "; lands on <finalUrl>": the URL the live instruments expect (--expect-url). One line on stdout; exit 0 same / unchecked / substituted, 7 refused, 1 a state.json that
-cannot be read (no answer, on stderr), 125 usage.
-source-fidelity-gate.md § Hardening rule 13.`;
+cannot be read (no answer, on stderr), 125 usage.`;
 
 export const REFUSED_EXIT = 7;
 export const PATHS = { state: 'stardust/state.json', register: 'stardust/replica/inconsistency-register.md', crawlLog: 'stardust/current/_crawl-log.json', records: 'stardust/current/pages' };
-export const ADVICE = 'A static, print, AMP or no-JS mode is another rendering, not the page visitors see. Gate against the inventory URL; when stitched capture cannot measure it, record the pixel probe as gate-blocked, rely on content-diff and visual-diff against that URL and tell the user (source-fidelity-gate.md § Hardening rule 13). To accept the substitution, name both URLs in a "- **Reference substitution:**" field of an entry in stardust/replica/inconsistency-register.md';
+export const ADVICE = 'A static, print, AMP or no-JS mode is another rendering, not the page visitors see. Gate against the inventory URL; when stitched capture cannot measure it, record the pixel probe as gate-blocked, rely on content-diff and visual-diff against that URL and tell the user. To accept the substitution, name both URLs in a "- **Reference substitution:**" field of an entry in stardust/replica/inconsistency-register.md';
 
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 const sameQuery = (a, b) => a.query.size === b.query.size && [...a.query].every(([k, v]) => b.query.get(k) === v);

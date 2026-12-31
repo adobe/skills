@@ -23,6 +23,9 @@ const page = (cls, words, ms, label = 'aria-label="Close"') => `<!doctype html><
   <header><nav><a href="/a">Articles</a> <a href="/t">Tools</a></nav>${cls ? `<div class="n ${cls}"><h3>${words}</h3><button ${label}></button></div>` : ''}</header><main><h1>What stands here</h1></main>
   <script>const n=document.querySelector('.n');if(n){setTimeout(()=>n.classList.add('on'),${ms});n.querySelector('button').onclick=()=>n.classList.remove('on')}</script>`;
 const PAGES = { live: page('header-popup', WORDS, 1500), ours: page('header-hint', WORDS, 1500), late: page('header-hint', WORDS, 2500, 'class="x"'), other: page('header-popup', OTHER, 1500), none: page('', '', 0) };
+// the header leaves the window while one scrolls down, and hides its open note; up again both are back
+const leaving = (html) => html.replace('</style>', 'header{position:fixed;top:0;left:0;right:0;height:60px}header.away{top:-60px}header.away .n{visibility:hidden}main{height:9000px}</style>').replace('<script>', "<script>let was=0;addEventListener('scroll',()=>{document.querySelector('header').classList.toggle('away',scrollY>was&&scrollY>100);was=scrollY});");
+PAGES.leaving = leaving(page('header-hint', WORDS, 2500)); PAGES.stuck = PAGES.ours.replace('n.classList.remove(', 'void ('); PAGES.empty = leaving(PAGES.none);
 const srv = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(PAGES[q.url.slice(1)] || ''); }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const base = `http://127.0.0.1:${srv.address().port}`;
 const shot = async (name, page_, notes) => {
   const out = join(dir, `${name}.png`); const args = [join(HERE, '../stitch-shot.mjs'), `${base}/${page_}`, out, '--width', '1000', '--settle', ...(name === 'live' ? [] : ['--build', '--still']), ...(notes ? ['--notes', notes] : [])];
@@ -41,6 +44,8 @@ try {
     assert.deepEqual(cameWhen({ looks: [22000, 23500], seen: [{ what: 'consent', at: 22000 }, { what: 'note', at: 23500 }] }, 10000, [13000, 14500, 19000]), [{ what: 'consent', after: 3, at: 12 }, { what: 'note', after: 9, at: 13.5 }]);
   });
   await check('on ours: closed by its words under another class, written down too, and gone from the picture', () => { assert.deepEqual(ours.closedNotes, live.closedNotes); assert.ok(ours.png.equals(none.png)); });
+  await check('on ours: closed too where the header had hidden it on the way down, for the picture shows it at the top', async () => { const [o, n] = [await shot('leaving', 'leaving', same), await shot('empty', 'empty', nothing)]; assert.deepEqual(o.closedNotes, live.closedNotes); assert.ok(o.png.equals(n.png)); });
+  await check('one whose control closes nothing is told, by its words', async () => { const s = await shot('stuck', 'stuck', same); assert.deepEqual([s.closedNotes, s.stuckNotes], [[], live.closedNotes]); assert.ok(!s.png.equals(none.png)); assert.equal(ours.stuckNotes, undefined); });
   await check('a note the live page did not have stays, also with a class that says pop-up', () => { assert.deepEqual(other.closedNotes, []); assert.ok(!other.png.equals(none.png)); });
   await check('a record from before the words were written down: closed by the class, as it was', () => { assert.equal(before.closedNotes.length, 1); assert.ok(before.png.equals(none.png)); });
   const browser = await openBrowser({ mode: 'chrome' });

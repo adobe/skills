@@ -8,22 +8,7 @@
   "repository": "https://github.com/adobe/skills",
   "license": "Apache-2.0",
   "skills": [
-    "skills/audit",
-    "skills/deploy",
-    "skills/diff",
-    "skills/direct",
-    "skills/dynamics",
-    "skills/extract",
-    "skills/migrate",
-    "skills/prepare-migration",
-    "skills/prototype",
-    "skills/qa",
-    "skills/replica",
-    "skills/reskin",
-    "skills/rollout",
-    "skills/spec",
-    "skills/stardust",
-    "skills/uplift"
+    "skills/replica"
   ],
   "dependencies": [
     "impeccable"

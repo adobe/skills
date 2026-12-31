@@ -71,7 +71,7 @@ try {
       put('styles/styles.css', `${CSS}.quote{color:#c00}\n`); const [good, stale, newer] = [await readPage(front, b, `${page.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null, ['styles/styles.css'])];
       assert.ok(good.look, JSON.stringify(good)); assert.deepEqual(good.code, ['styles/styles.css']); assert.notEqual(stale.look, good.look, 'the old file draws something else'); assert.equal(newer.look, good.look);
       assert.equal((await readPage(front, b, `${page.host}/quote`, 360, null, [], undefined, (p) => p.evaluate(() => window.__sdTimerHold.min))).used, 2000, 'what repeats slowly stands still in every read');
-    } finally { process.chdir(home); put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); }
+    } finally { await b.close(); process.chdir(home); put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); }
   });
   await check('a check that is stopped keeps every page it judged; the others pass nowhere until the same command did the rest', async () => {
     put('styles/styles.css', `${CSS}section{border-top:0 solid red}.plain,.quote,.worse{letter-spacing:0.001px}\n`); let out = '';

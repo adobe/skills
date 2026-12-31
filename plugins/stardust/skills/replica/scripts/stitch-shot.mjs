@@ -169,12 +169,12 @@
  *     stardust/replica/gates/home-1440/live.png --width 1440 --settle
  *
  * Writes <out.png> and <stem>.capture.json beside it (live.png →
- * live.capture.json): { writtenBy, seconds (per step), still (--still: true, or what the page was still doing after today's pause), url, width, vh, height (the PNG's),
+ * live.capture.json): { writtenBy, seconds (per step), still (--still: true, or what the page was still doing after today's pause), looks (--still: how often a look found it not still yet, by what it was doing), url, width, vh, height (the PNG's),
  * chunks, denialCheck ('ok' | 'skipped: <reason>' — the denial-page read
  * after the dismissal sweeps), freeze ('applied' | 'failed: <msg>'), fontsFailed ([] | the dead faces' families |
  * null + fontCheck "failed: <msg>"), fixedLayers ('once', the count, late = those
  * that appeared after scroll 0), heightChange ({ initial, final[, capped] } — only
- * when the document's height changed during the capture), timers (only with --hold-timers), closedNotes (their words)
+ * when the document's height changed during the capture), timers (only with --hold-timers), closedNotes (their words), stuckNotes (those that stayed open: their control closed nothing)
  * and overlays ([{ what, after, at }]: what was closed, not there yet at second `after` and found at second `at`), at }. Removed when a capture starts, written
  * with the PNG — a failed or refused capture leaves none. A --freeze-baseline
  * capture writes baseline.json instead (HELP § Origin baseline), fixedLayers included.
@@ -198,8 +198,9 @@ import { spawn } from 'child_process';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
-import { MOVE_WIDTHS, drawingsNow, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
+import { MOVE_WIDTHS, drawingsNow, emptyItems, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
+import { keepPoints, watchPoints } from './served-from.mjs';
 import { SHEETS_DIR, saveSheets, scriptedInPage, watchSheets } from './live-sheets.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
@@ -210,7 +211,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!BROWSER) {
-  console.error('stitch-shot: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  console.error('stitch-shot: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
@@ -470,13 +471,34 @@ export function restlessInPage({ quiet, timers, since = Infinity, chainMs = 3000
   if ([document, ...st.roots].flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
   return Date.now() - st.changed < quiet ? 'it changed a moment ago' : null;
 }
-/** The page's own open requests: films, sockets and frames of others are not waited for. → { open(), since() } */
-export function watchRequests(page) {
-  const open = new Set(); let last = Date.now();
+/**
+ * Runs before the page's own scripts: which requests only report. A fetch with `keepalive` outlives its page, and with `no-cors` the page cannot read the
+ * answer: it is made to tell something, as a beacon is, and nothing on the page can come from it.
+ * Under Playwright's routes one that is sent on to another address never ends (its second step is not made), so that the wait for it always took its longest.
+ */
+export function installReports(win) {
+  const kept = new Set(); const native = win.fetch; if (!native) return kept; const doc = win.document;
+  win.fetch = function fetch(input, init) {
+    try { const how = (k) => (init && init[k] !== undefined ? init[k] : input && input[k]); if (how('keepalive') && how('mode') === 'no-cors') { const u = new win.URL(input && input.url ? input.url : input, doc.baseURI); u.hash = ''; kept.add(u.href); } } catch { /* the page hears of its mistake from its own call */ }
+    return native.apply(this, arguments); // eslint-disable-line prefer-rest-params
+  };
+  Object.defineProperty(win, '__sdReports', { value: kept }); return kept;
+}
+/** Is `host` another site than the one of `url`? Its subdomains are the site itself. Pure. */
+export const otherSite = (host, url) => { try { const own = new URL(url).hostname.replace(/^www\./, ''); return host !== own && !host.endsWith(`.${own}`); } catch { return false; } };
+/**
+ * The page's own open requests: films, sockets, beacons and frames of others are not waited for. With `url`, neither are the reports to other sites (installReports).
+ * → { open(), since(), oldest(), passed(): the reports still open, [{ host, kind, s }] }
+ */
+export function watchRequests(page, url = null) {
+  const open = new Set(); const reports = new Map(); let last = Date.now();
+  const asked = (q) => { let first = q; while (first.redirectedFrom()) first = first.redirectedFrom(); const u = new URL(first.url()); u.hash = ''; return u; };
+  const report = async (q) => { const u = asked(q); if (!otherSite(u.hostname, url) || !await page.evaluate((k) => !!window.__sdReports && window.__sdReports.has(k), u.href)) return; if (open.delete(q)) reports.set(q, Date.now()); };
   const ours = (q) => { try { return q.frame() === page.mainFrame() && !/^(media|websocket|eventsource|ping)$/.test(q.resourceType()); } catch { return false; } };
-  page.on('request', (q) => { if (ours(q)) { open.add(q); last = Date.now(); } });
-  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { if (open.delete(q)) last = Date.now(); });
-  return { open: () => open.size, since: () => Date.now() - last, oldest: () => { try { return new URL([...open][0].url()).hostname; } catch { return ''; } } };
+  page.on('request', (q) => { if (ours(q)) { open.add(q); last = Date.now(); if (url && q.resourceType() === 'fetch') report(q).catch(() => { /* it is waited for */ }); } });
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { reports.delete(q); if (open.delete(q)) last = Date.now(); });
+  return { open: () => open.size, since: () => Date.now() - last, oldest: () => { try { return new URL([...open][0].url()).hostname; } catch { return ''; } },
+    passed: () => { const by = new Map(); for (const [q, from] of reports) { const { hostname: host } = asked(q); by.set(host, Math.max(by.get(host) || 0, Math.round((Date.now() - from) / 100) / 10)); } return [...by].map(([host, s]) => ({ host, kind: 'keepalive, no-cors', s })); } };
 }
 /** One step of a scroll through a live page: at least `min` ms, and up to `max` while a request is open or just ended. */
 export async function loadedStep(page, requests, { min, max, quiet = 80 }) {
@@ -484,11 +506,11 @@ export async function loadedStep(page, requests, { min, max, quiet = 80 }) {
   while ((requests.open() || requests.since() < quiet) && Date.now() < end) await page.waitForTimeout(20);
 }
 /** Wait until the page is still, at most `max` ms (today's pause). → null, or what it was still doing then. */
-export async function untilStill(page, net, { max, quiet = 250, timers = false, everyMs = 40 }) {
+export async function untilStill(page, net, { max, quiet = 250, timers = false, everyMs = 40, seen = {} }) {
   const end = Date.now() + max;
   for (;;) {
     const why = net.open() ? 'a request is open' : net.since() < quiet ? 'a request just ended' : await page.evaluate(restlessInPage, { quiet, timers, since: net.since() }).catch(() => 'it navigates');
-    if (!why) return null;
+    if (!why) return null; seen[why] = (seen[why] || 0) + 1;
     if (Date.now() + everyMs >= end) { await page.waitForTimeout(Math.max(0, end - Date.now())); return why; }
     await page.waitForTimeout(everyMs);
   }
@@ -528,8 +550,8 @@ export function installTimerHold(win, min, first = []) {
   Object.defineProperty(state, 'ends', { value: () => [...new Set(now().filter((x) => x.by === 'animation').map((x) => x.d))].slice(0, 20) }); // the animations somebody waits for the end of
   for (const k of ['clearInterval', 'clearTimeout']) { const native = win[k]; if (native) win[k] = function clear(id) { loops.delete(id); return native.call(win, id); }; }
   if (first.length) { // does our page move something in another way? Then nobody can say that it stands still
-    state.other = 0; const frame = win.requestAnimationFrame; let links = 0; // a loop asks for the next frame in the last one; a single frame, or two, is none
-    if (frame) win.requestAnimationFrame = function requestAnimationFrame(cb) { const n = links + 1; if (n === LOOP) state.other += 1; return frame.call(win, (t) => { links = n; try { return cb(t); } finally { links = 0; } }); };
+    state.other = 0; const frame = win.requestAnimationFrame; let chain = null; // a loop asks for the next frame in the last one; a single frame, or two, is none. A busy machine draws few: then half a second counts, what LOOP frames take otherwise
+    if (frame) win.requestAnimationFrame = function requestAnimationFrame(cb) { const c = { n: (chain ? chain.n : 0) + 1, from: chain ? chain.from : Date.now(), told: !!chain && chain.told }; if (!c.told && (c.n >= LOOP || (c.n >= 5 && Date.now() - c.from >= 500))) { c.told = true; state.other += 1; } return frame.call(win, (t) => { chain = c; try { return cb(t); } finally { chain = null; } }); };
     const css = (e) => { const all = e.target.getAnimations ? e.target.getAnimations() : []; if (all.some((x) => x.animationName && x.effect.getComputedTiming().endTime >= min)) state.other += 1; }; if (win.addEventListener) win.addEventListener('animationstart', css, true);
   }
   const hold = (kind, d) => {
@@ -734,7 +756,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, clock = null, follow = null, broken = null, overlays = null, waits = null, moves = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, drawn = liveSession.DRAWN, shaders = null, clock = null, servedFrom = null, follow = null, broken = null, overlays = null, waits = null, moves = null, empty = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -752,9 +774,13 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     ...(embeds && embeds.length ? { embeds } : {}),
     films, // always: a picture without this list was taken before films were covered
     entrances, // always, 0 too: without it, before entrances were shown at their end (endEntrances)
+    drawn, // by the chip's work in software, the same on every machine (live-session.mjs DRAW_ARGS): a picture without it is not compared with one that has it
+    ...(shaders ? { shaders } : {}), // the page's shaders whose limits were put in order: { changed, refused, left } (shader-limits.mjs)
     ...(clock ? { clock } : {}), // when and where the page was opened (capture-clock.mjs)
+    ...(servedFrom ? { servedFrom } : {}), // the delivery point nearest to us, or 'not known' (served-from.mjs)
     ...(follow ? { follows: follow.follows } : {}), // what keeps its place in the window (capture-follow.mjs)
     ...(broken ? { broken } : {}), // the pictures that are broken on the live page itself, [] = none (capture-broken.mjs)
+    ...(empty ? { empty } : {}), // the large drawings that show nothing, [] = none (capture-moves.mjs)
     ...(moves ? { moves } : {}), // the drawings that move by themselves, [] = none (capture-moves.mjs)
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
@@ -791,6 +817,8 @@ export function baselineStatus(dir, { url = null, width = null } = {}) {
   // the one capture-method change that also makes a baseline stale: frozen before fixed/sticky layers were captured
   // once, it would be compared with a build captured the new way
   if (!provenance.fixedLayers) return { ok: false, why: `stale: ${json} was frozen before fixed/sticky layers were captured once (no fixedLayers) — re-freeze with --force` };
+  if (provenance.drawn !== liveSession.DRAWN) return { ok: false, why: `stale: ${json} was drawn as this machine's own Chrome draws, photos look otherwise there than to a visitor (no "drawn": "${liveSession.DRAWN}") — re-freeze with --force` };
+  if (liveSession.drawingUnsure(dir, provenance)) return { ok: false, why: `stale: ${json} was frozen when a drawing of the page could come out empty here though a visitor sees it (no "shaders") — re-freeze with --force` };
   return { ok: true, provenance };
 }
 
@@ -937,6 +965,12 @@ export async function meetFilms(page) {
  * markFilms before anything stops the films. object-position moves the film out of its own box: no layout and no layer changes.
  */
 export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.autoplay ? v.muted || v.defaultMuted : !v.paused || v.played.length > 0 || (window.__sdPlays || []).includes(v)) && (v.currentSrc || v.src || v.querySelector('source'))); });
+/** A film of these whose address answered with something else, or with nothing that can be played, is asked for once more, a second later. What follows waits for it (its first frame), 8 s at most. → how many. */
+export async function askFilms(page) {
+  const failed = (again) => page.evaluate((load) => { // not one without an address: its page gives it one later
+    const l = (window.__sdFilms || []).filter((v) => (v.error || v.networkState === 3) && (v.getAttribute('src') || v.querySelector('source')?.getAttribute('src'))); if (load) l.forEach((v) => v.load()); return l.length;
+  }, again); if (!await failed(false)) return 0; await new Promise((r) => { setTimeout(r, 1000); }); return failed(true);
+}
 export async function coverFilms(page, bytes = new Map()) {
   const films = await page.evaluate(() => (window.__sdFilms || []).flatMap((v) => {
     const b = v.getBoundingClientRect(); const cs = getComputedStyle(v); if (!v.isConnected || cs.visibility === 'hidden' || !b.width || !b.height) return [];
@@ -961,10 +995,10 @@ export async function coverFilms(page, bytes = new Map()) {
   }));
   return films.map((f) => ({ ...f, bytes: bytes.get(f.src) ?? null }));
 }
-/** Notes the whole length in bytes of every film the page asks for, under the address the page wrote. */
+/** Notes the whole length in bytes of every film the page asks for, under the address the page wrote. An answer of another type is no film: an error page has a length too. */
 export function filmBytes(page) {
   const bytes = new Map(); page.on('response', (r) => {
-    let q = r.request(); if (q.resourceType() !== 'media' || r.status() >= 300) return; const h = r.headers(); const n = Number((/\/(\d+)$/.exec(h['content-range'] || '') || [])[1] || (r.status() === 200 && !h['content-encoding'] ? h['content-length'] : 0));
+    let q = r.request(); if (q.resourceType() !== 'media' || r.status() >= 300) return; const h = r.headers(); if (h['content-type'] && !/^(video|audio)\/|octet-stream|mpegurl|\/mp4/i.test(h['content-type'])) return; const n = Number((/\/(\d+)$/.exec(h['content-range'] || '') || [])[1] || (r.status() === 200 && !h['content-encoding'] ? h['content-length'] : 0));
     if (n) for (; q; q = q.redirectedFrom()) bytes.set(q.url(), n);
   });
   return bytes;
@@ -1009,7 +1043,7 @@ export function fontCheckOutcome(faces, error) {
 export function fontCheckLines({ fontsFailed, fontCheck } = {}) {
   if (!Array.isArray(fontsFailed)) return [`stitch-shot WARNING: font-load check failed (${String(fontCheck || 'failed: unknown').replace(/^failed: /, '')}) — the record says fontsFailed: null (not checked): no face is known to have loaded`];
   if (!fontsFailed.length) return [];
-  return [`stitch-shot WARNING: FONT LOAD FAILED for declared face(s) ${fontsFailed.join(', ')} — this capture renders fallback type for them (silent false measurement, F-B2 class): the file failed to fetch, or a local() source names a font this browser does not have (recreation-procedure.md § Fonts policy). Verify the face loads in a real browser: instrument-induced → fix the capture before gating; genuinely broken on the live site → log as capture-state.`];
+  return [`stitch-shot WARNING: FONT LOAD FAILED for declared face(s) ${fontsFailed.join(', ')} — this capture renders fallback type for them (silent false measurement, F-B2 class): the file failed to fetch, or a local() source names a font this browser does not have. Verify the face loads in a real browser: instrument-induced → fix the capture before gating; genuinely broken on the live site → log as capture-state.`];
 }
 
 // Dismiss both overlay classes (consent + timed marketing modals) via
@@ -1034,9 +1068,12 @@ async function dismissAndLog(page, url, opts, settled = false) {
   // overlays are not timed third-party scripts, they render immediately.
   // --still: a timed pop-up of our own page is a timer it announced; one that was closed on the live page and is not there yet is waited for, once, after the settle
   const left = opts.notes && opts.notes.filter((n) => !(opts.closed || []).includes(n));
+  // at the bottom of the page a header that leaves on the way down has hidden its note: it is looked for at the top, where the picture shows it
+  const y = settled && left && left.length ? await page.evaluate(() => { const at = window.scrollY; window.scrollTo(0, 0); return at; }) : 0; if (y) { await frames(page); await page.waitForTimeout(150); }
   const d = await dismissOverlays(page, { ...(opts.rest ? { settleMs: 0 } : {}), extra, notes: left, lateWindowMs: left ? (settled && left.length ? liveSession.NOTE_MS : 0) : livePage(url, opts) && !opts.still && !opts.whenStill ? SWEEP_MS : 0 });
   if (opts.rest && d.consent) await opts.rest(); // --still: what the answer sets off, until the page is still, and at most as long as on a live page
-  opts.closed = [...new Set([...(opts.closed || []), ...d.notes])];
+  if (y) { await page.evaluate((at) => window.scrollTo(0, at), y); await frames(page); }
+  opts.closed = [...new Set([...(opts.closed || []), ...d.notes])]; opts.unclosed = d.stuck; for (const n of d.stuck) console.error(`stitch-shot: the note "${n.slice(0, 60)}" stays open, its control to close it did nothing`);
   opts.came = [...(opts.came || []), ...cameWhen(d, opts.loadedAt, opts.looked)]; opts.looked = d.looks;
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
   for (const sel of d.extra) console.log(`overlay dismissed via extra selector ${sel}`);
@@ -1067,10 +1104,10 @@ export function boxesInPage() {
   };
   add(String(document.documentElement.scrollHeight)); if (document.body) walk(document.body, false); return h;
 }
-/** Runs IN THE PAGE: what it is still to do by itself until the moment `until`, or null. `quiet` = for how long nothing happened: a chain of short timers counts until that is 3 s. */
-export function busyInPage({ until, quiet, chainMs = 3000 }) {
+/** Runs IN THE PAGE: what it is still to do by itself in the next `left` ms, or null: no moment of ours, for the page can have another clock (--clock). `quiet` = for how long nothing happened: a chain of short timers counts until that is 3 s. */
+export function busyInPage({ left, quiet, chainMs = 3000 }) {
   const st = window.__sdStill; if (!st) return 'not watched'; if (document.readyState !== 'complete') return 'loading';
-  const next = [...st.timers].filter(([id]) => st.due.get(id) <= until).map(([, ms]) => ms); if (next.length) return `a timer of ${Math.max(...next)} ms is to fire`;
+  const next = [...st.timers].filter(([id]) => st.due.get(id) - Date.now() <= left).map(([, ms]) => ms); if (next.length) return `a timer of ${Math.max(...next)} ms is to fire`;
   if (st.again.size && quiet < chainMs) return 'a chain of short timers'; if (document.fonts.status !== 'loaded') return 'a font is loading';
   return [document, ...st.roots].flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)) ? 'something moves' : null;
 }
@@ -1086,15 +1123,15 @@ export async function untilCalm(page, net, { lookFrom, first, last, look, enough
     const looked = Date.now() >= lookFrom; if (looked) { const from = Date.now(); if (await look()) is = null; spent += Date.now() - from; if (enough()) return { by: 'closed', at: Date.now(), since: Date.now(), why, held, spent }; }
     const now = await page.evaluate(boxesInPage).catch(() => null); if (now === null || now !== is) { is = now; since = Date.now(); }
     const quiet = Math.min(Date.now() - since, net.since());
-    const busy = net.open() ? `a request is open (${net.oldest()})` : await page.evaluate(busyInPage, { until: last + spent, quiet }).catch(() => 'it navigates') || (quiet < calm ? (net.since() < Date.now() - since ? 'a request just ended' : 'it changed a moment ago') : null);
+    const busy = net.open() ? `a request is open (${net.oldest()})` : await page.evaluate(busyInPage, { left: last + spent - Date.now(), quiet }).catch(() => 'it navigates') || (quiet < calm ? (net.since() < Date.now() - since ? 'a request just ended' : 'it changed a moment ago') : null);
     const at = Date.now(); if (busy) { why = busy; held[busy] = at; }
     if (!busy && looked && at >= first) return { by: 'still', at, since, why, held, spent };
     if (at >= last + spent) return { by: 'latest', at, since, why, held, spent };
     await page.waitForTimeout(Math.max(20, Math.min(everyMs, (busy ? last + spent : first) - at)));
   }
 }
-/** One wait for the record, in seconds since the load: what ended it and when, when the page changed last, and until when each thing kept it waiting. Pure. */
-export const waitRecord = (wait, loaded, { by, at, since, why, held }, latest) => { const s = (ms) => Math.max(0, Math.round((ms - loaded) / 100) / 10); return { wait, at: s(at), by, ...(by === 'latest' ? { why } : {}), latest: s(latest), changed: s(since), held: Object.fromEntries(Object.entries(held).map(([k, t]) => [k, s(t)])) }; };
+/** One wait for the record, in seconds since the load: what ended it and when, when the page changed last, until when each thing kept it waiting, and the reports that were still open. Pure. */
+export const waitRecord = (wait, loaded, { by, at, since, why, held, passed }, latest) => { const s = (ms) => Math.max(0, Math.round((ms - loaded) / 100) / 10); return { wait, at: s(at), by, ...(by === 'latest' ? { why } : {}), latest: s(latest), changed: s(since), ...(passed && passed.length ? { passed } : {}), held: Object.fromEntries(Object.entries(held).map(([k, t]) => [k, s(t)])) }; };
 
 /** The longest timer --when-still knows of: more than the picture without it would ever wait. */
 const LONGEST_MS = 60000;
@@ -1108,7 +1145,7 @@ function calmly(page, opts, net, loaded, url) {
     if (!full && tried !== null && (!now || now === tried || tries >= LOOKS)) { if (now && now !== tried) skipped += 1; tried = now; opts.looked = [at, at]; return false; }
     tries += 1; const d = await dismissAndLog(page, url, opts); tried = await liveSession.overlaysShowing(page, overlayExtras(opts)); if (d.seen.some((x) => x.what === 'note')) closed = true; return d.seen.length > 0;
   };
-  const until = async (name, how) => { const r = await untilCalm(page, net, { ...how, first: Math.min(how.first, how.last), look: () => look() }); spent += r.spent; opts.waits.push({ ...waitRecord(name, loaded, r, how.last + r.spent), looks: tries, ...(skipped ? { skipped } : {}) }); return r; };
+  const until = async (name, how) => { const r = await untilCalm(page, net, { ...how, first: Math.min(how.first, how.last), look: () => look() }); spent += r.spent; opts.waits.push({ ...waitRecord(name, loaded, { ...r, passed: net.passed() }, how.last + r.spent), looks: tries, ...(skipped ? { skipped } : {}) }); return r; };
   return {
     look: () => look(),
     // once a pop-up was closed the fixed pauses wait for no other: nor does this, so that no page takes longer than with them. A second one is closed during
@@ -1253,7 +1290,7 @@ export const expectUrlFor = (url, opts) => (opts.build ? null : opts.expectUrl |
 const SNAPSHOT_LIB = ['../../diff/scripts/live-snapshot-capture.mjs', '../diff/live-snapshot-capture.mjs'].map((p) => new URL(p, import.meta.url));
 async function takeSnapshot(page, url, opts, { html, status, tier, alive }) {
   const lib = SNAPSHOT_LIB.find((u) => existsSync(u));
-  if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Setup)`);
+  if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Tools)`);
   const { captureSnapshot, writeSnapshot } = await import(lib.href);
   const { measureChrome, PROBE_VERSION } = await import(new URL('./chrome-parity.mjs', import.meta.url).href);
   const { specFor } = await import(new URL('live-snapshot.mjs', lib).href);
@@ -1287,6 +1324,13 @@ async function loopsByHand(page, alive, note, known) {
   const count = () => page.evaluate(() => { const s = window.__sdTimerHold; return s ? { tried: s.loops.length, errors: s.errors } : { tried: 0 }; }).catch(() => ({ tried: 0 })); if (!(await count()).tried) return;
   const found = await turnsByHand(page, alive, true); for (const t of found) console.log(`it turns by itself, by ${t.by === 'interval' ? 'an interval' : 'a script animation'}: ${t.at} at y ${t.y}, every ${t.every / 1000} s${t.small ? ', a small part' : ''}`);
   note([...known, ...found], await count());
+}
+/** What the pointer and the focus change (pointer-focus.mjs), into the record of the picture, at one width. The page hears nothing of it, the actions come after it. Never throws. */
+async function notePointer(page, opts, record) {
+  try {
+    const { readStates, STATES_WIDTH } = await import(new URL('./pointer-focus.mjs', import.meta.url).href); if (opts.width !== STATES_WIDTH) return;
+    const states = await readStates(page); writeJsonAtomic(record, { ...JSON.parse(readFileSync(record, 'utf8')), states }); console.log(`pointer and focus: ${states.read} of ${states.seen} controls read in ${(states.ms / 1000).toFixed(1)} s`);
+  } catch (e) { console.error(`stitch-shot: pointer and focus not read: ${firstLine(e)}`); }
 }
 /** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
 async function takeActions(page, opts, alive) {
@@ -1378,10 +1422,11 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
     const clock = opts.clock || clockNow(); const set = clockScript(opts.clock, url); // --clock: first of all, for --still reads the time as well
-    if (opts.holdTimers || opts.still || opts.whenStill || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : opts.whenStill ? stillScript(LONGEST_MS) : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
-    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
+    if (opts.holdTimers || opts.still || opts.whenStill || listen || set || opts.build) await ctx.addInitScript({ content: `${opts.build ? liveSession.uncountedScript(url) : ''}${set}${listen}${opts.still ? stillScript() : opts.whenStill ? `${stillScript(LONGEST_MS)}(${installReports})(window);` : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers, firstDelays(opts.turns, !opts.build)) : ''}` });
+    const page = await ctx.newPage(); const answers = !opts.build && opts.settle ? await pictureAnswers(page) : null; const points = opts.build ? null : watchPoints(page); const bytes = filmBytes(page); const kept = opts.snapshot && opts.sheets ? watchSheets(page) : null; const requests = watchRequests(page, opts.whenStill ? url : null); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
-    const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers === true) restless.push(why); }; opts.rest = net ? () => pause(CONSENT_MS, { timers: CONSENT_MS }) : null;
+    const looks = {}; // how often a look found the page not still yet, by what it was doing
+    const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, seen: looks, ...how }); if (why && how.timers === true) restless.push(why); }; opts.rest = net ? () => pause(CONSENT_MS, { timers: CONSENT_MS }) : null;
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
@@ -1397,7 +1442,9 @@ async function main(turns = null) { // turns = what the first load of a live pag
     const hideStyle = opts.hide.length
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
-    const loaded = Date.now(); opts.loadedAt = loaded; const calm = opts.whenStill ? calmly(page, opts, requests, loaded, url) : null; if (!calm) await pause(opts.wait, { timers: SHORT_TIMER_MS });
+    const loaded = Date.now(); opts.loadedAt = loaded;
+    await liveSession.beingDrawn(page); // a page notices what is in view with its first frame: what it starts for a reader who stays is a timer only then, and nothing would wait for it below
+    const calm = opts.whenStill ? calmly(page, opts, requests, loaded, url) : null; if (!calm) await pause(opts.wait, { timers: SHORT_TIMER_MS });
     const noBlock = async () => { if (!opts.build) await liveSession.refuseBlockPage(page, url, { captureStyle: hideStyle }); }; if (!calm) await noBlock(); // before anything is pressed or scrolled; --when-still looks by itself before each press
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
@@ -1416,7 +1463,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       for (let n = 0; n < 25 && !list.every((x) => got.has(x.src)); n += 1) { await p.waitForTimeout(200); alive(); }
       return { page: p, answers: got, close: () => other.close() };
     };
-    let moves = null; let endless = []; let drawings = null; let follow = null; // what keeps its place in the window (capture-follow.mjs)
+    let moves = null; let empty = null; let endless = []; let drawings = null; let follow = null; // what keeps its place in the window (capture-follow.mjs)
     if (opts.settle) {
       // Slow-scroll settle: fires scroll-triggered lazy loaders the way a real
       // visit does. Do NOT force data-src→src swaps: on CDN-defended sites the
@@ -1445,13 +1492,15 @@ async function main(turns = null) { // turns = what the first load of a live pag
       alive(); if (await meetFilms(page)) await pause(800, { quiet: 100 });
       // capture-moves.mjs: what moves by itself, while it still may
       const asked = MOVE_WIDTHS.includes(opts.width); const seeing = (p) => async () => { const b = await p.screenshot(); return readPng(b) || PNG.sync.read(b); }; const how = { shot: seeing(page), vh: opts.vh, alive };
-      if (!opts.build) moves = await measureDrawings(page, { ...how, animations: asked }).catch((e) => { console.error(`stitch-shot: what moves by itself was not measured, once more: ${firstLine(e)}`); return measureDrawings(page, { ...how, animations: asked }); }); // twice: no picture, for nobody would ask our page then
+      if (!opts.build) ({ moves, empty } = await measureDrawings(page, { ...how, animations: asked }).catch((e) => { console.error(`stitch-shot: what moves by itself was not measured, once more: ${firstLine(e)}`); return measureDrawings(page, { ...how, animations: asked }); })); // twice: no picture, for nobody would ask our page then
       else if (opts.lessMotion) endless = (await page.evaluate(drawingsNow, { keep: false })).filter((a) => a.kind === 'animation');
       else if (opts.moving) {
         await visit(page, opts.moving.filter((a) => !asked || !a.moves), opts.vh); // also where none moves: the live page was taken there
         if (asked) moves = await measureOurs(page, opts.moving, { ...how, again: async () => { const o = await again([]); if (!opts.noDismiss) await dismissAndLog(o.page, url, { ...opts, closed: [], rest: null }, true); /* a load of its own: its notes are open again */ return { ...o, shot: seeing(o.page) }; } });
       }
-      if (moves || opts.moving) await page.evaluate(() => window.scrollTo(0, 0)); if ((opts.moving || moves || []).length) await pause(300, { quiet: 100 });
+      // up again before the freeze, and the page is given the time to notice: under the freeze nothing answers the mouse, so a menu that asks what lies
+      // under it (elementsFromPoint) finds nothing there and would keep the colour it had over the footer
+      await page.evaluate(() => window.scrollTo(0, 0)); await frames(page); await page.waitForTimeout(150); if ((opts.moving || moves || []).length) await pause(150, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
@@ -1483,7 +1532,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // clear all pending timeouts/intervals so timer-driven UI stops mutating
     // mid-capture. Runs AFTER settle, so clearing timers can't starve
     // lazyload — the settle pass already ran.
-    await markFilms(page);
+    await markFilms(page); const unloaded = await askFilms(page); if (unloaded) console.log(`${unloaded} film(s) did not load and were asked for once more`);
     const late = await page.evaluate(async () => {
       if (window.__sdTimerHold) window.__sdTimerHold.mark();
       const vids = [...document.querySelectorAll('video')];
@@ -1624,7 +1673,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       // the one clamped to the CURRENT height: a document that shrank under
       // the scroll is at its (new) bottom, not stalled.
       if (scrollStalled(prevActualY, actualY, target)) {
-        throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead (source-fidelity-gate.md § Hardening rule 13).`);
+        throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead.`);
       }
       prevActualY = actualY;
       const buf = await page.screenshot(opts.still && freeze === 'applied' ? { caret: 'initial' } : {}); // the freeze hides the text cursor: Playwright, hiding it again, would write to every field, and the page would not be still
@@ -1640,6 +1689,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.build && (opts.moving || opts.lessMotion)) drawings = [...(await page.evaluate(drawingsNow, { animations: false, keep: false })), ...endless];
     if (opts.lessMotion || (opts.build ? (opts.moving || []).filter((a) => a.still && a.still.replaced) : (moves || []).filter((a) => a.moves && a.kind === 'canvas')).some((a) => isBig(a, opts.build ? a.still.at : a.shown, opts.width, totalH, opts.vh))) opts.look = await page.evaluate(lookOf);
     const broken = answers ? await brokenPictures(page, answers, again) : null; const leaves = opts.build && opts.places && opts.places.length ? await leavesOf(page, opts.places) : null; alive();
+    for (const p of emptyItems(empty)) if (isLiveHttpUrl(url) || opts.freezeBaseline) console.log(p.text);
     if (broken && broken.length) console.log(`broken on the live page itself, in two loads: ${broken.map((x) => `${x.src} (${x.why})`).join('; ')}`);
 
     const outPng = { width: opts.width, height: totalH };
@@ -1650,14 +1700,15 @@ async function main(turns = null) { // turns = what the first load of a live pag
     // torn PNG a gate round would read as the origin. A normal capture keeps the plain write.
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
+    const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom); const shaders = await liveSession.shadersOf(page);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, clock, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves, empty }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
     if (words) {
       await uncoverEmbeds(page); await page.evaluate(() => window.scrollTo(0, 0)); await page.evaluate(layerPassScript(0));
-      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
+      const { refused, ...read } = await words(entry); if (!read.error) { await thaw(page); read.look = await reader.lookBeside(page, refused); read.above = await reader.overBeside(page); } const hosts = Object.keys(liveSession.keptIn(ctx)); if (hosts.length) read.keptIn = hosts;
       writeJsonAtomic(opts.read, { writtenBy: 'skills/replica/scripts/stitch-shot.mjs --read', url: read.url || url, width: opts.width, ...read, at: new Date().toISOString() }); alive();
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
@@ -1671,7 +1722,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
@@ -1684,6 +1735,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     if (opts.settle && !opts.lessMotion && (opts.build ? opts.moving : moves && moves.some((x) => x.moves))) still = () => stillDrawings({ url, given, out, record: opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar, opts, PNG });
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
     const byHand = timers && !opts.build && (!opts.turns || turns); const record = opts.freezeBaseline ? join(baselineDir, BASELINE_JSON) : sidecar; let thawed = false; // a second look at a live page knows its turns
+    if (opts.actions && record && !opts.build) { alive(); await notePointer(page, opts, record); } // while the page still stands
     if (byHand && timers.chains && !opts.turns) { // what turned once before the hold knew it: everything again, on its first slide
       await thaw(page); thawed = true; const found = await turnsByHand(page, alive);
       if (found.length) { console.log(`it turns by itself: ${found.map((t) => `${t.at} at y ${t.y}, every ${t.every / 1000} s`).join('; ')}: loaded once more, with the first turn held`); clearInterval(watch); await browser.close(); await main(found); return; }

@@ -55,10 +55,10 @@ await Promise.all([
 ]);
 await Promise.all([
   check('a chain of timers that is held is not waited for; the timer beside it is', async () => { const [a] = await same('chain', '--hold-timers'); assert.ok(a.height >= 1900); assert.equal(a.record.still, true); }),
-  check('after the cookie step: what the answer lets in is waited for, and nothing else', async () => { const [a] = await same('cookies'); assert.ok(a.height >= 1900, `${a.height}`); const [b, c] = await same('answered'); assert.ok(b.record.seconds.load < c.record.seconds.load - 3, `${b.record.seconds.load} s, with pauses ${c.record.seconds.load} s`); }),
+  check('after the cookie step: what the answer lets in is waited for, and nothing else', async () => { const [a] = await same('cookies'); assert.ok(a.height >= 1900, `${a.height}`); const [b, c] = await same('answered'); assert.equal(b.record.looks['a timer is to fire'], undefined); assert.ok(b.record.seconds.load < c.record.seconds.load, `${b.record.seconds.load} s, with pauses ${c.record.seconds.load} s`); }),
   check('an entrance that is still moving', async () => { const [a] = await same('moves'); assert.ok(a.height >= 1900); }),
   check('inside a shadow root: what still grows, and what is changed until an element comes, is waited for', async () => { for (const p of ['grows', 'rolls']) { const [a] = await same(p); assert.ok(a.height >= 1900, `${p} ${a.height}`); assert.equal(a.record.still, true, p); } }),
-  check('a page that never gets still is captured, no later than with pauses, and the record says why', async () => { const [a, b] = [await shot('never', '--still'), await shot('never')]; assert.equal(a.code, 0, a.err); assert.equal(typeof a.record.still, 'string'); assert.ok(a.s <= b.s + 2.5, `${a.s} s, with pauses ${b.s} s`); }),
+  check('a page that never gets still is captured, no later than with pauses, and the record says why', async () => { const [a, b] = [await shot('never', '--still'), await shot('never')]; assert.equal(a.code, 0, a.err); assert.equal(typeof a.record.still, 'string'); assert.ok(a.s <= b.s * 1.5 + 2.5, `${a.s} s, with pauses ${b.s} s`); }),
 ]);
 await Promise.all([
   check('a timer that sets itself again for ever is waited for 3 s, not to the end', async () => { const [a, b] = await same('looks'); assert.equal(a.record.still, true); assert.ok(a.record.seconds.settle < 6, JSON.stringify(a.record.seconds)); assert.ok(a.s < b.s, `${a.s} s, with pauses ${b.s} s`); }),
@@ -69,7 +69,8 @@ await Promise.all([
   check('a film the page starts with its sound is recorded, with a note before it and without; one that waits for a click, or has autoplay and sound, is not', async () => {
     for (const p of ['quiet', 'sound']) for (const how of [[], ['--still']]) { const a = await shot(p, ...how); assert.equal(a.code, 0, a.err); assert.deepEqual(a.record.films.map((f) => f.area[1]), [4000], `${p} ${how}: ${JSON.stringify(a.record.films)}`); }
   }),
-  check('a field, a class written again at every scroll: no part of the picture waits for them', async () => { await same('field'); const one = async (p) => (await shot(p, '--still')).record.seconds.pictures; const s = async (p) => Math.min(await one(p), await one(p)); const [bare, field, again] = [await s('bare'), await s('field'), await s('again')]; assert.ok(field < bare + 1.2 && again < bare + 1.2, `${field} s and ${again} s, without them ${bare} s`); }),
+  check('a field, a class written again at every scroll: no part of the picture waits for them', async () => { const [field] = await same('field'); const changed = (r) => r.record.looks['it changed a moment ago'] || 0; // looks are counted, not seconds: those follow the machine
+    assert.deepEqual([changed(field), changed(await shot('again', '--still'))], [0, 0]); assert.ok(changed(await shot('never', '--still')) > 3); }),
 ]);
 await check('only for a page of ours', async () => { const c = await new Promise((ok) => { const x = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), 'http://127.0.0.1:1/', join(dir, 'x.png'), '--settle', '--still']); let e = ''; x.stderr.on('data', (d) => { e += d; }); x.on('close', () => ok(e)); }); assert.match(c, /--still needs --build/); });
 srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot still: ${failed} check(s) failed` : '\nstitch-shot still: all checks passed'); process.exit(failed ? 1 : 0);

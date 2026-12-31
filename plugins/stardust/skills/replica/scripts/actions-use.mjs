@@ -45,6 +45,8 @@ export const nothing = (c) => !c.appeared.length && !c.gone.length && !c.moved.l
 export const stillShows = (first, second) => { const said = (d) => { const w = d.appeared.filter((r) => r.k === 'text' || r.k === 'field'); return (w.length ? w : d.appeared).map(({ k, t }) => `${k} ${t}`); }; const has = new Set(second.appeared.map(({ k, t }) => `${k} ${t}`)); return said(first).every((x) => has.has(x)); };
 /** The controls, by their way (`way`), whose panel this record took with the mouse on them, since it did not stay when the mouse left. Pure. */
 export const heldOf = (r, way = []) => (r ? (r.inside || r.controls || []).flatMap((c) => { const w = [...way, nameOf(c)]; return [...(c.did?.mouse === 'on' ? [w.join(' › ')] : []), ...heldOf({ inside: c.inside }, w)]; }) : []);
+/** What the live page's record left alone for its name (a buy, a vote): the names. Ours leaves the same ones, and no other: a press on our own page changes nothing for anyone. */
+export const barredOf = (r) => new Set((r ? r.inside || r.controls || [] : []).flatMap((c) => [...(c.unused === UNUSED.changes ? [nameOf(c)] : []), ...barredOf({ inside: c.inside })]));
 const boxOf = (rows) => (rows.length ? { x: Math.min(...rows.map((r) => r.x)), y: Math.min(...rows.map((r) => r.y)), r: Math.max(...rows.map((r) => r.x + r.w)), b: Math.max(...rows.map((r) => r.y + r.h)) } : null);
 
 /** Both locks: no form leaves its page, in any frame, and on the network nothing passes that is not shown to be a read. → the second one. */
@@ -78,7 +80,7 @@ export const daysOf = (list) => { const d = list.filter((c) => !c.href && DAY.te
 const wayOf = (path, c) => [...path, c].map(nameOf).join(' › ') || `(${c.kind} at ${c.x}, ${c.y})`;
 /** Which one of several of this name it is, among those that stand in the list with it. */
 const nthOf = (c, list, path = []) => list.filter((x) => wayOf(path, x) === wayOf(path, c)).indexOf(c);
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, leavers = [], only = null, alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
@@ -92,6 +94,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const addresses = []; let touched = [null, null]; let last = from; page.on('framenavigated', (f) => { if (f !== page.mainFrame() || f.url() === last) return; last = f.url(); const u = new URL(last); if (addresses.length < 60) addresses.push({ ms: Date.now() - start, to: (u.pathname + u.search + u.hash).slice(0, 200), after: touched[0], how: touched[1] }); });
   const picture = async (c, name) => { c.did.picture = await shot(name); await noteUnder(page, c.did); };
   const act = (name, ...args) => (quit && name === 'point' ? Promise.resolve(null) : page.evaluate(([n, a]) => window.__sdAct[n](...a), [name, args]));
+  // on ours a name bars nothing that it did not bar on the live page: there the same button may have said that it opens something. The lock on the network stays, and no form is sent
+  const seen = async (...args) => { const l = await act('controls', ...args); if (ours) for (const c of l) if (c.facts && !c.facts.sends && !barredThere.has(nameOf(c))) delete c.facts; return l; };
   const lock = await lockForms(page, ours); const requestOf = (r) => `${r.method} ${r.to}`; let nav = null; let popup = null; let used = 0; let rest;
   // no page is left: where a link would go is noted, and it is stopped
   const main = page.mainFrame();
@@ -131,7 +135,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     if (pressed) { const before = new Set(await act('swayed', ids)); started = moved.filter((i) => !before.has(i)); ids = ids.filter((i) => !started.includes(i)); }
     ids.forEach((i) => restless.add(i)); for (const m of [mid, b].flatMap((o) => movers(a, o, new Set(ids)))) if (!moving.some((o) => o.k === m.k && o.t === m.t)) moving.push(m); return Object.assign(b, { started });
   };
-  const controls = async (among) => (quit ? [] : act('controls', among ?? null)); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
+  const controls = async (among) => (quit ? [] : seen(among ?? null)); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
   // ---- using
@@ -340,7 +344,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const known = new Set(); // what was found already
   const list = async () => {
     const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
-    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); await sleep(y ? 130 : 30); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
+    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); await Promise.all([act('drawn'), sleep(y ? 130 : 30)]); for (const c of await seen(null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
     (await act('doubles', [...got.values()].map(({ id, kind }) => ({ id, kind })))).forEach((id) => { known.add(id); got.delete(id); });
     await scrollTo(0); await sleep(120); await see(); if (quit) { quit.lost = true; return []; } return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
   };

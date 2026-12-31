@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openLine, openTypes, openWork } from '../open-work.mjs';
+import { openLine, openTypes } from '../open-work.mjs';
 
 const RUN = join(dirname(fileURLToPath(import.meta.url)), '..', 'run-bg.mjs'); const cwd = mkdtempSync(join(tmpdir(), 'open-work-')); const G = 'stardust/replica/gates';
 const put = (f, t = '{}') => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), typeof t === 'string' ? t : JSON.stringify(t)); };
@@ -34,7 +34,6 @@ check('nothing captured: it sits; the home page is there: it ends at once and sa
 check('home is checked: the other types end one wait together; published: nothing is said; a job of another script waits as before', () => {
   sent('/index'); put(`${G}/check/pages/index.json`); captured('a1'); captured('b2'); held('b1'); let r = bg('wait', '--max', '20'); assert.ok(r.ms < 5000); assert.match(r.last, /The page type offer \(2 pages, the first is b2\)[^\n]*1 more type\(s\): a1/); assert.match(bg('status').last, /The page type offer/);
   sent('/index', '/a1', '/b2'); r = bg('wait', '--max', '1'); assert.match(r.last, /run `wait` again as your next step/);
-  sent('/index'); put(`${G}/check/helpers.json`, { groups: [['article'], ['offer']] }); assert.deepEqual(openWork(cwd).map((x) => x.type), ['offer', 'article']); put('stardust/replica/helpers/offer.md', `helper: offer\nbegun: ${new Date().toISOString()}\npages: b1\n`); assert.deepEqual(openWork(cwd).map((x) => x.type), ['article'], 'a helper has begun with the offers');
   bg('clean', '--all'); sent('/index'); bg('start', '--name', 'other', '--', process.execPath, 'other.mjs'); r = bg('wait', '--max', '1'); assert.doesNotMatch(r.out, /NEXT:/);
 });
 bg('clean', '--all'); rmSync(cwd, { recursive: true, force: true }); console.log(failed ? `\nopen-work: ${failed} check(s) failed` : '\nopen-work: all checks passed'); process.exitCode = failed ? 1 : 0;

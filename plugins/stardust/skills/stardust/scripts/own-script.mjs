@@ -7,13 +7,14 @@
  *   the requests what is not shown to be a read is stopped, whoever starts it: a press, the page's own code, JavaScript the script runs in it, context.request (live-lock.mjs refusal)
  *   the presses  what sends, buys, donates, votes is not pressed, however it is called, and no form is sent (live-lock.mjs pressGuard)
  *
- * Each refusal is one line on stderr with its reason and what to use instead. Not covered: a playwright that browser.mjs did not load (check-once.mjs names such a script), a
+ * Each refusal is one line on stderr with its reason and what to use instead. A script under stardust/ that imports playwright by its name gets it too (own-playwright.mjs). Not covered: another playwright (check-once.mjs names such a script), a
  * WebSocket, and a request the script makes outside the browser. A library, no CLI.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EDS_HOST_RE, gotoLive, isLiveHttpUrl, isNavigating, isOurs, keepOursIn, LIVE_LOADS, measures, refuseBlockPage, runLiveNavigation } from './live-session.mjs';
+import { isHandedOver } from './own-playwright.mjs';
 import { isRead, kindOf, learnFrame, pressGuard, refusal, siteOf } from './live-lock.mjs';
 
 const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
@@ -60,14 +61,25 @@ async function guardContext(context) {
     else { const s = page ? stateOf(page) : { known: new Set(), pictures: new Set(), opened: new Set(), loading: true }; const at = page && urlOf(page.url()); try { why = refusal(q, u, { own: new Set([siteOf(at?.hostname || u.hostname)]), ...s }); } catch { why = 'unknown'; } if (!why && s.loading) s.known.add(kindOf(u)); }
     if (!why) return route.fallback();
     if (!measures(u.href)) say(`stopped on the live site, it reached nobody: ${q.method()} ${`${u.origin}${u.pathname}`.slice(0, 160)}, ${why === 'form' ? 'a form is never sent' : why === 'acts' ? 'not a request that only reads' : 'an address the page did not ask for while it loaded'}. A page of results: open its address with goto`);
-    return route.abort(why === 'form' ? 'aborted' : 'blockedbyclient');
+    return route.abort(why === 'form' ? 'aborted' : 'blockedbyclient').catch(() => {});
   };
-  const stand = context.route.bind(context); const off = context.unroute.bind(context); await stand('**/*', lock); // it stands again after a script has taken all routes away
-  for (const k of ['unroute', 'unrouteAll']) { const take = context[k]?.bind(context); if (take) context[k] = async (...a) => { await take(...a); await off('**/*', lock); await stand('**/*', lock); }; }
+  await context.route('**/*', lock);
   await context.exposeBinding('stardustNotPressed', (_, why) => say(`not pressed on the live site: ${why}. What the presses there do is recorded: stardust/replica/gates/all-<width>/<slug>/actions/record.json`));
   await context.addInitScript({ content: pressGuard('stardustNotPressed', `(host, name) => host !== ${JSON.stringify(source)} && (${EDS_HOST_RE}.test(name) || /^(localhost|.*\\.localhost|127\\..*|\\[::1\\]|0\\.0\\.0\\.0)$/.test(name))`) });
-  // a route of the script's own goes on to the lock instead of past it
-  const tame = (owner) => { const route = owner.route.bind(owner); owner.route = (match, handler, options) => route(match, (r, q) => { const { fetch } = r; r.continue = (o) => r.fallback(o); r.fetch = async (o = {}) => { const url = o.url || q.url(); if (!oursAt(url) && !isRead({ method: o.method || q.method(), url, body: o.postData || q.postData() })) throw new Error(`not sent to the live site: ${o.method || q.method()} ${url}`); return fetch.call(r, o); }; return handler(r, q); }, options); };
+  // A route of the script's own goes on to the lock instead of past it. The script takes away its own routes only, one by one: the lock never goes, not for the moment in which it
+  // would be put back, for a request that is under way in that moment would leave. A page keeps one route that does nothing: when its last one goes, what is under way leaves past the lock
+  const tame = (owner) => {
+    const route = owner.route.bind(owner); const off = owner.unroute.bind(owner); let mine = []; let kept = null;
+    owner.route = async (match, handler, options) => {
+      if (owner !== context) await (kept ||= route('**/*', (r) => r.fallback()));
+      const it = { match, handler, quiet: false }; mine.push(it);
+      it.run = async (r, q) => { const { fetch } = r; r.continue = (o) => r.fallback(o); r.fetch = async (o = {}) => { const url = o.url || q.url(); if (!oursAt(url) && !isRead({ method: o.method || q.method(), url, body: o.postData || q.postData() })) throw new Error(`not sent to the live site: ${o.method || q.method()} ${url}`); return fetch.call(r, o); }; try { return await handler(r, q); } catch (e) { if (it.quiet) return undefined; throw e; } };
+      return route(match, it.run, options);
+    };
+    const take = async (gone) => { mine = mine.filter((x) => !gone.includes(x)); for (const x of gone) await off(x.match, x.run); }; // eslint-disable-line no-restricted-syntax, no-await-in-loop
+    owner.unroute = (match, handler) => take(mine.filter((x) => typeof x.match === typeof match && String(x.match) === String(match) && (!handler || x.handler === handler)));
+    owner.unrouteAll = ({ behavior } = {}) => { if (behavior === 'ignoreErrors') mine.forEach((x) => { x.quiet = true; }); return take(mine); };
+  };
   tame(context);
   guardRequest(context.request, oursAt);
   const guardPage = (page) => {
@@ -94,25 +106,29 @@ async function guardBrowser(browser) {
 }
 /**
  * The one place where a script of the run gets its browser: every start and every connection of this Playwright, whoever calls it (openBrowser, launchLiveBrowser, the script
- * itself), gives a guarded one. In a tool of the plugin nothing changes. → the module
+ * itself), gives a guarded one. `take` = asks for the browser's place in the project's queue → what gives it back. In a tool of the plugin nothing changes. → the module
  */
-export function guardPlaywright(mod, own = isOwnScript()) {
+export function guardPlaywright(mod, take = async () => () => {}, own = isOwnScript()) {
   if (!own) return mod;
   for (const type of [mod.chromium, mod.firefox, mod.webkit]) {
     if (!type || guarded.has(type)) continue; guarded.add(type); // eslint-disable-line no-continue
-    for (const k of ['launch', 'connect', 'connectOverCDP']) { const start = type[k]?.bind(type); if (start) type[k] = async (...a) => guardBrowser(await start(...a)); }
-    const keep = type.launchPersistentContext?.bind(type); if (keep) type.launchPersistentContext = async (dir, o = {}) => guardContext(await keep(dir, { ...o, serviceWorkers: 'block' }));
+    const inPlace = async (start, end) => { const left = await take(); try { const x = await start(); x.on?.(end, left); return x; } catch (error) { left(); throw error; } };
+    for (const k of ['connect', 'connectOverCDP']) { const start = type[k]?.bind(type); if (start) type[k] = async (...a) => guardBrowser(await start(...a)); } // that browser is there already
+    const launch = type.launch?.bind(type); if (launch) type.launch = async (...a) => guardBrowser(await inPlace(() => launch(...a), 'disconnected'));
+    const keep = type.launchPersistentContext?.bind(type); if (keep) type.launchPersistentContext = async (dir, o = {}) => guardContext(await inPlace(() => keep(dir, { ...o, serviceWorkers: 'block' }), 'close'));
   }
   const { request } = mod; if (request && !guarded.has(request) && request.newContext) { guarded.add(request); const open = request.newContext.bind(request); request.newContext = async (...a) => guardRequest(await open(...a)); }
   return mod;
 }
 
 const NOT_THEIRS = /^(stardust\/(scripts|current|replica|migrated|rollout|prototypes)|.*node_modules)(\/|$)/;
+/** Does it get the package in stardust/node_modules? By the name alone, from a file under stardust/. */
+const byName = (file, t) => file.startsWith('stardust/') && /\.(m?js|cjs|ts)$/.test(file) && isHandedOver() && !/['"][^'"\n]*(playwright[/-]|\/playwright|puppeteer)|createRequire\s*\(\s*['"`]/.test(t);
 /** The scripts of the run that start a browser with a playwright of their own, not the one browser.mjs loads, so past all of this → [{ file, live }]; live = it names the source's host, or takes addresses from state.json. */
 export function pastTheDoor(source = sourceHost()) {
   const files = []; const walk = (d) => { let l = []; try { l = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of l) { const f = `${d}/${e.name}`; if (NOT_THEIRS.test(f)) continue; if (e.isDirectory()) walk(f); else if (/\.(m?js|cjs|ts|py|sh)$/.test(e.name)) files.push(f); } }; // eslint-disable-line no-continue
   ['stardust', 'tools'].forEach(walk); const name = source && source.replace(/^www\./, '');
-  return files.sort().flatMap((file) => { let t = ''; try { t = readFileSync(file, 'utf8'); } catch { /* gone */ } return /\b(chromium|firefox|webkit|puppeteer|chrome)\b[\s\S]{0,40}\.(launch|connect)\w*\s*\(/.test(t) && (/\.(py|sh)$/.test(file) || /(\bfrom|\bimport|\)|require)\s*\(?\s*['\"][^'\"\n]*(playwright|puppeteer)/.test(t)) ? [{ file, live: !!name && (t.includes(name) || (/state\.json/.test(t) && /\.url\b/.test(t))) }] : []; });
+  return files.sort().flatMap((file) => { let t = ''; try { t = readFileSync(file, 'utf8'); } catch { /* gone */ } return /\b(chromium|firefox|webkit|puppeteer|chrome)\b[\s\S]{0,40}\.(launch|connect)\w*\s*\(/.test(t) && (/\.(py|sh)$/.test(file) || /(\bfrom|\bimport|\)|require)\s*\(?\s*['"][^'"\n]*(playwright|puppeteer)/.test(t)) && !byName(file, t) ? [{ file, live: !!name && (t.includes(name) || (/state\.json/.test(t) && /\.url\b/.test(t))) }] : []; });
 }
 /** What the check says of them: a repair where the live site is in reach, else a line. Pure. */
 export function doorLines(found) {

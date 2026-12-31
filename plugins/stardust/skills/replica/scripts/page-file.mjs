@@ -26,13 +26,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spacesApart, textOf } from './hard-spaces.mjs';
+import { readStates, STATES_WIDTH, stateLines, statesOff } from './pointer-focus.mjs';
 import { QUEUE, withBrowser } from './run-queue.mjs';
-import { isLarge, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
+import { askEach, askFor, looksSoft, otherCopy, otherPart, picturesBy, picturesInPage, savedLists } from './picture-size.mjs';
 import { stylesOf } from './page-styles.mjs';
 import { sheetAt } from './live-sheets.mjs';
 
 /** One look proves a change, never that there is none: a card that changes every few seconds stood still for 30 s on a busy machine. It fails nothing. */
-export const STOOD_STILL = 'untouched for 30 s on this machine, it stood still. That proves nothing: look at it by hand on the live page';
+export const STOOD_STILL = 'untouched for 30 s on this machine, it stood still. That proves nothing: read in the live page\'s script whether it changes by itself, and when; if it does, build that';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
 export const WIDTHS = [360, 768, 1024, 1440, 2560]; const GATES = 'stardust/replica/gates'; const OUT = 'stardust/replica/page-files'; const LINES = 25;
@@ -194,7 +195,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
   const stacked = (it) => [...stacks.values()].filter((x) => x.at === it).map((x) => x.said).join('');
   // where the source offers a list of copies the browser gives the size of the place, not of the file: nothing is said then
   const chosen = (at) => at.some((x, k) => { const p = x && x.on && x.said && sides[k].copies ? sides[k].copies.get(x.i) : null; return p && ((p.all && p.all.length > 1) || p.px !== undefined); });
-  let first = true; const lines = [];
+  const lines = [];
   for (const it of items) {
     const { u, e } = it; const { at } = u; const pad = '  '.repeat(it.depth); if (it.kind === 'aloud') { lines.push({ it, line: `${pad}${e.sel} "${flat(e.own)}" (only read aloud)` }); continue; }
     const box = places(at); const states = at.map((x) => (x && x.on ? (AWAY[x.state] ? '' : x.state) : null)); const state = states.some(Boolean) ? ` (${row(states.map((s) => (s === '' ? 'whole' : s)))})` : '';
@@ -202,9 +203,8 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     if (it.kind === 'picture') {
       const own = row(at.map((x) => (x && x.on && x.said ? x.said.nat || '' : null))); const fit = row(at.map((x) => (x && x.on && x.said ? x.said.of || '' : null))); const src = file(sourceOf(e));
       const sources = e.parent >= 0 && sides[at.indexOf(e)].els[e.parent].tag === 'picture' ? kidsOf(sides[at.indexOf(e)].els[e.parent].node).filter((c) => c[0] === 'source' && c[1] && c[1].media).map((c) => [c[1].media, file((c[1].srcset || c[1]['data-srcset'] || '').trim().split(/[\s,]+/)[0])]).filter(([, f]) => f && f !== src).map(([m, f]) => ` ${m}: ${f}`) : [];
-      const large = first && at.some((x) => x && x.on && x.said && isLarge({ nat: x.said.nat, box: x.box }, sides[at.indexOf(x)].width)); if (large) first = false;
-      const soft = !large && at.some((x) => x && x.on && x.said && looksSoft({ nat: x.said.nat, box: x.box }));
-      line += `${src ? ` ${src}` : ''}${own && !chosen(at) ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft ? ' ASK FOR 2000' : ''}`;
+      const soft = at.map((x, k) => [x, sides[k].width]).filter(([x]) => x && x.on && x.said && looksSoft({ nat: x.said.nat, box: x.box })).map(([x, w]) => [w, askFor(parseInt(x.said.nat, 10), w)]);
+      line += `${src ? ` ${src}` : ''}${own && !chosen(at) ? ` own ${own}` : ''}${fit && fit !== 'fill' ? ` ${fit}` : ''}${sources.join('')}${it.e.tag === 'img' ? ` alt "${flat(a.alt)}"` : a['aria-label'] ? ` "${a['aria-label']}"` : ''}${soft.length ? ` ASK FOR ${askEach(soft)}` : ''}`;
     } else if (it.kind !== 'box') {
       if (it.kind === 'text') line += ` ${letter(at)} "${words(u)}"`; else if (a['aria-label']) line += ` aria "${a['aria-label']}"`;
       if (a.href !== undefined) line += goesTo(a); if (e.role === 'input') line += `${a.type ? ` ${a.type}` : ''}${a.name ? ` name ${a.name}` : ''}${a.placeholder ? ` placeholder "${a.placeholder}"` : ''}`;
@@ -216,7 +216,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
   const head = [`# ${slug}${url ? ` · ${url}` : ''}`, '',
     `Made from the frozen captures at ${widths.join(', ')} px. One element per line, in the order of the page, indented below the element that holds it. "## n" starts a part of this file, not of the page.`,
     `After "@": its box, x,y,width,height in px from the page's top left corner, to 0.1 px, one per width (${widths.join(' | ')}): x,y alone = the size given last, "-" = not drawn there. t1, t2 … = its type, listed below ("=" the same as the width before).`,
-    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR 2000 = the platform\'s 750 px copy looks softer here (SKILL.md). NEW TAB = the link opens one: ours too.',
+    'Words in […: …] flow with their paragraph and have no box of their own. A bare […] is an element with its own line below. "own" = the size of the picture\'s own file; ASK FOR n = the platform\'s 750 px copy looks softer here (SKILL.md). NEW TAB = the link opens one: ours too.',
     'Instead of a box: closed = in a panel or menu that is shut there, beside = past the left, right or top edge of the page; one word alone = at every width. Of a picture its size stands with it.',
     'cut off = a box hides more than half of it, in a shape = seen through a clip-path, whole, in part or not at all.', '',
     'NOT in this file, ask for it:',
@@ -228,7 +228,7 @@ export function pageText(slug, sides, { shared, url = '', cutOnly = false, seen 
     ...(counts.shared ? [`- ${counts.shared} lines of the header and the footer that stand on other pages too: \`page-file.mjs ${slug} --all\``] : []),
     ...(stacks.size ? [`- ${stacks.size} place(s) with "DESIGNS HERE": the saved page holds them all, so the live page changes them, by itself or at a click, even if nothing moved while you looked. The others: \`html-slice.mjs ${html} "<.class>"\``] : []),
     ...(short ? [`- ${short} texts end with "…" (a component keeps them to itself): \`actions/record.md\`, or the page itself`] : []),
-    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`), ...(rings.length ? ['', '## Keyboard focus', ...rings] : [])];
+    '', '## Type: size/line height · weight · family · colour · align · case', ...[...types].map(([t, l]) => `${l}: ${t}`), ...(rings.length ? ['', ...rings] : [])];
   const parts = split(lines); if (cutOnly) return { parts, units: itemUnits, widths }; const body = parts.flatMap((l, n) => ['', `## ${n + 1}`, ...l.map((x) => x.line)]); if (parts.length > 1) {
     let at = head.length + parts.length + 2 + (body.join('\n').length > LONG ? 1 : 0); if (body.join('\n').length > LONG) head.splice(2, 0, `LONG (${Math.round(body.join('\n').length / 1000)} KB): read down to "## 1", then one part at a time, when you build it.`);
     head.push('', '## Parts', ...parts.map((l, n) => { const from = at + 2; at += l.length + 2; const said = l.find((x) => x.it.kind === 'text'); return `${n + 1}: lines ${from}-${at}${said ? ` "${cut(words(said.it.u), 50)}"` : ''}`; }));
@@ -254,7 +254,7 @@ export function cssIconsInPage(most) {
   } }; walk(document); return out;
 }
 /** The boxes of a map: its tiles, pins and words are the service's own, and others at every load. */
-const MAP = /\.(gm-style|mapboxgl-map|maplibregl-map|leaflet-container|ol-viewport|esri-view)(?![\w-])/;
+export const MAP = /\.(gm-style|mapboxgl-map|maplibregl-map|leaflet-container|ol-viewport|esri-view)(?![\w-])/;
 const inMaps = (els) => { const m = new Set(); for (const e of els) if (e && (m.has(e.parent) || MAP.test(e.sel || ''))) m.add(e.i); return m; };
 /** Widths of a page whose pixels passed its last check. */
 const passedAt = (slug) => { try { return Object.entries(JSON.parse(readFileSync(`${GATES}/check/pages/${slug}.json`, 'utf8')).widths).filter(([, x]) => x.pixelPass).map(([w]) => Number(w)); } catch { return []; } };
@@ -320,7 +320,7 @@ export function offAt(live, ours) {
   pairs.forEach(([l, o], i) => {
     const near = l.pic ? (small(l) || (l.key === 'picture|' && isDrawing(l)) ? NEAR.icon : NEAR.picture) : NEAR.text; const d = dy[i] - moved; from = moved; if (Math.abs(d) > near) { const next = dy[i + 1]; if (next === undefined ? pairs.length === 1 : Math.abs(next - dy[i]) <= NEAR.text) { say(l.e, 'down from here on', `${signed(d)} px`, 4 * Math.abs(d) * live.side.width); moved = dy[i]; } else say(l.e, 'down', `${signed(d)} px`, moves(l, d)); }
     if (l.pic) { for (const [kind, v] of [['right', o.l - l.l], ['width', (o.r - o.l) - (l.r - l.l)], ['height', (o.b - o.t) - (l.b - l.t)]]) if (Math.abs(v) > near) say(l.e, kind, `${signed(v)} px`, moves(l, v));
-      const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q);
+      const [p, q] = [live.pictures?.get(l.e.i), (ours.pictures || []).find((x) => x.n === o.e.i)]; if (!p || !q) return; const { shape, at } = otherPart(p, q); const copy = otherCopy(p, q, live.side.width);
       if (shape && !live.passed && !o.framed && /^50% 50%$/.test(q.at)) say(l.e, 'shows another part: its file is', `${shape.here} times as wide as high, source ${shape.there}`, area(l) / 10); if (at) say(l.e, 'object-position', `${at.here}, source ${at.there}`, area(l)); if (copy) say(l.e, 'copy', `${copy.here} px wide, source ${copy.there}`, area(l) / 10); return; }
     const { said: a } = l.e; const { said: b } = o.e; const x = /center/.test(a.ta) ? (o.l + o.r - l.l - l.r) / 2 : /right|end/.test(a.ta) ? o.r - l.r : o.l - l.l; if (Math.abs(x) > near) say(l.e, 'right', `${signed(x)} px`, moves(l, x));
     if (l.rows !== o.rows && l.whole === o.whole) say(l.e, 'lines', `${o.rows}, source ${l.rows}`, area(l));
@@ -417,7 +417,8 @@ async function readOurs(asks, got) {
     try {
       const v = await visit(page, url, { httpError: 'measure', timeoutMs, settle: { passes: 2, step: 700, dwell: 60, quietMs: 500 } }); if (v.status >= 400) throw new Error(`${url} answered ${v.status}`); await page.setViewportSize({ width, height: 900 }); // as the source was read
       const t = await page.evaluate(inPage(snapshotTableInPage, {})); const icons = await page.evaluate(cssIconsInPage, ICON); const pictures = await page.evaluate(picturesInPage, 1500); const { textBoxes } = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 1 }, morePrelude(null)));
-      return { side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes, icons, pictures };
+      const states = width === STATES_WIDTH ? await readStates(page).catch(() => null) : null;
+      return { states, side: readSide({ width, elements: { rows: t.rows }, nodes: t.nodes, landmarks: t.landmarks, dom: t.tree }), textBoxes, icons, pictures };
     } finally { await ctx.close(); }
   };
   const jobs = asks.flatMap(({ widths }, n) => widths.map((w, k) => ({ n, k, w }))); const sides = asks.map(({ widths }) => ({ left: widths.length, at: [] }));
@@ -465,7 +466,10 @@ const cssFiles = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true })
 export function framesOf(slug, snaps = load(slug, WIDTHS)) {
   try { const saved = `stardust/current/pages/${slug}.html`; if (!snaps.length || !existsSync(saved)) return []; const sides = snaps.map((s) => ({ ...readSide(s), dom: s.dom })); const units = unite(sides); units.forEach((u, n) => { u.n = n; }); return pictureFrames({ sides, units, sheets: savedSheets(readFileSync(saved, 'utf8'), snaps[0].url, cssFiles('stardust/current'), keptSheets(slug)).sheets, height: snaps[0].vh || 900 }); } catch { return []; }
 }
+const STATES = 12; // lines about the pointer and the focus
 const RINGS = 6; // kinds of controls said
+/** What the pointer and the focus change on the live page, as the freeze has read it, or null: a record from before that has none. */
+const statesOf = (slug) => { try { return JSON.parse(readFileSync(join(dirname(captureFile(slug, STATES_WIDTH)), 'baseline.json'), 'utf8')).states || null; } catch { return null; } };
 /** What the source's sheets change on a control the keyboard stands on, at the width of a desktop → [line]; [] = nothing is known. No check compares it. */
 export function ringsOf(slug, snaps = load(slug, WIDTHS)) {
   try {
@@ -475,6 +479,7 @@ export function ringsOf(slug, snaps = load(slug, WIDTHS)) {
       ...kinds.slice(0, RINGS).map(({ said, all }) => `- ${all.length} control${all.length > 1 ? 's' : ''} (${some(all)}): ${said}${said === 'no ring of the browser' ? ' and nothing else: a script may draw one, look at the live page' : ''}`), ...(kinds.length > RINGS ? [`- ${kinds.length - RINGS} more kinds, ${kinds.slice(RINGS).reduce((n, x) => n + x.all.length, 0)} controls: ${some(kinds.slice(RINGS).flatMap((x) => x.all))}`] : [])];
   } catch { return []; }
 }
+const headOf = (slug, snaps) => { const states = statesOf(slug); if (states) return ['## Pointer and keyboard focus', ...stateLines(states)]; const rings = ringsOf(slug, snaps); return rings.length ? ['## Keyboard focus', ...rings] : []; };
 const frameLines = new Map();
 /** The same on one line, for a hint of check-once.mjs, or ''. Worked out once per page. */
 export function frameLine(slug) { if (!frameLines.has(slug)) { frameLines.set(slug, framesOf(slug).map((x) => x.trim().replace(/ @ [-\d,.]+/, '').replace(/ \{ hovered[^}]*\}/g, '').replace(/ \*(?=[; ])/g, '')).join(' ')); } return frameLines.get(slug); }
@@ -506,7 +511,7 @@ async function main(argv) {
     const slugs = names.slice(1, -1); const to = names.length > 2 ? names.at(-1) : ''; if (!slugs.length || !/^https?:/.test(to)) return usage('off needs <slug> <url of our page>, or several slugs and our host'); const several = slugs.length > 1; if (several && new URL(to).pathname !== '/') return usage(`off of several pages needs our host alone, not ${to}: each page's path is the source's`);
     const not = slugs.filter((x) => !have.includes(x)); if (not.length) { console.error(`page-file: ${not.join(', ')} is not frozen (${GATES}/all-<width>/<slug>)`); return 2; }
     const asks = slugs.map((slug) => { const at = widths.filter((w) => existsSync(captureFile(slug, w))); return { slug, widths: at, url: several ? new URL(new URL(load(slug, at.slice(0, 1))[0].url).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/', to).href : to }; }); let results = []; let fonts = [];
-    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); results[n] = { slug: slugs[n], ...offList(live, ours) }; });
+    await ourSides(asks, (n, ours) => { if (ours instanceof Error) { if (!several) throw ours; results[n] = { slug: slugs[n], error: ours.message, rows: [] }; return; } const passed = passedAt(slugs[n]); const live = load(slugs[n], asks[n].widths).map((s) => ({ passed: passed.includes(s.width), side: readSide(s), textBoxes: s.probes.contentPresence.textBoxes, pictures: picturesBy(s, savedLists(slugs[n])) })); const at = statesOf(slugs[n]); const here = ours.find((o) => o.states)?.states; results[n] = { slug: slugs[n], ...offList(live, ours), told: at && here ? statesOff(at, here) : null }; });
     ({ names: fonts, pages: results } = oneFont(results)); const { alike, pages } = several ? offAlike(results, all ? Infinity : LINES) : { alike: [], pages: results }; const cutAt = (l) => (all ? l : l.slice(0, LINES)); const more = (l) => { if (!all && l.length > LINES) console.log(`… and ${l.length - LINES} smaller ones left out: repair these first, the check says what is left`); }; const off = fonts.length > 0 || results.some((x) => x.rows.length);
     if (several) console.log(`${slugs.length} pages. Not compared: colours of boxes, borders, background pictures.`); const legend = '"down", "right" = px ours is lower, further right (-: higher, further left). "from here on" = all below moves with it: repair the first one first.'; if (several && off) console.log(legend);
     if (fonts.length) console.log(`${several ? '\n' : ''}${fonts.map((l) => `- ${l}`).join('\n')}`);
@@ -516,6 +521,9 @@ async function main(argv) {
       console.log(`${x.slug}: ${lines.length ? `${lines.length} texts and pictures are off${own.length < lines.length ? `, ${lines.length - own.length} of them only as said above` : ''}` : 'nothing is off'}; compared ${asks[n].widths.map((w, k) => `${compared[k]} at ${w}`).join(', ')}.${split.length ? ` Words that stand here, divided over other elements, not compared: ${split.join(', ')}.` : ''}${several ? '' : ' Not compared: colours of boxes, borders, background pictures.'}`);
       if (own.length) console.log(`${several ? '' : `${legend}\n`}${!all && own.length > LINES ? `The ${LINES} largest of ${own.length}, the largest first:\n` : ''}${cutAt(own).map((l) => `- ${l}`).join('\n')}`); more(own);
     }
+    const said = new Map(); for (const x of results) for (const l of x.told?.lines || []) said.set(l, [...(said.get(l) || []), x.slug]); const states = [...said]; // what the header has stands once, with its pages
+    if (results.some((x) => x.told)) console.log(`\nPointer and keyboard focus at ${STATES_WIDTH} px, ${results.reduce((n, x) => n + (x.told?.compared || 0), 0)} controls with the same words compared. It fails nothing: repair it with the block.${states.length ? '' : ' Nothing is different.'}`);
+    for (const [l, on] of all ? states : states.slice(0, STATES)) console.log(`- ${l}${several ? ` [${on.slice(0, 3).join(', ')}${on.length > 3 ? ` and ${on.length - 3} more` : ''}]` : ''}`); if (!all && states.length > STATES) console.log(`… and ${states.length - STATES} more: --all`);
     const lost = results.filter((x) => x.error); if (several && lost.length) console.log(`\nNOT compared, ask again for them: ${lost.map((x) => x.slug).join(', ')}. Nothing above is about them.`);
     return results.some((x) => x.error) ? 1 : off ? 2 : 0;
   }
@@ -526,7 +534,7 @@ async function main(argv) {
   if (part !== null) return styles(names[0], part, { widths, ...way, shared: sharedOn(names[0]) });
   mkdirSync(OUT, { recursive: true });
   for (const slug of names.length ? names : have) {
-    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map((s) => ({ ...readSide(s), copies: picturesBy(s, savedLists(slug)) })), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), rings: ringsOf(slug, snaps) });
+    const snaps = load(slug, widths); const { text } = pageText(slug, snaps.map((s) => ({ ...readSide(s), copies: picturesBy(s, savedLists(slug)) })), { url: snaps[0].url, shared: sharedOn(slug), seen: watchedAt(slug), rings: headOf(slug, snaps) });
     const out = join(OUT, `${slug}.md`); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, text); const lacks = widths.filter((w) => !snaps.some((s) => s.width === w)); console.log(`${out} ${(text.length / 1024).toFixed(1)} KB, ${text.split('\n').length} lines${lacks.length ? `; not frozen at ${lacks.join(', ')}` : ''}`);
   }
   return 0;

@@ -474,21 +474,21 @@ const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'
 // The same-page rule (landedOn, TRACKING) is the master skill's lib/same-page.mjs, beside browser.mjs in every layout:
 // pure, so imported up front. Without the front door it stays unloaded and liveSession() below names the fix.
 const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
-if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
-if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 // Which site answered (own-page.mjs, same place): asked for now, not after the pages are captured
 const OWN_JOB = BROWSER && new URL('own-job.mjs', BROWSER);
 const OWN_PAGE = BROWSER && new URL('own-page.mjs', BROWSER);
 const DIRECT_MAX = 40; // pages crawled in one step: up to 4.5 s each
-if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 let liveSessionModule;
 // the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
 const docUrlOf = async () => { const m = await liveSession(); return typeof m.documentUrl === 'function' ? m.documentUrl : async (page) => page.url(); };
 async function liveSession() {
   if (liveSessionModule === undefined) {
     if (!BROWSER) {
-      console.error('crawl: browser.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+      console.error('crawl: browser.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
       process.exit(2);
     }
     liveSessionModule = await import(BROWSER.href);
@@ -1101,9 +1101,13 @@ async function recordSharedSuccess(url) {
 
 // The shared consent pass (stardust/scripts/browser.mjs acceptConsent — the vendor list every
 // gate instrument uses) runs first (liveSession above); the passes below stay the fallback when it misses.
-async function dismissConsent(page, { overlays = false } = {}) {
+// `watch` (--dynamics): → { asks, answer, looked }, what on the page speaks of cookies or consent before anything of it is taken out, the press that answered, and whether the look right
+// before that ran.
+export async function dismissConsent(page, { overlays = false, watch = false } = {}) {
   const { acceptConsent } = await liveSession();
-  const shared = await acceptConsent(page).catch(() => null);
+  const asks = watch ? await page.evaluate(consentTracesInPage).catch(() => []) : [];
+  if (watch) await page.evaluate(watchPresses).catch(() => {});
+  let notDrawn = false; const shared = await acceptConsent(page).catch((e) => { notDrawn = e.notDrawn === true; return null; });
   if (shared) console.error(`[crawl] consent dismissed via ${shared}`);
   const sels = ['#onetrust-accept-btn-handler', '.truste-button2', '[aria-label*="Accept" i]',
     'button[id*="accept" i]', 'button[class*="accept" i]'];
@@ -1157,6 +1161,9 @@ async function dismissConsent(page, { overlays = false } = {}) {
     if (hit) { console.error(`[crawl] consent dismissed via text-match fallback ("${hit}")`); await page.waitForTimeout(300); }
   }
   await page.waitForTimeout(300);
+  const answer = watch ? await page.evaluate(lastPress).catch(() => null) : null;
+  const last = watch ? await page.evaluate(consentTracesInPage).catch(() => null) : null; // null: the look itself failed, that is no page without a question
+  asks.push(...(last || []));
   // assert: prune any consent container still present (don't leave it for capture).
   await page.evaluate((overlays) => {
     document.querySelectorAll('#onetrust-banner-sdk, #truste-consent-track, #usercentrics-root, [class*="cookie" i][class*="banner" i], [id*="consent" i]')
@@ -1180,6 +1187,41 @@ async function dismissConsent(page, { overlays = false } = {}) {
       }
     }
   }, overlays);
+  return { asks, answer, looked: last !== null && !notDrawn, notDrawn };
+}
+
+/**
+ * Runs IN THE PAGE: everything that speaks of cookies or consent, for whoever has to know whether this page asks (dynamics/scripts/live-tags.mjs judges it): labels of buttons and
+ * links, names (id, class), boxes that lie over the page, frames. `in`: the names around it, to tell a known service's box from the site's own. Shadow roots that are open are read too.
+ */
+export function consentTracesInPage() {
+  const WORDS = /cookie|consent|gdpr|dsgvo|rgpd|privacy|privatsph|datenschutz|einwillig|confidentialit|vie priv|privacidad|privacidade|consenso|toestemming|samtyk|ev\u00e4ste|ciasteczk|zgod|souhlas|do not sell/i; const NAMES = /cookie|consent|gdpr|dsgvo|rgpd/i;
+  const rows = new Map(); const nameOf = (e) => `${e.id ? `#${e.id}` : ''}${typeof e.className === 'string' && e.className.trim() ? `.${e.className.trim().replace(/\s+/g, '.')}` : ''}`; const up = (e) => e.parentElement || (e.getRootNode() || {}).host;
+  const around = (e) => { const l = []; for (let n = up(e); n && l.length < 8; n = up(n)) { const x = nameOf(n); if (x && !/^(HTML|BODY)$/.test(n.tagName)) l.push(x); } return l.join(' ').slice(0, 300); };
+  const seen = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }); };
+  const add = (kind, e, text, more = {}) => { const t = String(text).replace(/\s+/g, ' ').trim().slice(0, 120); const k = `${kind} ${t}`; const old = rows.get(k); if (old) old.seen ||= seen(e); else if (rows.size < 60) rows.set(k, { kind, text: t, seen: seen(e), in: around(e), ...more }); };
+  const read = (root) => {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.shadowRoot) read(e.shadowRoot); if (/^(SCRIPT|STYLE|LINK|META|TEMPLATE|SVG|PATH)$/i.test(e.tagName)) continue; // eslint-disable-line no-continue
+      const control = e.matches('a, button, summary, [role=button], input[type=button], input[type=submit]'); const label = control ? [e.innerText || e.value, e.getAttribute('aria-label'), e.title].find((x) => WORDS.test(x || '')) : null;
+      if (label && label.length < 160) add('label', e, label, e.matches('a[href]') ? { href: e.getAttribute('href').slice(0, 200) } : {});
+      if (NAMES.test(nameOf(e))) add('name', e, nameOf(e), { tag: e.tagName.toLowerCase() });
+      if (e.tagName === 'IFRAME' && NAMES.test(`${e.src} ${e.title}`)) add('frame', e, `${e.title} ${e.src.split('?')[0]}`);
+      else if (!control && (/^(fixed|sticky)$/.test(getComputedStyle(e).position) || e.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')) && WORDS.test(e.innerText || '') && e.innerText.length < 4000 && e.querySelector('button, a, [role=button], input')) add('box', e, e.innerText, { name: nameOf(e).slice(0, 120) });
+    }
+  };
+  read(document); return [...rows.values()];
+}
+/** Runs IN THE PAGE: keeps each press with its time, for the step that answers the cookie question. Presses made by a script count too. */
+function watchPresses() {
+  const WORDS = /cookie|consent|gdpr|dsgvo|rgpd|privacy|privatsph|datenschutz|einwillig|confidentialit|privacidad|consenso|toestemming|samtyk/i; const up = (n) => n.parentElement || (n.getRootNode() || {}).host;
+  const l = []; const on = (ev) => { const t = ev.composedPath?.()[0] || ev.target; const e = t.closest?.('a, button, [role=button], input') || t; let about = false; const names = []; for (let n = e; n && n !== document.body && n !== document.documentElement; n = up(n)) { const text = n.innerText || ''; const name = `${n.id} ${typeof n.className === 'string' ? n.className : ''}`; names.push(name.trim()); if (text.length < 4000 && WORDS.test(`${name} ${text}`)) about = true; } l.push({ at: performance.timeOrigin + performance.now(), e, about, label: (e.innerText || e.value || e.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80), in: names.filter(Boolean).join(' ').slice(0, 300) }); };
+  window.addEventListener('click', on, true); window.stardustPresses = { l, off: () => window.removeEventListener('click', on, true) };
+}
+/** Runs IN THE PAGE: the last of them, when it was on something that speaks of cookies and that is gone now: that was the answer. */
+function lastPress() {
+  const s = window.stardustPresses; if (!s) return null; s.off(); delete window.stardustPresses; const { e, ...x } = s.l.at(-1) || {}; if (!e) return null; const b = e.getBoundingClientRect();
+  return { ...x, gone: !e.isConnected || b.width < 2 || b.height < 2 || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || b.top >= window.innerHeight || b.bottom <= 0 };
 }
 
 // Favicon — captured on the ENTRY page in ALL modes (healthcare-site harvest, 2026-08:
@@ -1230,6 +1272,7 @@ async function captureFavicon(page, args) {
 // migration concern, not a redesign one).
 const DYNAMIC_MAX_ENDPOINTS = 150;
 const DYNAMIC_MAX_HOSTS = 60;
+const DYNAMIC_MAX_SCRIPTS = 250;
 const JSON_CT = /application\/(json|[a-z0-9.+-]*\+json)|text\/json|application\/graphql/i;
 
 // collapse ids so /api/products/1234 and /api/products/5678 read as one endpoint
@@ -1242,6 +1285,42 @@ function pathPattern(u) {
 function queryKeys(u) { return [...new Set([...u.searchParams.keys()])].sort(); }
 // loose eTLD+1: enough to tell cdn.brand.com from analytics.vendor.com
 function registrable(host) { return host.split('.').slice(-2).join('.'); }
+
+/** A script's address, without what belongs to one visit; the id of a tag container stays. */
+function scriptAddress(url) {
+  const u = new URL(url); const keep = new URLSearchParams();
+  for (const k of ['id', 'l', 'gtm_auth', 'gtm_preview', 'gtm_cookies_win']) if (u.searchParams.has(k)) keep.set(k, u.searchParams.get(k));
+  return `${u.origin}${u.pathname}${[...keep].length ? `?${keep}` : ''}`;
+}
+/**
+ * Every script the page itself asks for, in this order: who asked (the page, or the hosts of the scripts that did), and whether it was before or after the cookie
+ * question was answered. A copy of the site needs both to load the customer's tags as the live page does: some wait for the answer, some bring the question along.
+ * → finish(): { list: [{ src, by: [hosts], after: true | false | null }], answered: true | false, answer: { label, in: the names around the button } , asks: what speaks of cookies or consent on the
+ * page (consentTracesInPage), looked: false when the look before anything was taken out, or the one at the end, failed, remembered: an earlier page's answer was still known, layer, defaults: what the page told
+ * Google's consent mode before its container, configs: the ids it starts in Google's tag itself, data: the names of what else it told it }. A page without this protocol has none of it.
+ */
+async function recordScripts(page) {
+  const rows = []; let main = null; let cdp = null; let remembered = false;
+  try { cdp = await page.context().newCDPSession(page); } catch { return { finish: async () => null }; }
+  cdp.on('Network.requestWillBeSent', (e) => {
+    if (e.type !== 'Script' || (main && e.frameId !== main) || rows.length >= DYNAMIC_MAX_SCRIPTS || !/^https?:/.test(e.request.url)) return;
+    const by = new Set(); const add = (u) => { try { by.add(new URL(u).host); } catch { /* an inline script without an address */ } }; const stack = (t) => { (t?.callFrames || []).forEach((f) => add(f.url)); if (t?.parent) stack(t.parent); };
+    if (e.initiator?.url) add(e.initiator.url); stack(e.initiator?.stack); rows.push({ src: scriptAddress(e.request.url), by: [...by].slice(0, 6), at: e.wallTime * 1000 });
+  });
+  try { main = (await cdp.send('Page.getFrameTree')).frameTree.frame.id; await cdp.send('Network.enable'); const kept = await page.context().storageState(); remembered = kept.cookies.length + kept.origins.length > 0; } catch { return { finish: async () => null }; }
+  return {
+    // consent: what dismissConsent saw and pressed, null when nobody looked for a question
+    finish: async (consent = null) => {
+      const answer = consent?.answer?.about && consent.answer.gone ? consent.answer : null; const pressed = answer?.at ?? null; const end = await page.evaluate(consentTracesInPage).catch(() => null); const asks = [...new Map([...(consent?.asks || []), ...(end || [])].map((x) => [`${x.kind} ${x.text}`, x])).values()].slice(0, 60);
+      const told = await page.evaluate(() => {
+        const layer = [...document.scripts].map((e) => /googletagmanager\.com\/gt(?:m\.js|ag\/js)\?.*[?&]l=([\w$]+)/.exec(e.src)?.[1]).find(Boolean) || 'dataLayer'; const all = Array.isArray(window[layer]) ? [...window[layer]] : []; const start = all.findIndex((x) => x?.event === 'gtm.js'); const before = start < 0 ? all : all.slice(0, start);
+        const plain = (x) => { try { return JSON.parse(JSON.stringify(x)); } catch { return null; } };
+        return { layer, defaults: before.filter((x) => x?.[0] === 'consent' && x[1] === 'default').map((x) => plain(x[2])).filter(Boolean).slice(0, 10), configs: all.filter((x) => x?.[0] === 'config' && typeof x[1] === 'string').map((x) => [x[1], plain(x[2] || null)]).slice(0, 10), data: [...new Set(before.filter((x) => x && x.length === undefined && !x.event).flatMap((x) => Object.keys(x)))].slice(0, 20) };
+      }).catch(() => ({}));
+      return { answered: pressed !== null, ...(answer && { answer: { label: answer.label, in: answer.in } }), remembered, looked: end !== null && (consent ? consent.looked : true), asks, ...told, list: rows.map(({ at, ...r }) => ({ ...r, after: pressed === null ? null : at > pressed })) };
+    },
+  };
+}
 
 function attachDynamicRecorder(page) {
   const endpoints = new Map(); // "METHOD host/path-pattern" → row
@@ -1849,6 +1928,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const dropState = live ? live.dropLiveStorageState : dropSharedState;
   const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
   const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
+  const scripts = args.dynamics ? await recordScripts(page) : null;
   const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
   const docs = watchDocuments(page);
   const { goto } = await liveSession();
@@ -1911,7 +1991,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
 
-  if (args.consent) await dismissConsent(page, { overlays: args.consentOverlays });
+  const consent = args.consent ? await dismissConsent(page, { overlays: args.consentOverlays, watch: Boolean(scripts) }) : null;
   await page.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
   // the page as it is right before the capture → its outcome: a client redirect to a failing document, a vendor wall,
   // then landing's table. Judged once, after the scroll and the reveal settle: a meta refresh or a script that fires
@@ -1992,14 +2072,17 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   if (outcome) return { _redirect: outcome.redirect };
 
   const rec = await page.evaluate(capture);
+  if (consent?.notDrawn) rec.consentNotDrawn = true; // nobody could look whether this page asks a cookie question
   // dynamic surface (opt-in): network recorder + DOM-side evidence → one `dynamic` section
   if (!recorder) delete rec.dynamicDom;
   else {
     const net = recorder.finish(rec.finalUrl || resolvedUrl);
     const dom = rec.dynamicDom;
     delete rec.dynamicDom;
+    const asked = await scripts.finish(consent);
     rec.dynamic = {
       ...net,
+      ...(asked && { scripts: asked }),
       ...dom,
       summary: {
         sameSiteEndpoints: net.endpoints.filter((e) => e.sameSite).length,
@@ -2432,7 +2515,7 @@ async function main() {
   }
   if (dead) {
     console.error(`[crawl] ${dead.detail}`);
-    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${path.join(args.out, '_crawl-log.json')}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
+    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${path.join(args.out, '_crawl-log.json')}#crawl.noLivePages`);
     process.exitCode = NO_LIVE_PAGES_EXIT;
   }
 }

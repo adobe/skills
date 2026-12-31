@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import { siteFixture } from './lib/check-fixture.mjs';
 import { atHour, dayLines, hoursText, readsHour } from '../day-designs.mjs';
 
+// the fade begins 0.9 s late, as it does on a busy machine: until then nothing changes, and none of the designs is seen
 const sky = `{ const s = document.querySelector('.sky'); const h = new Date().getHours(); s.dataset.time = document.body.matches('.build.same') ? 'night' : h < 8 ? 'night' : h < 16 ? 'day' : 'dusk'; }`;
-const css = `body{margin:0}main{padding:20px}.sky{position:relative;height:300px}.sky>div{position:absolute;inset:0;opacity:0;transition:opacity .4s}.sky .night{background:#113}.sky .day{background:#8cf}.sky .dusk{background:#c63}
+const css = `body{margin:0}main{padding:20px}.sky{position:relative;height:300px}.sky>div{position:absolute;inset:0;opacity:0;transition:opacity .4s .9s}.sky .night{background:#113}.sky .day{background:#8cf}.sky .dusk{background:#c63}
 .sky[data-time=night] .night,.sky[data-time=day] .day,.sky[data-time=dusk] .dusk{opacity:1}.build.stays .sky .night{opacity:1}`;
 const t = await siteFixture('day-designs', { slugs: ['right', 'stays', 'same', 'plain'], css, code: { 'blocks/sky/sky.js': sky }, body: (p) => `<main><h1>Page ${p}</h1><div class="sky"${p === 'plain' ? ' data-time="day"' : ''}><div class="night"></div><div class="day"></div><div class="dusk"></div></div></main>${p === 'plain' ? '' : '<script src="/blocks/sky/sky.js"></script>'}` });
 if (!t) process.exit(0);

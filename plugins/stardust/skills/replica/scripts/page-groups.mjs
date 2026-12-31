@@ -41,7 +41,7 @@ export function norm(c) {
   return x.replace(/\d+/g, '#');
 }
 
-export const treeOf = (html) => parseHTML(html.replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, '<x-icon></x-icon>'));
+const treeOf = (html) => parseHTML(html.replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, '<x-icon></x-icon>'));
 // the frame of the site, built once anyway, and what comes over a page: consent, pop-ups, notices, links to skip to the content
 const FRAME = /(^|[\s_-])(site-?|page-?)?(header|footer|nav(bar|igation)?|menu|breadcrumbs?|masthead|skip)([\s_-]|$)|cookie|consent|pop-?up|modal|overlay|dialog|toast|flyout|notification|(^|[\s_-])alert/i;
 const holdsPage = (el) => (el.children || []).some((c) => c.tag === 'main' || c.tag === 'h1' || (c.attrs || {}).role === 'main' || holdsPage(c)); // a wrapper of everything, whatever its name says

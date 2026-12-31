@@ -3,7 +3,7 @@
 #
 # Gates the build against the page's FROZEN ORIGIN REFERENCE (§ Origin reference: primed, measured
 # against itself, frozen once per page × width by reference.mjs — hit minimization,
-# source-fidelity-gate.md § Iteration discipline), runs the horizontal-overflow assert on the build
+# the cap in rounds.mjs), runs the horizontal-overflow assert on the build
 # side, runs pixel-compare ALIGNED (§ Pixel criterion), and prints the verdict lines that drive the
 # loop (size / height delta / differing % / aligned % and offset steps / bands / reference /
 # overflow). The prototype/build side is re-captured every round; the origin never is, until its
@@ -74,7 +74,7 @@
 #   frozen). One frozen without recorded flags (an older reference.mjs or stitch-shot --freeze-baseline) is reused:
 #   `gate.sh: reference: reused — settings not recorded`.
 #
-# Reference URL (source-fidelity-gate.md § Hardening rule 13): <live-url> must be the page as stardust/state.json lists
+# Reference URL: <live-url> must be the page as stardust/state.json lists
 #   it for <slug>, and so must the URL its page record was captured from. `reference-url.mjs <slug> <live-url>` decides
 #   (its --help: the folds that are the same page). Another rendering (a query such as page-mode=static, another
 #   path or host) ends the round first, exit 7, its REFUSED line on stderr: nothing captured, nothing counted. A
@@ -123,7 +123,7 @@
 #   and the round exits 2 whatever the pixel number says; a clean root, or one
 #   inside the tolerance, prints `gate.sh: overflow assert at <w> — … → ok`
 #   (the px over and the tolerance named). This is the hard assert no
-#   iteration cap waives (source-fidelity-gate.md § Iteration discipline): a
+#   iteration cap waives: a
 #   recorded hands-off run delivered two pages 373 and 400 px wide at a 360
 #   viewport and logged them as residuals. gate-evidence.mjs reads the same
 #   line, so a PASS pixel line never earns pixel-gate-<w> over an overflow.
@@ -216,7 +216,7 @@
 # snapshot | live, file, capturedAt, contentHash }, structural, nothingLost, at } — a round deletes earlier rounds' diff-*.png and vdiff-*/ dirs, their text and JSON stay
 # (#156, disk); a capture also leaves its record, live.capture.json / build.capture.json — stitch-shot's).
 #
-# Fonts (every round, both sides — source-fidelity-gate.md § Hardening rule 14): after the
+# Fonts (every round, both sides): after the
 #   overflow line, one `gate.sh: fonts on the <live|build> capture — …` line per side from the
 #   capture record's fontsFailed — the DEAD FACE(S), `every declared face loaded`, or NOT CHECKED
 #   (null, or no readable record: an older stitch-shot copy, or a live.png from a round before
@@ -237,14 +237,14 @@
 # see below), 125 unknown argument (usage), 6 round refused by the cap, 7 another rendering than
 # the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below).
 #
-# Source changed (exit 8, source-fidelity-gate.md § Hardening rule 12): a live step (the reference freeze, a live
+# Source changed (exit 8): a live step (the reference freeze, a live
 #   capture, a --full probe) found <live-url> on another page than expected, or answering 404 / 410. The round prints
 #   `gate.sh: SOURCE CHANGED: <live-url> now <final URL | HTTP n>` and ends with no verdict, not counted, not retried.
 #   The build capture and the overflow probe get --build: no landing compared, a 404 build is a capture error (exit 1),
 #   as is exit 8 from an older stitch-shot copy. The live capture's stderr is kept in
 #   <evidence dir>/live-capture.log, where the line is read.
 #
-# Round cap (source-fidelity-gate.md § Iteration discipline): before any other work
+# Round cap: before any other work
 #   `rounds.mjs check` reads <evidence dir>/rounds.json for this stage (§ Stage); at the cap, or after a recorded
 #   decision closed the triple, the round ends with rounds.mjs's one line on stderr (it names
 #   the `rounds.mjs decide` command) and exit 6 — no curl, no capture. A round that ends with
@@ -443,7 +443,7 @@ case "$REGIME" in local-build) OFFSET_STAGE=prototype; UNIT_STAGE=published ;; *
 # rendering than the inventory's page, nothing ran; a substitution the register records rides to the reference line.
 REF_SUB=""; EXPECT_OPTS=()
 # The guard fails closed: no helper, another exit, or exit 0 without one of its lines ends the round (exit 1), its stderr kept.
-[ -f "$HERE/reference-url.mjs" ] || { echo "gate.sh: $HERE/reference-url.mjs missing: the reference URL cannot be checked, so the round does not run; re-copy the replica scripts dir (replica SKILL.md § Setup)" >&2; exit 1; }
+[ -f "$HERE/reference-url.mjs" ] || { echo "gate.sh: $HERE/reference-url.mjs missing: the reference URL cannot be checked, so the round does not run; re-copy the replica scripts dir (replica SKILL.md § Tools)" >&2; exit 1; }
 REF_URL_LINE=$(node "$HERE/reference-url.mjs" "$SLUG" "$LIVE_URL"); rc=$?
 REF_URL_LINE=$(printf '%s\n' "$REF_URL_LINE" | tail -1)
 case "$rc:$REF_URL_LINE" in
@@ -454,7 +454,7 @@ case "$rc:$REF_URL_LINE" in
   # the record's landing (header § Reference URL): the live steps expect it instead of <live-url>
   "0:reference: the inventory URL "*"; lands on "*) EXPECT_OPTS=(--expect-url "${REF_URL_LINE##*; lands on }") ;;
   "0:reference: the inventory URL "*) ;;
-  *) echo "gate.sh: reference-url.mjs exited $rc${REF_URL_LINE:+ ($REF_URL_LINE)}: the reference URL could not be checked, so the round does not run (its stderr above); re-copy the replica scripts dir (replica SKILL.md § Setup), or repair what it names" >&2; exit 1 ;;
+  *) echo "gate.sh: reference-url.mjs exited $rc${REF_URL_LINE:+ ($REF_URL_LINE)}: the reference URL could not be checked, so the round does not run (its stderr above); re-copy the replica scripts dir (replica SKILL.md § Tools), or repair what it names" >&2; exit 1 ;;
 esac
 # Round cap (header § Round cap): check before anything is reaped, fetched or captured, so a refused round costs
 # one node start; record on exit, only for a round that reached a verdict (ROUND_VERDICT) and exits 0 or 2.
@@ -476,22 +476,22 @@ if [ -f "$HERE/rounds.mjs" ]; then
   }
   trap 'round_record $?' EXIT
 elif [ "${STARDUST_ROUND_CAP:-}" = 0 ]; then
-  echo "gate.sh: $HERE/rounds.mjs missing — the round runs uncounted (STARDUST_ROUND_CAP=0); re-copy the replica scripts dir (replica SKILL.md § Setup)"
+  echo "gate.sh: $HERE/rounds.mjs missing — the round runs uncounted (STARDUST_ROUND_CAP=0); re-copy the replica scripts dir (replica SKILL.md § Tools)"
 else
-  echo "gate.sh: $HERE/rounds.mjs missing — the cap cannot be checked, so the round does not run; re-copy the replica scripts dir (replica SKILL.md § Setup), or STARDUST_ROUND_CAP=0 to run without the cap" >&2; exit 1
+  echo "gate.sh: $HERE/rounds.mjs missing — the cap cannot be checked, so the round does not run; re-copy the replica scripts dir (replica SKILL.md § Tools), or STARDUST_ROUND_CAP=0 to run without the cap" >&2; exit 1
 fi
-# Measure first (recreation-procedure.md § Authoring order): a prototype round with no source spec for this page
+# Measure first: a prototype round with no source spec for this page
 # and width says so, once per round — advisory, the round runs. The spec is what the prototype is authored from
 # and cleared against (`source-spec.mjs compare` exit 0) BEFORE the first gate round.
 if [ "$REGIME" = prototype ] && [ -f "$HERE/source-spec.mjs" ] && [ ! -f "stardust/replica/spec/$SLUG-$W.json" ]; then
-  echo "gate.sh: no source spec for $SLUG at $W (stardust/replica/spec/$SLUG-$W.json) — measure before gating: node $HERE/source-spec.mjs capture \"$LIVE_URL\" --slug $SLUG --widths $W, author from it, then source-spec.mjs compare <spec> \"$BUILD_URL\" to exit 0 (recreation-procedure.md § Authoring order)"
+  echo "gate.sh: no source spec for $SLUG at $W (stardust/replica/spec/$SLUG-$W.json) — measure before gating: node $HERE/source-spec.mjs capture \"$LIVE_URL\" --slug $SLUG --widths $W, author from it, then source-spec.mjs compare <spec> \"$BUILD_URL\" to exit 0"
 fi
 # Origin reference (header § Origin reference): `stitch-shot.mjs baseline <dir> --url --width` answers with the frozen
 # baseline's capturedAt (exit 0) or the one-line reason it is unusable (exit 1) — then one is frozen below, after the
 # reap and the identity assertion (a foreign build server costs one curl, not three live captures).
 BASE_AT=""; HAVE_BASE=0; ORIGIN=live
 if [ "$BASELINE" = 1 ] && [ ! -f "$HERE/reference.mjs" ]; then
-  echo "gate.sh: $HERE/reference.mjs missing — this round gates against a live capture (unprimed, no noise floor); re-copy the replica scripts dir (replica SKILL.md § Setup)"
+  echo "gate.sh: $HERE/reference.mjs missing — this round gates against a live capture (unprimed, no noise floor); re-copy the replica scripts dir (replica SKILL.md § Tools)"
   BASELINE=0
 fi
 if [ "$BASELINE" = 1 ]; then
@@ -518,7 +518,7 @@ if [ "$HAVE_BASE" = 1 ]; then
     "not recorded") echo "gate.sh: reference: reused — settings not recorded (frozen by an older version: delete $DIR/baseline.json to freeze it under this round's flags)" ;;
     same) ;;
     # no answer: with the timer hold asked for, nothing says the reference was frozen with it — never reused
-    *) if [ -n "$HOLD" ]; then echo "gate.sh: reference.mjs settings gave no answer for $DIR (${SETTINGS:-nothing}) — under the timer hold (the default; --no-hold-timers turns it off) the reference is not reused unchecked; re-copy the replica scripts dir (replica SKILL.md § Setup)" >&2; exit 1; fi ;;
+    *) if [ -n "$HOLD" ]; then echo "gate.sh: reference.mjs settings gave no answer for $DIR (${SETTINGS:-nothing}) — under the timer hold (the default; --no-hold-timers turns it off) the reference is not reused unchecked; re-copy the replica scripts dir (replica SKILL.md § Tools)" >&2; exit 1; fi ;;
   esac
   if [ -z "$HOLD" ] && [ -n "$REF_HOLD" ]; then REFREEZE="${REFREEZE:+$REFREEZE, }holdTimers"; HAVE_BASE=0; INHERIT=0; fi
   # the default hold against a reference frozen without it: frozen again under the settings it recorded (below), once
@@ -556,7 +556,7 @@ retry_once() {
 # script's line, with no verdict and not counted.
 source_changed() {
   local l; l=$(grep -ohE 'SOURCE CHANGED: .*' "$1" 2>/dev/null | tail -1)
-  echo "gate.sh: ${l:-SOURCE CHANGED: $LIVE_URL (exit 8)}: no verdict, the round is not counted. The live page is not the one the inventory lists: if it moved, re-extract it (extract --refresh <slug>) or fix the inventory. If it is gone, take it out of the inventory (source-fidelity-gate.md § Hardening rule 12)" >&2
+  echo "gate.sh: ${l:-SOURCE CHANGED: $LIVE_URL (exit 8)}: no verdict, the round is not counted. The live page is not the one the inventory lists: if it moved, re-extract it (extract --refresh <slug>) or fix the inventory. If it is gone, take it out of the inventory" >&2
   exit 8
 }
 # The live capture's stderr is passed on and also kept here: source_changed reads its line.
@@ -588,7 +588,7 @@ if [ "$FULL" = 1 ] && [ "$SNAPSHOT" = 1 ] && [ "$HAVE_BASE" = 1 ]; then
   case "$SNAP_LINE" in
     fresh*) ;;
     stale:*|missing:*) SNAP_STALE=${SNAP_LINE#*: }; HAVE_BASE=0 ;;
-    *) echo "gate.sh: live-snapshot.mjs check gave no answer (${SNAP_LINE:-nothing}) — re-copy the diff scripts dir (replica SKILL.md § Setup), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;;
+    *) echo "gate.sh: live-snapshot.mjs check gave no answer (${SNAP_LINE:-nothing}) — re-copy the diff scripts dir (replica SKILL.md § Tools), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;;
   esac
   # the drift check (GATE_DRIFT_CHECK / --drift-check): the one live navigation a round may make after the freeze
   if [ "$HAVE_BASE" = 1 ] && { [ "$DRIFT" = round ] || { [ "$DRIFT" = confirm ] && [ "$CONFIRM" = 1 ]; }; }; then
@@ -710,7 +710,7 @@ if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
   # a --full round's probes read the snapshot this freeze took: it must be there and fresh, or the round has no live side
   if [ "$FULL" = 1 ] && [ "$SNAPSHOT" = 1 ]; then
     SNAP_LINE=$(snapshot_check)
-    case "$SNAP_LINE" in fresh*) ;; *) echo "gate.sh: the freeze left no usable live snapshot ($SNAP_LINE) — not comparing; re-copy the replica and diff scripts dirs (replica SKILL.md § Setup), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;; esac
+    case "$SNAP_LINE" in fresh*) ;; *) echo "gate.sh: the freeze left no usable live snapshot ($SNAP_LINE) — not comparing; re-copy the replica and diff scripts dirs (replica SKILL.md § Tools), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;; esac
   fi
 fi
 if [ "$BASELINE" = 1 ]; then
@@ -777,7 +777,7 @@ fi
 # no live hit — reads documentElement.scrollWidth at $W; its root line is the evidence. The verdict line
 # is printed after pixel-compare's so the loop reads pixels, then the assert.
 OVF="$DIR/overflow-$LBL.txt"
-[ -f "$HERE/measure.mjs" ] || { echo "gate.sh: $HERE/measure.mjs missing — the overflow assert cannot run; re-copy the replica scripts dir (replica SKILL.md § Setup)" >&2; exit 1; }
+[ -f "$HERE/measure.mjs" ] || { echo "gate.sh: $HERE/measure.mjs missing — the overflow assert cannot run; re-copy the replica scripts dir (replica SKILL.md § Tools)" >&2; exit 1; }
 probe_overflow() { capped "$STITCH_TIMEOUT" "measure build $SLUG@$W" node "$HERE/measure.mjs" "$BUILD_URL" --selectors html --props display --width "$W" --build > "$OVF" 2>&1; }
 retry_once "overflow probe" probe_overflow
 rc=$?
@@ -839,10 +839,10 @@ fonts_line() { # $1 side, $2 record, $3 the frozen baseline's record (live side 
   node -e 'const [side, rec, base] = process.argv.slice(1); const read = (f) => { try { return JSON.parse(require("fs").readFileSync(f, "utf8")); } catch { return null; } };
     let j = read(rec); let from = "";
     if (!(j && typeof j === "object" && "fontsFailed" in j) && base) { const b = read(base); if (b && Array.isArray(b.fontsFailed)) { j = b; from = " (the frozen baseline\x27s check)"; } }
-    const hint = side === "live" ? " — delete live.png to re-take it with the check" : " — re-copy stitch-shot.mjs (replica SKILL.md § Setup)";
+    const hint = side === "live" ? " — delete live.png to re-take it with the check" : " — re-copy stitch-shot.mjs (replica SKILL.md § Tools)";
     if (!j || typeof j !== "object" || !("fontsFailed" in j)) console.log(`gate.sh: fonts on the ${side} capture — NOT CHECKED (no readable capture record at ${rec}${hint})`);
     else if (!Array.isArray(j.fontsFailed)) console.log(`gate.sh: fonts on the ${side} capture — NOT CHECKED (${String(j.fontCheck || "the check could not run").replace(/^failed: /, "")}) — no face is known to have loaded`);
-    else if (j.fontsFailed.length) console.log(`gate.sh: fonts on the ${side} capture — DEAD FACE(S) ${j.fontsFailed.join(", ")}: the capture renders fallback type for them (a file that failed to fetch, or a local() source this browser cannot resolve — recreation-procedure.md § Fonts policy)${from}`);
+    else if (j.fontsFailed.length) console.log(`gate.sh: fonts on the ${side} capture — DEAD FACE(S) ${j.fontsFailed.join(", ")}: the capture renders fallback type for them (a file that failed to fetch, or a local() source this browser cannot resolve)${from}`);
     else console.log(`gate.sh: fonts on the ${side} capture — every declared face loaded${from}`);' "$1" "$2" "$3"
 }
 case "$PIXEL_RC" in 0|2) ROUND_VERDICT=1 ;; esac
@@ -921,7 +921,7 @@ fi
 # Header contract (header § Header contract): at the prototype stage — with a contract on disk, has it a verdict here?
 # Without one, in a replica project (state.json flow), it was never recorded.
 RC_HC=0; HC=""
-if [ "$REGIME" = prototype ] && { [ -f stardust/chrome/header-contract.json ] || grep -qE '"flow"[[:space:]]*:[[:space:]]*"replica"' stardust/state.json 2>/dev/null; }; then
+if [ -f "$DIFF/chrome-compare.mjs" ] && [ "$REGIME" = prototype ] && { [ -f stardust/chrome/header-contract.json ] || grep -qE '"flow"[[:space:]]*:[[:space:]]*"replica"' stardust/state.json 2>/dev/null; }; then
   HC="$DIR/header-contract-$LBL.txt"
   node "$DIFF/chrome-compare.mjs" --status --stage prototype --page "$LIVE_URL" --build "$BUILD_URL" > "$HC" 2>&1; RC_HC=$?
 fi
@@ -947,7 +947,7 @@ verdict() { # $1 rc, $2 label, $3 line
 }
 FINDINGS=$(grep -E '^Findings:' "$CD" | head -1 | sed -E 's/^Findings: //')
 STRUCTURAL=$(printf '%s' "$FINDINGS" | grep -oE '[0-9]+ structural' | grep -oE '^[0-9]+' || echo 0)
-# Two tiers (source-fidelity-gate.md § Pass bar item 1): looks-same = structural 🔴; nothing-lost = invisible losses.
+# Two tiers: looks-same = structural 🔴; nothing-lost = invisible losses.
 TIERS=$(grep -E '^Tiers:' "$CD" | head -1)
 LOST=$(printf '%s' "$TIERS" | grep -oE 'nothing-lost 🟡 [0-9]+' | grep -oE '[0-9]+$' || echo 0)
 verdict "$RC_CD" "content-diff" "${FINDINGS:-no findings line}${TIERS:+ — ${TIERS#Tiers: }}" "$CD"

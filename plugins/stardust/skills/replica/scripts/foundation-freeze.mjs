@@ -10,7 +10,7 @@
  * AFTER its cluster subagents had spawned, and paid two coordination messages plus 23 minutes
  * of rework in one cluster. A finding against the foundation is one appended line in
  * `stardust/rollout/foundation-requests.md`, applied once at C-final — never an edit while a
- * wave runs (`reference/handoff-contract.md` § 3, Fan-out discipline).
+ * wave runs.
  *
  * Usage:
  *   node stardust/scripts/replica/foundation-freeze.mjs freeze [--root <dir>]

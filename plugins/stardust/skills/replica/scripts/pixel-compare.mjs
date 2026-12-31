@@ -136,7 +136,7 @@
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-restricted-syntax, brace-style, object-curly-newline, max-len */
 // pngjs and pixelmatch load inside main(): the aligner below is pure and its test imports this module without them.
-import { readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { readPng, writePng } from './png-fast.mjs';
@@ -183,6 +183,8 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
   --no-pass-picture   write no diff picture where nothing fails: under the bar, no spots, height within 1 %
   --pictures <json>   a live-snapshot.json: where the comparison fails, how much of the difference lies inside the live
                       page's pictures and how much of the page they cover (JSON: pictures { share, area }); no verdict
+  --drawings <live json> <our json>   a live-snapshot.json and what was read of our page beside its picture (eds.read.json): which
+                      icons, logos and pictures are not the live page's (drawings.mjs; JSON: drawings; recoloured = the same photo in other colours); they do not change the exit
   --failing-rows      where the comparison fails, keep the rows that differ most as one small picture beside the
                       diff: failing.jpg, live | ours | difference (JSON: failing); a pass removes it
   --timeout <s>       hard deadline, exit 124 when hit (default 120; 0 disables)
@@ -194,7 +196,7 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], leaves: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true, failingRows: false, pictures: null };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], leaves: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true, failingRows: false, pictures: null, drawings: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -206,6 +208,7 @@ function parseArgs(argv) {
     else if (a === '--no-pass-picture') { opts.passPicture = false; }
     else if (a === '--failing-rows') { opts.failingRows = true; }
     else if (a === '--pictures') { opts.pictures = rest[i += 1]; }
+    else if (a === '--drawings') { opts.drawings = [rest[i += 1], rest[i += 1]]; }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--worker') { opts.worker = true; }
@@ -789,6 +792,9 @@ async function supervise(timeoutSec) {
   process.exitCode = code;
 }
 
+/** The masked rows of the live side. */
+const rowsOf = (height, masks) => { const r = new Uint8Array(height); for (const m of masks) r.fill(1, Math.max(0, m.yA), Math.max(0, Math.min(height, m.yA + m.h))); return r; };
+
 async function main() {
   const { aPath, bPath, opts } = parseArgs(process.argv);
   if (!opts.worker && opts.timeout > 0) { await supervise(opts.timeout); return; }
@@ -875,9 +881,14 @@ async function main() {
   const text = opts.textBoxes ? textBoxPct(draw(), readTextBoxes(opts.textBoxes), w, h, masked) : null;
   const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
   const moved = opts.spots && !pass && !(aligned && aligned.used) ? (() => { try { return nudged(ca.data, cb.data, w, h, { countDiff, reds, skip: masked }); } catch { return null; } })() : null; // a hint ends no comparison
-  let failing = null; let pictures = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, ...(opts.leaves.length ? { leaves: opts.leaves } : {}), textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(moved ? { nudged: moved } : {}), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(pictures ? { pictures } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  let drawings = null; let recoloured = []; if (opts.drawings) try {
+    const [there, here] = opts.drawings.map((f) => JSON.parse(readFileSync(f, 'utf8'))); const base = join(dirname(opts.drawings[0]), 'baseline.json'); const m = await import('./drawings.mjs');
+    if (here.drawings) drawings = m.otherDrawings({ data: fa.data, width: w, height: a.height }, { data: fb.data, width: w, height: b.height }, m.liveDrawings(there, existsSync(base) ? JSON.parse(readFileSync(base, 'utf8')).moves || [] : []), here.drawings, { steps: aligned && aligned.used ? aligned.steps : [], skip: rowsOf(a.height, opts.masks) });
+    if (drawings) { recoloured = drawings.filter((d) => d.recoloured); drawings = drawings.filter((d) => !d.recoloured); }
+  } catch (e) { console.error(`the drawings were not compared: ${e.message.split('\n')[0]}`); }
+  let failing = null; let pictures = null; const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, ...(opts.leaves.length ? { leaves: opts.leaves } : {}), textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(moved ? { nudged: moved } : {}), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(failing ? { failing } : {}), ...(pictures ? { pictures } : {}), ...(drawings && drawings.length ? { drawings } : {}), ...(recoloured.length ? { recoloured } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
   // the pictures, for whoever looks for the cause. --no-pass-picture: gate-all deletes those of a page that passes, so they are not drawn
-  if (opts.passPicture || !pass || (inked && inked.length) || Math.abs(heightDelta) > 0.01 * a.height) {
+  if (opts.passPicture || !pass || (inked && inked.length) || (drawings && drawings.length) || Math.abs(heightDelta) > 0.01 * a.height) {
     const save = async (file, height, data, base) => writeFileSync(file, await writePng(PNG, { width: w, height, data: finishPicture(data, base, w, height) }));
     const plain = draw().data; await save(opts.out, h, plain, ca.data); let shown = plain;
     if (aligned && aligned.used) { for (const [to, at, bytes] of under.reverse()) bytes.copy(to, at); shown = cand.draw(); await save(aligned.diff, a.height, shown, fa.data); }

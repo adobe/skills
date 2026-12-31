@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // The shared rules live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
-if (!CONTRACTS) throw new Error('spec/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+if (!CONTRACTS) throw new Error('spec/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
 const C = await import(CONTRACTS.href);
 const { CHROME_IDS } = C;
 /** The kinds a component maps to that need code (lib/kinds.mjs CODED); a sibling skill's script module in either layout

@@ -18,9 +18,10 @@ assert.deepEqual([untried({ chains: 1 }), untried({ chains: 1, turns: [] }), unt
 const SLIDES = ['Harbour news', 'Island news', 'Mountain news'];
 const slider = `<div id="news"><div id="track">${SLIDES.map((x, i) => `<div class="slide s${i}"><h2>${x}</h2><a href="/news/${i}">Read</a></div>`).join('')}</div></div>`;
 const NEXT = "const t = document.querySelector('#track'); let i = 0; const next = () => { i = (i + 1) % 3; t.style.transform = `translateX(${-360 * i}px)`; };";
-const CHAIN = `<script>${NEXT} let k; const arm = () => { clearTimeout(k); k = setTimeout(() => { next(); setTimeout(arm, 300); }, 3000); }; new IntersectionObserver((l) => { if (l[0].isIntersecting) arm(); else clearTimeout(k); }).observe(document.querySelector('#news'));</script>`;
+// 2.2 s, and from the start: the capture looks for as long as 3 s on this machine's address, 9 s on a live one, and a busy machine tells late what is in view
+const CHAIN = `<script>${NEXT} let k; const arm = () => { clearTimeout(k); k = setTimeout(() => { next(); setTimeout(arm, 300); }, 2200); }; arm(); new IntersectionObserver((l) => { if (!l[0].isIntersecting) { clearTimeout(k); k = 0; } else if (!k) arm(); }).observe(document.querySelector('#news'));</script>`;
 const ways = { // how our copy turns
-  same: CHAIN, still: '', interval: `<script>${NEXT} setInterval(next, 3000);</script>`, slower: `<script>${NEXT} setInterval(next, 4000);</script>`,
+  same: CHAIN, still: '', interval: `<script>${NEXT} setInterval(next, 2200);</script>`, slower: `<script>${NEXT} setInterval(next, 4000);</script>`,
   styles: '<style>#track{animation:turn 60s infinite}@keyframes turn{0%,90%{transform:none}100%{transform:translateX(-360px)}}</style>',
   frames: `<script>${NEXT} let from = 0; const loop = (now) => { from = from || now; if (now - from > 60000) { from = now; next(); } requestAnimationFrame(loop); }; requestAnimationFrame(loop);</script>`,
 };
@@ -31,12 +32,12 @@ if (!t) process.exit(0);
 const n = Object.keys(ways).length; const base = (p) => `stardust/replica/gates/all-360/${p}/baseline.json`; const why = (p) => t.record(p).reasons.join('; ');
 let r = await t.freeze(); assert.equal(r.code, 0, r.out);
 await t.check('the live page is loaded twice, once to find the slider and once for everything; its record names it', () => {
-  assert.equal(t.loads.live, 2 * n, r.out); const { timers } = JSON.parse(t.get(base('same'))); assert.equal(timers.chains, 0); assert.deepEqual(timers.turns, [{ every: 3000, at: 'div#news', y: 24 }]);
+  assert.equal(t.loads.live, 2 * n, r.out); const { timers } = JSON.parse(t.get(base('same'))); assert.equal(timers.chains, 0); assert.deepEqual(timers.turns, [{ every: 2200, at: 'div#news', y: 24 }]);
 });
 r = await t.run();
 await t.check('a copy that turns the same way passes: both are on the first slide', () => { assert.equal(t.record('same').pass, true, why('same')); assert.ok(t.record('same').pct < 0.1, String(t.record('same').pct)); assert.equal(t.record('same').unsure, undefined); });
 await t.check('a copy with an interval of that length passes', () => { assert.equal(t.record('interval').pass, true, why('interval')); assert.equal(t.record('interval').unsure, undefined); });
-await t.check('a copy that never turns fails, and is told what turns and how often', () => { assert.equal(t.record('still').pass, false); assert.match(why('still'), /div#news at y 24 turns by itself every 3 s on the live page, ours never does/); });
+await t.check('a copy that never turns fails, and is told what turns and how often', () => { assert.equal(t.record('still').pass, false); assert.match(why('still'), /div#news at y 24 turns by itself every 2.2 s on the live page, ours never does/); });
 await t.check('a copy that turns in another way, or may, passes and is named to look at', () => {
   for (const p of ['slower', 'styles', 'frames']) { assert.equal(t.record(p).pass, true, `${p}: ${why(p)}`); assert.match(t.record(p).unsure, /div#news .*the check cannot tell/, p); assert.match(r.out, new RegExp(`REPAIR ${p} — div#news`)); }
 });

@@ -68,14 +68,15 @@ export function servicesOf(pages) {
 
 /**
  * A consent service that is on the page and drew nothing where the pages were captured: its box is there and empty. By country or address it can draw its question and a button for the
- * settings for others, and no picture of ours shows that. → lines for the report, [] where there is none. Pure.
+ * settings for others, and no picture of ours shows that. carried: the names of the services our pages load on the customer's domain (tags-check.mjs). → lines for the report, [] where
+ * there is none. Pure.
  */
-export function silentConsent(pages) {
+export function silentConsent(pages, carried = []) {
   const by = new Map(); for (const p of pages) for (const s of (p.dynamic || {}).thirdPartyScriptHosts || []) {
-    const v = vendorFor(s.host); const m = v?.box && new RegExp(`<([a-z]+)\\b[^>]*\\sid\\s*=\\s*["']?${v.box}["'\\s>][^>]*>`, 'i').exec(p.html || ''); if (!m) continue; // eslint-disable-line no-continue
+    const v = vendorFor(s.host); const m = (v?.box || v?.boxClass) && new RegExp(v.box ? `<([a-z]+)\\b[^>]*\\sid\\s*=\\s*["']?${v.box}["'\\s>][^>]*>` : `<([a-z]+)\\b[^>]*\\sclass\\s*=\\s*["'](?:[^"']*\\s)?${v.boxClass}[\\s"'][^>]*>`, 'i').exec(p.html || ''); if (!m) continue; // eslint-disable-line no-continue
     const row = by.get(v.role) || { with: 0, empty: 0 }; row.with += 1; if (new RegExp(`^\\s*</${m[1]}\\s*>`, 'i').test(p.html.slice(m.index + (m[0].endsWith('>') ? m[0].length : 0)))) row.empty += 1; by.set(v.role, row);
   }
-  return [...by].filter(([, r]) => r.empty === r.with).map(([role, r]) => `${role.split(': ')[1]}, the cookie service of the live site, drew nothing where the pages were captured (its box is empty on ${r.with} page${r.with > 1 ? 's' : ''}). Visitors elsewhere can see its question, and its button for the settings on every page: neither is on the new pages. It comes with the owner's own account: say so by its name in the report, to do for the owner`);
+  return [...by].filter(([, r]) => r.empty === r.with).map(([role, r]) => { const name = role.split(': ')[1]; return `Visitors in some countries see a cookie button of ${name} here. It was not shown where we captured, and the test site doesn't show it.${carried.includes(name) ? ' On your own domain the service shows it itself.' : ''} (Its box is empty on ${r.with} captured page${r.with > 1 ? 's' : ''}; that it goes by country is likely, not proven${carried.includes(name) ? '' : `; the new pages do not load ${name}: to do for the owner`})`; });
 }
 
 const flat = (path) => (path || '').replace(/\.html$|\/$/g, '');
@@ -109,11 +110,11 @@ export function serviceLines(services) {
 export const pagesIn = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => { const p = readJson(join(dir, f), {}); const h = join(dir, f.replace(/json$/, 'html')); return { ...p, slug: p.slug || f.slice(0, -5), html: existsSync(h) ? readFileSync(h, 'utf8') : '' }; }).filter((p) => p.url) : []);
 const PAGES = 'stardust/current/pages'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/dynamics/services.md';
 /** Reads the capture, writes the list, → { all, missing } as lines. */
-export function writeServices({ capture = PAGES, parity = PARITY, out = OUT } = {}) {
+export function writeServices({ capture = PAGES, parity = PARITY, out = OUT, carried = [] } = {}) {
   const captured = pagesIn(capture); const services = servicesOf(captured); if (!services.length) return { all: [], missing: [], silent: [], out }; const list = readJson(parity, null); const missing = unnamed(services, list || {}); const not = new Set(missing.map((s) => s.id));
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `# What the live pages ask of a service\n\nFrom the capture. Each becomes a feature in parity.json, or stands in its \`leftOut\` with a reason: \`{ "service": "…", "why": "…" }\`.\n${[['Not in the feature list, not left out with a reason', services.filter((s) => not.has(s.id))], ['Named', services.filter((s) => !not.has(s.id))]].filter(([, l]) => l.length).map(([h, l]) => `\n## ${h}\n\n${serviceLines(l).map((x) => `- ${x}`).join('\n')}\n`).join('')}`);
-  return { all: serviceLines(services), missing: serviceLines(missing), silent: silentConsent(captured), out };
+  return { all: serviceLines(services), missing: serviceLines(missing), silent: silentConsent(captured, carried), out };
 }
 
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

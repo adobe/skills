@@ -4,6 +4,9 @@
  * size and everything on it do. Real Chrome, local servers. Run: node check-once-film.test.mjs
  */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { openBrowser } from '../../../stardust/scripts/browser.mjs';
+import { askFilms, coverFilms, filmBytes, markFilms } from '../stitch-shot.mjs';
 import { siteFixture } from './lib/check-fixture.mjs';
 import { A } from './lib/film.mjs';
 
@@ -26,6 +29,7 @@ await t.check('no film, another film, one that stands still, one the live page d
   for (const p of ['none', 'other', 'paused', 'extra']) assert.equal(t.record(p).pass, false, p);
   assert.match(why('none'), /film: a\.webm does not play here/); assert.match(why('other'), /film: b\.webm \(6 s\) is not the live page's a\.webm \(4 s\)/); assert.match(why('paused'), /film: a\.webm does not play here/); assert.match(why('extra'), /film: a\.webm does not play on the live page/);
 });
+await t.check('the log keeps the verdict of each page, for summary.json is written over', () => { const l = t.steps('verdict'); assert.equal(l.length, slugs.length); const x = l.find((v) => v.slug === 'other'); assert.deepEqual([x.is, x.was], ['fail', null]); assert.match(x.why[0], /film: b\.webm/); });
 await t.check('moved, smaller, or fitted differently: fails', () => {
   for (const p of ['moved', 'small', 'fit']) assert.equal(t.record(p).pass, false, p);
   assert.match(why('moved'), /film: a\.webm has another place or size: 240×400 at 120, 0, on the live page 360×400 at 0, 0/); assert.match(why('small'), /another place or size: 360×330 at 0, 0/); assert.match(why('fit'), /cut or stretched differently/);
@@ -33,5 +37,15 @@ await t.check('moved, smaller, or fitted differently: fails', () => {
 await t.check('another text on the film fails', () => { assert.equal(t.record('text').pass, false); assert.match(why('text'), /missing text/); });
 await t.check('a reference from before films were compared says that it has to be frozen again', async () => {
   const f = 'stardust/replica/gates/all-360/same/baseline.json'; const j = base('same'); delete j.films; t.put(f, JSON.stringify(j)); t.put('styles/styles.css', `${CSS}p{letter-spacing:0.01px}\n`); r = await t.run('--only', 'same'); assert.equal(t.record('same').pass, false, r.out); assert.match(why('same'), /delete its baseline\.json/);
+});
+await t.check('a film whose address answers with a page first is asked for once more; the length of that page is no film\'s, and one that never comes has none', async () => {
+  let asked = 0; const srv = createServer((q, a) => {
+    if (q.url === '/') { a.setHeader('content-type', 'text/html'); a.end('<!doctype html><video muted autoplay loop width="300" height="200" src="/late.webm"></video><video muted autoplay loop width="300" height="200" src="/never.webm"></video><video muted autoplay src=""></video><video muted autoplay><source data-src="/swapped.webm"></video><video muted preload="none" src="/rests.webm"></video><script>window.loads=0;setTimeout(()=>document.querySelectorAll("video").forEach((v,i)=>{if(i>1)v.addEventListener("loadstart",()=>{loads+=1})}),200)</script>'); return; } if (/swapped|rests/.test(q.url)) asked += 10;
+    if (q.url === '/late.webm' && (asked += 1) > 1) { a.setHeader('content-type', 'video/webm'); a.setHeader('content-length', A.length); a.end(A); return; } a.setHeader('content-type', 'text/html'); a.setHeader('content-length', 3038); a.end('x'.repeat(3038));
+  }); await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const b = await openBrowser({ mode: 'plain' });
+  try {
+    const p = await b.newPage(); const bytes = filmBytes(p); await p.goto(`http://127.0.0.1:${srv.address().port}/`); await p.waitForFunction(() => [...document.querySelectorAll('video')].slice(0, 2).every((v) => v.error)); await p.waitForTimeout(400); await markFilms(p); assert.equal(await askFilms(p), 2); await p.waitForFunction(() => document.querySelector('video').readyState >= 1 && document.querySelectorAll('video')[1].error);
+    const [x, y] = await coverFilms(p, bytes); assert.deepEqual([x.seconds, x.size, x.bytes], [4, [160, 90], A.length]); assert.deepEqual([y.seconds, y.size, y.bytes], [null, null, null]); assert.equal(asked, 2); assert.equal(await askFilms(p), 1, 'only what did not load'); assert.equal(await p.evaluate(() => window.loads), 0, 'one without an address, and one that waits to be asked for, stay as they are');
+  } finally { await b.close(); srv.closeAllConnections(); srv.close(); }
 });
 t.end();

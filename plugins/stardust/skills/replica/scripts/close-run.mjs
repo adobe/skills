@@ -20,6 +20,7 @@
  *                       fault but actions the check had no time for, in two checks in a row: not judged, no round used, each control named
  *   look_once         exit 5   nothing is left but an outside service that takes this machine for a robot, on the source's page too, asked in the same
  *                       session (dynamics-check's LOOK ONCE): nobody's fault, a person presses play once. Beside the two answers above it is only counted
+ *                       Or a page that passes with something no check sees, which you built after the live page's script (not-seen.mjs --built)
  *   rounds_used       exit 6   pages fail for reasons that are not the owner's, each with every check used, --again and the late one included; nothing else is
  *                       left and no feature is open. The site is not ready: another session cannot change it either
  *   open              exit 2   something else is left: go on working. Only films that a player refuses to this machine on our page and plays on the source's:
@@ -28,6 +29,8 @@
  * A line `by hand` says what was compared by hand, what changed since and what nobody has compared (by-hand.mjs). It changes no answer.
  * A line `before <host> points to the new site` comes when something in the build still leads to the old site and has no answer here (old-address.mjs, from the
  * files): it works until the domain moves. It goes into the owner's list as it is. It changes no answer.
+ * Lines `for the owner's list` on tags: what starts by itself on the customer's domain, by name and id, or that it is written and switched off (tags-check.mjs). They go into the
+ * report as they are, the switched-off one first.
  * Lines `for the report` name pages the live server gives in two versions, or that name another host and are kept with a reason (own-page.mjs, from the crawl and the freeze).
  * One names the code files of which the published host still gives an old copy, and until when, where a feature failed there for it only (dynamics-check).
  * One says how often the run opened the live site, and when (live-session.mjs). They change no answer; a page that is not captured because the server answered with a sister site's is open.
@@ -49,13 +52,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handNow } from './by-hand.mjs';
+import { forClose } from './not-seen.mjs';
 import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs';
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
-import { cardRepairs } from './card-links.mjs';
-import { pictureRepairs } from './picture-size.mjs';
+import { cardRepairs, overRepairs } from './card-links.mjs';
+import { pictureRepairs, wideRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { markRepairs } from './menu-mark.mjs';
+import { firstRepairs } from './first-picture.mjs';
 import { dataRepairs } from './search-data.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -224,26 +229,27 @@ export async function closeRun(argv, tools = TOOLS) {
   if (!valid) { console.error('close-run: the features are used again, their report is not about this build'); const x = run(tools.features, ['--origin', preview, '--live', live, '--source', arg('source'), '--require-operated']); report = [0, 1].includes(x.status) ? readJson(REPORT) : null; if (!report || report._provenance.build !== buildDigest(PARITY)) throw new Error(`dynamics-check: ${(x.stderr || '').trim().split('\n').pop()}`); }
   const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
   const f = featuresLeft(report.results, parity.features || [], works); const services = [...report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow }))), ...filesRefused(parity.features)];
-  const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
+  const own = other('stardust', 'own-page.mjs'); if (!own) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools)'); const { otherSiteLines, record } = await import(new URL(`file://${own}`).href); const sister = otherSiteLines(record('stardust/current').rows()); open.push(...sister.open);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
   const { noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
-  const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const word = answer({ open, owner, blind, person: f.person, used });
-  const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...markRepairs(checked.rows), ...checked.rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths)].map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
+  const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const looked = forClose(checked.rows); const person = [...looked.person, ...f.person]; const word = answer({ open, owner, blind, person, used });
+  const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...markRepairs(checked.rows), ...firstRepairs(checked.rows), ...wideRepairs(checked.rows), ...checked.rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...overRepairs(r.widths)].map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
-  for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
-  let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices(); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
+  for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
+  const tagged = report.results.filter((r) => r.type === 'tags'); if (tagged.length) { const { ownerTags } = await import(new URL(`file://${other('dynamics', 'tags-check.mjs')}`).href); for (const l of tagged.flatMap((r) => ownerTags(r, r.host))) console.log(`for the owner's list — ${l}`); }
+  let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices({ carried: report.results.flatMap((r) => r.carries || []) }); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);
-  for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of f.person) console.log(`a person looks once — ${l.text}`);
+  for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of blind) console.log(`the check cannot see — ${l.text}`); for (const l of person) console.log(`a person looks once — ${l.text}`);
   const send = report.results.filter((r) => r.sendOnce).map((r) => `${r.feature}: ${r.detail}`); for (const l of send) console.log(`one person sends it once — ${l}`);
-  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${f.person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
-  if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...f.person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
+  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const on = (l, how) => (l.length ? [`${new Set(l.map((x) => x.page)).size} ${how}`] : []); const noted = [...on(looked.person, 'after one look by a person'), ...on(looked.nothing, "on the run's own reading of a script")].join(', '); const counts = `${delivery.verified} of ${delivery.pages} pages pass${noted ? ` (${noted})` : ''}, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${blind.length}, look_once ${person.length}${repair.length ? `, to repair ${repair.length}` : ''}`;
+  if (EXIT[word] > 2) { const first = [...(used ? open.map((text) => ({ text })) : []), ...blind, ...owner, ...person].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
   const film = word === 'open' ? onlyFilms(report.results, open, live) : null; if (film) console.log(`nothing more to try; write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(film)}`);
-  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: f.person, ...(send.length && { sendOnce: send }), proof: pages.proof }, null, 1)}\n`);
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, repair, byHand: hand, owner, ...(beforeMove && { beforeMove }), ...(unnamed.length && { unnamed }), ...(sister.named.length && { forTheReport: sister.named }), ...(finals.length && { finalCheck: finals }), cannotSee: blind, lookOnce: person, ...(send.length && { sendOnce: send }), proof: pages.proof }, null, 1)}\n`);
   console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

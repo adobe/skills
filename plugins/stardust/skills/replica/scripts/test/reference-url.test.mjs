@@ -54,7 +54,7 @@ check('a fallback rendering is refused: an added query (page-mode=static), a cha
   const r = checkReference({ slug: 'abc', inventoryUrl: INV, url: STATIC, record: { url: INV } });
   assert.equal(r.verdict, 'refused');
   assert.match(r.line, /^reference: REFUSED for abc: the gate URL https:\/\/www\.example\.com\/webpage\/abc\?page-mode=static is not the page the inventory lists \(https:\/\/www\.example\.com\/webpage\/abc\): query page-mode=static added\. /);
-  assert.match(r.line, /Hardening rule 13/); assert.match(r.line, /Reference substitution/);
+  assert.match(r.line, /Reference substitution/);
   assert.equal(checkReference({ slug: 'abc', inventoryUrl: INV, url: 'not a url' }).verdict, 'refused');
 });
 

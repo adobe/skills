@@ -13,13 +13,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..'); const G = 'stardust/replica/gates/check';
-export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', liveHost = '127.0.0.1', status = () => 200, waits = {}, head = () => '', canonical = (p, side, host) => host }) {
+export async function siteFixture(name, { slugs, body, css, env = {}, files = {}, code = {}, width = 360, buildHost = '127.0.0.1', liveHost = '127.0.0.1', status = () => 200, waits = {}, head = () => '', headers = () => ({}), canonical = (p, side, host) => host }) {
   let modules; try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { console.log(`skip  ${name} (playwright or pixelmatch not importable from the scripts dir)`); return null; }
   const cwd = mkdtempSync(join(tmpdir(), `${name}-`)); let failed = 0; const hosts = []; const loads = { live: 0, build: 0 }; const local = (p) => (p.endsWith('.plain.html') ? `content/${p.replace('.plain.html', '.html')}` : p);
   const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); }; const get = (f) => readFileSync(join(cwd, f), 'utf8');
   const serve = (side, styles, at = '127.0.0.1') => new Promise((ok) => {
     const srv = createServer((q, r) => {
-      const p = q.url.split('?')[0].slice(1); if (p === 'never.png') return; // never answered
+      const p = q.url.split('?')[0].slice(1); for (const [k, v] of Object.entries(headers(p, side))) r.setHeader(k, v); if (p === 'never.png') return; // never answered
       if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(styles()); return; }
       if (files[p]) { r.setHeader('content-type', 'video/webm'); r.setHeader('content-length', files[p].length); r.end(files[p]); return; }
       if (code[p] !== undefined) { r.setHeader('content-type', p.endsWith('.js') ? 'text/javascript' : 'text/html'); const say = () => r.end(side === 'live' ? code[p] : get(local(p))); if (side === 'build' && waits[p]) setTimeout(say, waits[p]); else say(); return; }

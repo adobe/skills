@@ -77,13 +77,10 @@ await check('a copy without the master scripts: each browser CLI stops with the 
   try {
     const dir = join(root, 'a', 'b'); // no stardust/ beside, above or below it
     cpSync(new URL('..', import.meta.url), dir, { recursive: true, filter: (src) => !src.endsWith('/test') });
-    writeFileSync(join(dir, 'calls.json'), '[]');
     writeFileSync(join(dir, 'parity.json'), '{"features":[]}');
     const origin = 'http://localhost:9';
     const runs = [
       ['dynamics-detect.mjs', '--urls', `${origin}/`],
-      ['snapshot-forms.mjs', '--urls', `${origin}/`],
-      ['snapshot-api.mjs', '--origin', origin, '--calls', 'calls.json'],
       ['dynamics-check.mjs', '--origin', origin, '--parity', 'parity.json'],
     ];
     for (const [script, ...args] of runs) {

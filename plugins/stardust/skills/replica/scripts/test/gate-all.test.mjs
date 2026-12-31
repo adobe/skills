@@ -76,6 +76,10 @@ check('a clean page passes every criterion', () => {
   const v = verdict({ pixel: px(1.77, -1, 3415), clip: clip(0), content: content(0, 0) });
   assert.equal(v.pass, true); assert.deepEqual(v.reasons, []); assert.equal(v.originH, 3415); assert.equal(v.edsH, 3416);
 });
+check('a wrong logo on a page whose picture is the same: no pass, a pixel failure, and the line says where, which file and what', () => {
+  const drawings = [{ x: 228, y: 4787, w: 195, h: 26, live: 'logo-dark.svg', ours: 'svg', block: 'promo', what: 'another colour: #ff642d there, #000000 here' }]; const v = verdict({ pixel: { ...px(0.2, 0, 3415), drawings }, clip: clip(0), content: content(0, 0) });
+  assert.deepEqual([v.pass, v.pixelOnlyPass, v.failing], [false, false, ['pixel']]); assert.match(v.reasons[0], /^logo-dark\.svg at x 228, y 4787 \(195×26 px\): ours, svg in block promo, has another colour/);
+});
 check('height guard: pixel % inside the bar but 6900 px too tall fails (the rejected union metric case)', () => {
   const v = verdict({ pixel: px(4, -6900, 10000), clip: clip(0), content: content(0, 0) });
   assert.equal(v.pixelPass, true); assert.equal(v.heightPass, false); assert.equal(v.pixelOnlyPass, false); assert.match(v.reasons[0], /Δh -6900px > 5% of 10000/);
@@ -286,7 +290,7 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const replica = join(root, 'stardust/scripts/replica');
   mkdirSync(replica, { recursive: true });
-  cpSync(SCRIPT, join(replica, 'gate-all.mjs')); cpSync(join(HERE, '..', 'png-fast.mjs'), join(replica, 'png-fast.mjs')); cpSync(join(HERE, '..', 'run-capped.mjs'), join(replica, 'run-capped.mjs')); cpSync(join(HERE, '..', 'capture-broken.mjs'), join(replica, 'capture-broken.mjs')); chmodSync(join(replica, 'gate-all.mjs'), 0o755); cpSync(join(HERE, '..', 'foundation-freeze.mjs'), join(replica, 'foundation-freeze.mjs')); cpSync(join(HERE, '..', 'reference-url.mjs'), join(replica, 'reference-url.mjs')); cpSync(join(HERE, '..', 'capture-clock.mjs'), join(replica, 'capture-clock.mjs')); cpSync(join(HERE, '..', 'capture-follow.mjs'), join(replica, 'capture-follow.mjs'));
+  cpSync(SCRIPT, join(replica, 'gate-all.mjs')); cpSync(join(HERE, '..', 'png-fast.mjs'), join(replica, 'png-fast.mjs')); for (const f of ['drawings.mjs', 'picture-size.mjs']) cpSync(join(HERE, '..', f), join(replica, f)); cpSync(join(HERE, '..', 'run-capped.mjs'), join(replica, 'run-capped.mjs')); cpSync(join(HERE, '..', 'capture-broken.mjs'), join(replica, 'capture-broken.mjs')); chmodSync(join(replica, 'gate-all.mjs'), 0o755); cpSync(join(HERE, '..', 'foundation-freeze.mjs'), join(replica, 'foundation-freeze.mjs')); cpSync(join(HERE, '..', 'reference-url.mjs'), join(replica, 'reference-url.mjs')); cpSync(join(HERE, '..', 'capture-clock.mjs'), join(replica, 'capture-clock.mjs')); cpSync(join(HERE, '..', 'capture-follow.mjs'), join(replica, 'capture-follow.mjs'));
   cpSync(join(HERE, '../../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: the shared contracts
   const stub = (name, body) => writeFileSync(join(replica, name), `#!/usr/bin/env node\n${body}\n`);
   stub('stitch-shot.mjs', `
@@ -300,7 +304,7 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
     const json = out.replace(/\\.png$/i, '') + '.capture.json';
     const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' } : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
     const hold = process.argv.includes('--hold-min') ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
-    if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({ url, out, width: 1440, vh: 900, settle: true, ...fonts, fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), height: 2000 }, null, 2) + '\\n');
+    if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({ url, out, width: 1440, vh: 900, settle: true, ...fonts, drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), height: 2000 }, null, 2) + '\\n');
     console.log('overflow: scrollWidth=1440 viewport=1440 delta=0'); console.log('stitched ' + out);`);
   // gate-all imports the pixel criterion from pixel-compare.mjs: the stub re-exports the real module and is a stub only when run
   stub('pixel-compare.mjs', `export * from ${JSON.stringify(REAL_PIXEL)};\n${MAIN_ONLY} console.log(JSON.stringify({ pct: 1.5, heightDelta: 0, compared: { width: 1440, height: 2000 }, pass: true, bands: [] }));`);
@@ -493,7 +497,7 @@ function sandbox(slugs, { probes = false, units = false, inputs = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const rep = join(root, 'stardust/scripts/replica');
   mkdirSync(rep, { recursive: true });
-  copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'png-fast.mjs'), join(rep, 'png-fast.mjs')); copyFileSync(join(HERE, '..', 'run-capped.mjs'), join(rep, 'run-capped.mjs')); copyFileSync(join(HERE, '..', 'capture-broken.mjs'), join(rep, 'capture-broken.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs')); copyFileSync(join(HERE, '..', 'capture-clock.mjs'), join(rep, 'capture-clock.mjs')); copyFileSync(join(HERE, '..', 'capture-follow.mjs'), join(rep, 'capture-follow.mjs'));
+  copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'png-fast.mjs'), join(rep, 'png-fast.mjs')); for (const f of ['drawings.mjs', 'picture-size.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f)); copyFileSync(join(HERE, '..', 'run-capped.mjs'), join(rep, 'run-capped.mjs')); copyFileSync(join(HERE, '..', 'capture-broken.mjs'), join(rep, 'capture-broken.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs')); copyFileSync(join(HERE, '..', 'capture-clock.mjs'), join(rep, 'capture-clock.mjs')); copyFileSync(join(HERE, '..', 'capture-follow.mjs'), join(rep, 'capture-follow.mjs'));
   // the project a page is built from (its local build inputs): a content file per page (`a` and `good` use the cards
   // block, every page the teaser block), two more blocks, the shared code and the header fragment
   const put = (f, body) => {
@@ -518,7 +522,7 @@ if (process.env.STUB_PNGS) appendFileSync(process.env.STUB_PNGS, readdirSync('st
 if (url === process.env.STUB_KILL) { process.kill(process.ppid, 'SIGKILL'); process.exit(1); }
 if (url === process.env.STUB_FAIL) { console.error('capture failed'); process.exit(1); }
 const hold = process.argv.includes('--hold-min') ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
-writeFileSync(out, 'png'); writeFileSync(out.replace(/\\.png$/, '.capture.json'), JSON.stringify({ fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [], ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}) }));\n`);
+writeFileSync(out, 'png'); writeFileSync(out.replace(/\\.png$/, '.capture.json'), JSON.stringify({ drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [], ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}) }));\n`);
   // pixel-compare: `/bad/` pages read 30 %, the rest 1 %; STUB_PX = { "<slug>": { pct, aligned: { used, pct, steps } } } gives
   // a page an aligned summary (and heightDelta) (totalShift = the sum of |shift|); STUB_PX_ARGV logs each call's argv (apart from STUB_ARGV: the captures and probes).
   writeFileSync(join(rep, 'pixel-compare.mjs'), `export * from ${JSON.stringify(REAL_PIXEL)};
@@ -561,7 +565,7 @@ if (!rest.includes('--force') && !rest.includes('--no-snapshot') && existsSync(j
 const snapAt = process.env.STUB_SNAP_AT || '2026-11-01T09:00:00.000Z'; const snapHash = 'sha256:stub-' + encodeURIComponent(url);
 const snapshot = rest.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: snapAt, contentHash: snapHash };
 if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 2, url, width: Number(rest[rest.indexOf('--width') + 1]), capturedAt: snapAt, contentHash: snapHash, flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale') }, spec: {}, elements: { rows: [] }, nodes: {}, probes: {}, dom: ['html', null, -1] }));
-writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
+writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
 console.log('reference: frozen, primed');\n`);
   // Stub probes (probes: true; units: true adds unit-geometry and a family for every page): each logs its argv
   // (STUB_ARGV), then exits STUB_<CONTENT|CLIP|UNITS>_RC without a result ("kill" = killed mid-run, what a timeout
@@ -944,8 +948,7 @@ check('child commands: both captures get --consent, --dismiss and --locale (or -
   assert.deepEqual(stitchArgs('s', 'u', 'o.png', parseArgs(['node', 'x', '--no-hold-timers'])), ['s', 'u', 'o.png', '--width', '1440', '--settle', '--locale', 'en-US'], '--no-hold-timers: the command line as it was');
 });
 check('CHILD_FLAGS is what each child\'s own parseArgs accepts — a flag listed is accepted, an accepted one is listed (a probe that gains --dismiss fails here until it is wired)', () => {
-  const src = { 'stitch-shot': join(HERE, '../stitch-shot.mjs'), 'content-presence': join(HERE, '../../../diff/scripts/content-presence.mjs'), 'clip-probe': join(HERE, '../../../diff/scripts/clip-probe.mjs'), 'unit-geometry': join(HERE, '../../../diff/scripts/unit-geometry.mjs') };
-  assert.deepEqual(Object.keys(CHILD_FLAGS).sort(), Object.keys(src).sort());
+  const src = { 'stitch-shot': join(HERE, '../stitch-shot.mjs'), 'content-presence': join(HERE, '../../../diff/scripts/content-presence.mjs'), 'clip-probe': join(HERE, '../../../diff/scripts/clip-probe.mjs') };
   for (const [name, file] of Object.entries(src)) {
     const text = readFileSync(file, 'utf8');
     // a probe takes the three overlay flags through measure-live's overlayFlag(); --locale and stitch-shot's own flags are parsed in place
@@ -1638,7 +1641,7 @@ check('dropPassedCaptures keeps baseline.png — the page\'s frozen reference ou
 });
 
 // The runner on the default origin (REF: no GATE_REFERENCE): the frozen reference per page.
-const BASELINE = (url, extra = {}) => ({ writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-10-30T08:00:00.000Z', url, width: 1440, vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, primed: true, noiseFloor: 3.5, variable: [{ y: 100, h: 40, pct: 9 }], maskArg: '100:40', stable: true, reason: null, timers: { hold: 2000, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] }, ...extra }); // frozen under the default hold; { timers: undefined } = an unheld one
+const BASELINE = (url, extra = {}) => ({ writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-10-30T08:00:00.000Z', url, width: 1440, vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], drawn: 'swiftshader', fixedLayers: { capture: 'once', count: 0 }, primed: true, noiseFloor: 3.5, variable: [{ y: 100, h: 40, pct: 9 }], maskArg: '100:40', stable: true, reason: null, timers: { hold: 2000, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] }, ...extra }); // frozen under the default hold; { timers: undefined } = an unheld one
 check('reference: the archetype gate dir\'s frozen baseline is the origin (no freeze, no origin stitch); otherwise one is frozen into the page dir, once, and reused by the next run', () => {
   const { root, out, gateAll, shots, rows, compares, files, done } = sandbox(['arch', 'page', 'bad']);
   try {
@@ -2514,37 +2517,6 @@ check('preflight × browser budget: the memory line reads the budget in force (b
     assert.equal(r.status, 2, r.stderr); assert.match(r.stdout, /browser budget: 1 at once/);
     assert.equal(recordedPass(join(out, 'bad'), {}), null, 'a pruned FAIL is a measurement, never a recorded pass --skip-existing could reuse');
     assert.ok(prunedMeasurement(join(out, 'bad'), { masks: [], edsUrl: 'https://eds.example/bad' }));
-  } finally { done(); }
-});
-check('the unit check (gate-evidence --unit) counts a pass only while gate-all would still reuse it: a fresh pass and a reused one stand; an edit to the page\'s content or a block it uses makes the row stale (exit 2, named) until --skip-existing gates it again', () => {
-  const { root, out, gateAll, shots, done } = sandbox(['good', 'bad']);
-  try {
-    const rep = join(root, 'stardust/scripts/replica');
-    for (const f of ['gate-evidence.mjs', 'run-bg.mjs', 'open-work.mjs', 'run-capped.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f));
-    const unit = () => { const r = spawnSync(process.execPath, [join(rep, 'gate-evidence.mjs'), '--unit', 'good,bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
-    let r = gateAll(['--only', 'good,bad']);
-    assert.equal(r.status, 2, r.stderr);
-    let u = unit();
-    assert.equal(u.code, 0, u.out); assert.match(u.out, /^good {2}1440=pass 1%$/m); assert.match(u.out, /^bad {2}1440=fail 30%$/m); assert.match(u.out, /1 failing: bad/);
-    r = gateAll(['--only', 'good,bad', '--skip-existing']);
-    assert.match(r.stdout, /good → recorded pass reused/); assert.deepEqual(shots(), [], 'the failing page reuses its captures, the passed one its record');
-    u = unit();
-    assert.equal(u.code, 0, u.out); assert.match(u.out, /^good {2}1440=pass 1%$/m, 'the reused pass, in the newer run file, counts');
-    writeFileSync(join(root, 'content/good.html'), readFileSync(join(root, 'content/good.html'), 'utf8').replace('<h1>good</h1>', '<h1>good, edited</h1>'));
-    u = unit();
-    assert.equal(u.code, 2, u.out); assert.match(u.out, /^good {2}1440=stale 1%$/m);
-    assert.match(u.out, /^good: NOT gated at 1440 — the pass in .* no longer holds: page content changed since the pass of 20\d\d-/m);
-    assert.match(u.out, /1 NOT gated — the unit is not done/);
-    r = gateAll(['--only', 'good,bad', '--skip-existing']);
-    assert.match(r.stdout, /good → recorded pass not reused \(page content changed\) — gated again/);
-    assert.equal(unit().code, 0, 'gated again: the new pass stands');
-    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: blue; }\n');
-    u = unit();
-    assert.equal(u.code, 2, u.out); assert.match(u.out, /good: NOT gated at 1440 — .*no longer holds: block cards changed since the pass/);
-    r = gateAll(['--only', 'good', '--compare-only']);
-    u = unit();
-    assert.equal(u.code, 2, 'a --compare-only run does not refresh the record: the pass is still stale'); assert.match(u.out, /block cards changed/);
-    assert.match(readFileSync(join(out, 'good/pixel.json'), 'utf8'), /"capturesDropped"/);
   } finally { done(); }
 });
 // ---- live snapshot (capture-once) --------------------------------------------------------------------------------------

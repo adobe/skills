@@ -4,7 +4,7 @@
 // siblings that name it; `type` last), the archetype as representative, the empty-modules
 // report, delivery state preserved across re-runs, and a row added by `update-coverage.mjs --new`
 // (origin marker in source.migratedHtml) kept across a re-run until the migrated tree holds it; a sidecar's
-// widgets[] through inventory → blocks.mjs (kind widget, code path, no document rows) → plan.mjs, and inherited
+// widgets[] through inventory → blocks.mjs (kind widget, code path, no document rows), and inherited
 // by content-pending siblings in archetypes-only mode; a pinned row (first page first) keeps its
 // delivery across a re-render.
 // Run: node plugins/stardust/skills/rollout/scripts/test/inventory.test.mjs
@@ -89,17 +89,13 @@ check('a sidecar widget rides along as the page row\'s widgets[] and joins the t
   assert.deepEqual(t['tours-bali'].blocks, ['cards', 'gallery', 'hero', 'tour-finder']);
   assert.match(second.stdout, /^Widgets {5}1 distinct \(tour-finder\) on 1 pages — code only, one \/widgets\/ link per page$/m, second.stdout);
 });
-check('blocks.mjs: a widget is a ledger row of kind widget — edsBlockName = its id, blockPath = its code under widgets/, no fragment; plan.mjs converts it once', () => {
+check('blocks.mjs: a widget is a ledger row of kind widget — edsBlockName = its id, blockPath = its code under widgets/, no fragment', () => {
   const b = spawnSync(process.execPath, [join(HERE, '..', 'blocks.mjs'), '--out', out], { encoding: 'utf8' }); assert.equal(b.status, 0, b.stderr);
   const row = json('coverage/blocks.json').blocks.find((x) => x.id === 'tour-finder');
   assert.equal(row.kind, 'widget'); assert.equal(row.signature, 'widget:tour-finder'); assert.deepEqual(row.usedByPages, ['tours-bali']); assert.equal(row.instanceCount, 1);
   assert.deepEqual(row.delivery, { status: 'pending', edsBlockName: 'tour-finder', blockPath: 'widgets/tours/tour-finder.html', convertedAt: null });
   assert.equal(json('coverage/blocks.json').blocks.find((x) => x.id === 'hero').kind, 'module');
   assert.match(b.stdout, /Distinct blocks {2}4 {2}\(3 module · 0 chrome\/fragment · 1 widget\)/, b.stdout); assert.match(b.stdout, /^Widgets {10}tour-finder → widgets\/tours\/tour-finder\.html \(code only; no document rows\)$/m, b.stdout);
-  const pl = spawnSync(process.execPath, [join(HERE, '..', 'plan.mjs'), '--out', out], { encoding: 'utf8' }); assert.equal(pl.status, 0, pl.stderr);
-  const step = json('plan.json').steps.find((s) => s.slug === 'tours-bali');
-  assert.deepEqual(step.convert.find((c) => c.id === 'tour-finder'), { id: 'tour-finder', edsBlockName: 'tour-finder', kind: 'widget' });
-  assert.ok(!json('plan.json').fragments.some((f) => f.id === 'tour-finder'), 'a widget is not a fragment');
 });
 
 // A page built outside the migrated tree, registered with `update-coverage.mjs --new`, survives the

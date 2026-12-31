@@ -145,5 +145,10 @@ await check('actions that were lost twice: not judged, no failed round; with not
   const again = lostAgain(r, row(), true); assert.equal(again.lost, undefined); assert.equal(roundsUsed(r, again), 1); assert.ok(lostAgain(r, row(), false).lost); const both = row({ missing: [{ text: 'a line that is not there' }] }); assert.equal(both.lost, undefined); assert.equal(both.pass, false);
   assert.ok(withActions({ ...row(), reasons: [] }, LOST).lost); assert.ok(lostUse('the page stopped answering')); assert.equal(lostUse('locator.click: something else'), null);
 });
+await check('a button that shows only at some heights is found also where frames come late: the page learns of a scroll with its next frame', async () => {
+  const slow = html('<h2>Long</h2><div style="height:4000px"></div><button id="k" style="position:fixed;right:20px;bottom:20px;width:120px;visibility:hidden">On this page</button><ul id="u" style="position:fixed;right:20px;bottom:60px" hidden><li>First part</li></ul>', `const draw=requestAnimationFrame.bind(window);window.requestAnimationFrame=(f)=>setTimeout(()=>draw(f),300);
+    addEventListener('scroll',()=>setTimeout(()=>{k.style.visibility=scrollY>500&&scrollY<1900?'visible':'hidden'},500));k.onclick=()=>{u.hidden=!u.hidden}`);
+  const r = await use(slow); const c = r.controls.find((x) => x.text === 'On this page'); assert.ok(c, JSON.stringify(r.controls.map((x) => x.text))); assert.ok(c.did?.appeared.some((x) => x.t === 'First part'), JSON.stringify(c));
+});
 server.closeAllConnections(); server.close();
 await browser.close(); console.log(failed ? `\nactions-time: ${failed} check(s) failed` : '\nactions-time: all checks passed'); process.exit(failed ? 1 : 0);

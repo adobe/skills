@@ -293,6 +293,7 @@ await checkAsync('pageDenial: a read past the probe deadline is a failed read �
 // status/headers a reload answers with.
 const LIVE_URL = 'https://www.example.com/';
 const GOTO_STATE_ROOT = mkdtempSync(join(tmpdir(), 'live-goto-tests-'));
+process.chdir(GOTO_STATE_ROOT); // no project: started where a folder stardust/ is, in the plugin too, its loads would be written down there
 const gotoLive = (page, url, options = {}) => session.gotoLive(page, url, {
   ...options,
   throttle: { stateRoot: GOTO_STATE_ROOT, paceMs: 0, maxParallel: 0, now: () => 1000, ...options.throttle },
@@ -1054,6 +1055,20 @@ await checkAsync('gotoLive: a clean navigation after a hold counts toward recove
     assert.equal(state.adaptive.answered, true);
   } finally { rmSync(stateRoot, { recursive: true, force: true }); }
 });
+await checkAsync('adaptive throttle: our own pages refuse nobody: a load that ran out of time there slows nothing down, an answer that asks for less does; a source hosted there is a source', async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), 'live-own-')); const dir = mkdtempSync(join(tmpdir(), 'own-project-')); const was = process.cwd(); const OURS = 'https://main--x--y.aem.page/a';
+  const options = { stateRoot, paceMs: 1000, maxParallel: 2 }; const page = { waitForTimeout: async () => {} }; const late = async () => { throw Object.assign(new Error('page.goto: Timeout 60000ms exceeded.'), { name: 'TimeoutError' }); };
+  const pace = (url) => { try { return JSON.parse(readFileSync(join(session.liveHostStateDir(url, { stateRoot }), 'throttle.json'), 'utf8')).adaptive; } catch { return {}; } };
+  mkdirSync(join(dir, 'stardust')); fs.writeFileSync(join(dir, 'stardust/state.json'), JSON.stringify({ site: { originUrl: 'https://main--shop--z.aem.live/' } })); process.chdir(dir);
+  try {
+    await stderrOf(async () => {
+      for (const url of [OURS, 'https://main--shop--z.aem.live/b']) { await session.recordLiveNavigationSuccess(url, options); for (let n = 0; n < 2; n += 1) await assert.rejects(session.runLiveNavigation(page, url, late, { ...options, paceMs: 1 }), /Timeout/); await session.recordLiveBotSignal(url, options); }
+      assert.ok(!pace(OURS).signalSeen, JSON.stringify(pace(OURS))); assert.equal(pace('https://main--shop--z.aem.live/b').signalSeen, true);
+      await session.runLiveNavigation(page, OURS, async () => ({ url: () => OURS, status: () => 429, headers: () => ({}) }), options);
+    });
+    assert.equal(pace(OURS).signalSeen, true); assert.equal(pace(OURS).paceMs, 2000);
+  } finally { process.chdir(was); rmSync(stateRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); }
+});
 await checkAsync('adaptive throttle: TTL expiry clears answered and hold before transport classification', async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), 'live-answered-ttl-'));
   try {
@@ -1615,13 +1630,13 @@ const withEnv = async (vars, fn) => {
   try { return await fn(); } finally { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
 };
 
-await checkAsync('launchLiveBrowser: real Chrome headless first with exactly { headless: true, channel: "chrome" } — no stealth args, no ignoreDefaultArgs, even under STARDUST_STEALTH=1 — tier "chrome", nothing on stderr', async () => {
+await checkAsync('launchLiveBrowser: real Chrome headless first with exactly { headless: true, channel: "chrome" } — only the drawing flags, no stealth args, no ignoreDefaultArgs, even under STARDUST_STEALTH=1 — tier "chrome", nothing on stderr', async () => {
   for (const env of [{}, { STARDUST_STEALTH: '1' }]) {
     await withEnv(env, async () => {
       const chromium = stubChromium();
       let b;
       const lines = await stderrOf(async () => { b = await session.launchLiveBrowser(chromium); });
-      assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome' }], JSON.stringify(env));
+      assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [...session.DRAW_ARGS] }], JSON.stringify(env));
       assert.equal(session.browserTier(b), 'chrome');
       assert.deepEqual(lines, []);
     });
@@ -1632,7 +1647,7 @@ await checkAsync('launchLiveBrowser: Chrome not installed → bundled Chromium w
     const chromium = stubChromium({ chromeFails: true });
     let b;
     const lines = await stderrOf(async () => { b = await session.launchLiveBrowser(chromium); });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome' }, { headless: true }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [...session.DRAW_ARGS] }, { headless: true, args: [...session.DRAW_ARGS] }]);
     assert.equal(session.browserTier(b), 'chromium-fallback');
     assert.equal(lines.length, 1);
     assert.match(lines[0], /real Chrome \(channel: chrome\) failed to launch \(browserType\.launch: Chromium distribution 'chrome' is not found[^)]*\) — falling back to bundled Chromium \(tier chromium-fallback\)/);
@@ -1644,7 +1659,7 @@ await checkAsync('launchStealthHeaded: window-free real Chrome keeps both launch
     const chromium = stubChromium();
     let b;
     const lines = await stderrOf(async () => { b = await session.launchStealthHeaded(chromium); });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'], ignoreDefaultArgs: ['--enable-automation'] }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS], ignoreDefaultArgs: ['--enable-automation'] }]);
     assert.deepEqual([session.browserTier(b), lines], ['chrome', []]);
     assert.equal(session.stealthEnabled(), true);
   });
@@ -1652,11 +1667,11 @@ await checkAsync('launchStealthHeaded: window-free real Chrome keeps both launch
     assert.equal(session.stealthEnabled(), true);
     const chromium = stubChromium();
     const lines = await stderrOf(async () => { await session.launchStealthHeaded(chromium); });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'], ignoreDefaultArgs: ['--enable-automation'] }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS], ignoreDefaultArgs: ['--enable-automation'] }]);
     assert.deepEqual(lines, []);
     const fallback = stubChromium({ chromeFails: true });
     await stderrOf(async () => { await session.launchStealthHeaded(fallback); });
-    assert.deepEqual(fallback.calls[1], { headless: true, args: ['--disable-blink-features=AutomationControlled'], ignoreDefaultArgs: ['--enable-automation'] });
+    assert.deepEqual(fallback.calls[1], { headless: true, args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS], ignoreDefaultArgs: ['--enable-automation'] });
   });
   await withEnv({ STARDUST_STEALTH: '0' }, async () => {
     assert.equal(session.stealthEnabled(), false);
@@ -1672,7 +1687,7 @@ await checkAsync('launchStealthHeaded: window-free real Chrome keeps both launch
       await session.newLiveContext(browser);
       await session.newLiveContext(browser);
     });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome' }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [...session.DRAW_ARGS] }]);
     assert.equal(initScripts, 0);
     assert.equal(lines.length, 1);
     assert.match(lines[0], /STARDUST_STEALTH=0: automation-signal handling is OFF for this process/);
@@ -1680,27 +1695,27 @@ await checkAsync('launchStealthHeaded: window-free real Chrome keeps both launch
   await withEnv({ STARDUST_HEADED_WINDOW: '1' }, async () => {
     const chromium = stubChromium();
     const b = await session.launchStealthHeaded(chromium);
-    assert.deepEqual(chromium.calls, [{ headless: false, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'], ignoreDefaultArgs: ['--enable-automation'] }]);
+    assert.deepEqual(chromium.calls, [{ headless: false, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS], ignoreDefaultArgs: ['--enable-automation'] }]);
     assert.equal(session.browserTier(b), 'chrome-window');
   });
 });
 check('withInstalledChromeFlags: ONE --disable-features switch (Playwright\'s list, the caller\'s, MacAppCodeSignClone — Chrome keeps only the last switch), Playwright\'s own switch ignored, the caller\'s other args and ignoreDefaultArgs kept in order, the input untouched', () => {
   assert.deepEqual(session.CHROME_DISABLED_FEATURES, ['MacAppCodeSignClone', 'UnexportableKeyDeletion']);
-  assert.deepEqual(session.withInstalledChromeFlags({ headless: true, channel: 'chrome' }, ['Translate', 'PaintHolding']), { headless: true, channel: 'chrome', args: ['--disable-features=Translate,PaintHolding,MacAppCodeSignClone,UnexportableKeyDeletion'], ignoreDefaultArgs: ['--disable-features=Translate,PaintHolding'] });
+  assert.deepEqual(session.withInstalledChromeFlags({ headless: true, channel: 'chrome' }, ['Translate', 'PaintHolding']), { headless: true, channel: 'chrome', args: [...session.DRAW_ARGS, '--disable-features=Translate,PaintHolding,MacAppCodeSignClone,UnexportableKeyDeletion'], ignoreDefaultArgs: ['--disable-features=Translate,PaintHolding'] });
   const input = { channel: 'chrome', args: ['--a', '--disable-features=Foo,Translate', '--b'], ignoreDefaultArgs: ['--enable-automation'] };
   const frozen = JSON.stringify(input);
   const out = session.withInstalledChromeFlags(input, ['Translate', 'PaintHolding']);
-  assert.deepEqual(out, { channel: 'chrome', args: ['--a', '--b', '--disable-features=Translate,PaintHolding,Foo,MacAppCodeSignClone,UnexportableKeyDeletion'], ignoreDefaultArgs: ['--enable-automation', '--disable-features=Translate,PaintHolding'] });
+  assert.deepEqual(out, { channel: 'chrome', args: ['--a', '--b', ...session.DRAW_ARGS, '--disable-features=Translate,PaintHolding,Foo,MacAppCodeSignClone,UnexportableKeyDeletion'], ignoreDefaultArgs: ['--enable-automation', '--disable-features=Translate,PaintHolding'] });
   assert.equal(JSON.stringify(input), frozen, 'the caller\'s options are not mutated');
   assert.equal(out.args.filter((a) => a.startsWith('--disable-features=')).length, 1, 'one switch, so none cancels another');
-  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: true, args: ['--disable-features=Foo'] }, ['X']), { ignoreDefaultArgs: true, args: ['--disable-features=Foo,MacAppCodeSignClone,UnexportableKeyDeletion'] }, 'no Playwright defaults to merge or ignore');
-  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: false }, ['X']), { ignoreDefaultArgs: ['--disable-features=X'], args: ['--disable-features=X,MacAppCodeSignClone,UnexportableKeyDeletion'] });
-  assert.deepEqual(session.withInstalledChromeFlags({ headless: true }, []), { headless: true, args: ['--disable-features=MacAppCodeSignClone,UnexportableKeyDeletion'] }, 'Playwright passes no list: nothing to ignore');
+  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: true, args: ['--disable-features=Foo'] }, ['X']), { ignoreDefaultArgs: true, args: [...session.DRAW_ARGS, '--disable-features=Foo,MacAppCodeSignClone,UnexportableKeyDeletion'] }, 'no Playwright defaults to merge or ignore');
+  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: false }, ['X']), { ignoreDefaultArgs: ['--disable-features=X'], args: [...session.DRAW_ARGS, '--disable-features=X,MacAppCodeSignClone,UnexportableKeyDeletion'] });
+  assert.deepEqual(session.withInstalledChromeFlags({ headless: true }, []), { headless: true, args: [...session.DRAW_ARGS, '--disable-features=MacAppCodeSignClone,UnexportableKeyDeletion'] }, 'Playwright passes no list: nothing to ignore');
 });
-check('withInstalledChromeFlags: without Playwright\'s list the options come back as they are — a guessed list could cancel its defaults', () => {
-  const opts = { headless: true, channel: 'chrome', args: ['--x'] };
-  assert.equal(session.withInstalledChromeFlags(opts), opts);
-  assert.equal(session.withInstalledChromeFlags(opts, null), opts);
+check('withInstalledChromeFlags: without Playwright\'s list only the drawing flags are added — a guessed list could cancel its defaults', () => {
+  const opts = { headless: true, channel: 'chrome', args: ['--x'] }; const drawn = { ...opts, args: ['--x', ...session.DRAW_ARGS] };
+  assert.deepEqual(session.withInstalledChromeFlags(opts), drawn);
+  assert.deepEqual(session.withInstalledChromeFlags(opts, null), drawn); assert.deepEqual(session.withInstalledChromeFlags(drawn, null), drawn, 'once each');
 });
 check('isInstalledChrome: channel chrome or chrome-*, or an executablePath into Google Chrome; bundled Chromium and other channels are not', () => {
   for (const o of [{ channel: 'chrome' }, { channel: 'chrome-beta' }, { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }]) assert.equal(session.isInstalledChrome(o), true, JSON.stringify(o));
@@ -1712,13 +1727,13 @@ await checkAsync('launchLiveBrowser / launchStealthHeaded / the fallback: with P
     const MERGED = '--disable-features=Translate,NewInPlaywright,MacAppCodeSignClone,UnexportableKeyDeletion'; const PW = '--disable-features=Translate,NewInPlaywright';
     let chromium = stubChromium();
     await session.launchLiveBrowser(chromium, { playwrightDisabled: pw });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [MERGED], ignoreDefaultArgs: [PW] }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: [PW] }]);
     chromium = stubChromium();
     await session.launchStealthHeaded(chromium, { playwrightDisabled: pw });
-    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: ['--enable-automation', PW] }]);
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', ...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: ['--enable-automation', PW] }]);
     chromium = stubChromium({ chromeFails: true });
     await stderrOf(async () => { await session.launchLiveBrowser(chromium, { playwrightDisabled: pw }); });
-    assert.deepEqual(chromium.calls[1], { headless: true, args: [MERGED], ignoreDefaultArgs: [PW] });
+    assert.deepEqual(chromium.calls[1], { headless: true, args: [...session.DRAW_ARGS, MERGED], ignoreDefaultArgs: [PW] });
   });
 });
 check('platformLabel and chromeMajor: darwin → macOS, win32 → Windows, everything else → Linux; the major of a version string or of a UA, null when absent', () => {
@@ -2221,6 +2236,6 @@ await checkAsync('the loads of a project\'s live pages are counted in it: not ou
   } finally { process.chdir(was); }
 });
 
-rmSync(GOTO_STATE_ROOT, { recursive: true, force: true });
+process.chdir(tmpdir()); rmSync(GOTO_STATE_ROOT, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nlive-session: all ${checks} checks passed`);
 process.exit(failed ? 1 : 0);

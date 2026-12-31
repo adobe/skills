@@ -1,8 +1,7 @@
 # Check once: how a page is judged
 
 One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the preview host (`aem.page`). It comes first: detailed
-instruments, and scripts or pictures of your own that compare, only where it flagged something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
-where the two differ on when something is measured, this page wins.
+instruments, and scripts or pictures of your own that compare, only where it flagged something. This page is enough to use it.
 
 ```bash
 C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mjs
@@ -37,10 +36,7 @@ goes on. Repair it first, publish it, shared code too, and check it alone beside
 the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, it gets one more at once, this
 once only; then go on with the others.
 A check whose home page failed ends with `NEXT: the home page`: do that before you check anything else.
-A check that judges the home page again begins with `NOW: do not wait for this check` and the page type to build meanwhile, while one has no page. The types a helper has begun with are not named.
-`NOW: … Start 3 helpers`, from the first result of the home page on, names the page types each helper builds, its task, written and ready to give
-(`stardust/replica/helpers/<type>.task.md`), and the types you build. A helper counts only by the file it writes first (`<type>.md`: its name, its pages,
-the time). Every check says it again, in its last line too, while such a file is missing or 40 minutes old and one of its types has no page.
+A check that judges the home page again begins with `NOW: do not wait for this check` and the page type to build meanwhile, while one has no page.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in
@@ -74,7 +70,10 @@ prefer it when the cause is in the block.
 pointer, what starts by itself, films, forms (their size, their fields, the address they open) and dialogs, open and
 closed: go through all of it on one page of every type, at 1440 and 360, while the check runs that says so in its first lines (`NOW: this
 check judges a page of every type`, once in a run). Enter at once what you compared, before you repair (`by-hand.mjs --did …`): every later
-check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. **On
+check, and `close-run.mjs`, then name only what is left or changed since, also after a change of session. That check also names what `blocks-check.mjs` finds. What the pointer and the
+keyboard focus change at 1440, and which links open a new tab, is read already: it stands in the page file under "Pointer and keyboard
+focus", and `page-file.mjs off` names what is different on ours. Write no script for it and don't load the live page for it. Left for you: 360,
+and what a script does when the mouse comes. **On
 the live page press only what opens, turns, closes or shows something. Never what sends, saves, adds, removes from a list, orders,
 books, votes, rates, signs in or up, also not with empty fields**: it reaches the customer's own systems. If you aren't sure, don't
 press it. Compare such a control by reading its markup and its script, a form's messages too, and name it in the report as `not pressed
@@ -163,8 +162,7 @@ once without `--only` (what did not change costs nothing) and publish everything
 compares the two hosts without a browser: documents, menu and footer, indexes, redirects, code. Publish or push what it
 names as `left`. An old file in the cache is a `note`: copy it to the report, never wait for it.
 
-**What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
-(`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
+**What is not run:** a confirmation round after a pass, a second roster table, the wide report.
 
 **Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address
 must be the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
@@ -190,7 +188,15 @@ without one the picture's own border is pulled in at the edge, and no check sees
 (`prefers-reduced-motion: reduce`), a canvas is compared in that state, on both sides: yours has to stand still then as well, with
 the same drawing. A page without the movement does not pass; what you cannot rebuild stays open, and the report names it for the owner.
 A pass says less than it seems: the colours are compared roughly, and beside a very lively drawing another one of similar brightness passes.
-Only what the drawing itself paints counts, not a card or text in front of it. A drawing in SVG or HTML that a script moves is not asked at all: compare it by eye.
+Only what the drawing itself paints counts, not a card or text in front of it. Whether these move is not asked at all, compare them by eye: a drawing in SVG or HTML that a script moves, one that SVG's own `<animate>` moves, and an animation inside a picture or mask file.
+Nothing goes into a page only so that its picture compares better: no start further on, no other pace, no delay the source does not have. Both pictures show an
+endless movement at its start, `<animate>` in SVG too: where they still differ, yours begins at another place or has another shape.
+
+**A large drawing that is empty in the live picture is not seen** (`NOT SEEN`): a visitor's computer may draw it. The page does not
+pass without an answer. Read in the live page's script what it draws and when, then enter it with `not-seen.mjs` and the words of the script that say it:
+by itself it draws nothing (confetti after a press), and the page passes on your word alone, which the last line counts; or it draws something, you build that with the same
+means (a canvas for a canvas) and name the block with `--built`, and a person looks at it once in an ordinary browser. An answer is for one drawing on
+one page and falls when the page, that block or the live picture is new.
 
 **A long page can fail because small differences add up**: a picture's room that is 0.14 px too high draws all that follows a pixel lower.
 Where most of the difference goes away once strips of the page may move by 1 or 2 px, the pixel reason ends with a hint: the box that
@@ -198,6 +204,14 @@ causes most of it and both heights. Take the live height, best in the one rule t
 fit and most of the difference lies inside pictures that are a part of a pixel higher or lower than on the live page, it says that: a probable cause. The source's own rule for
 the frame follows where the saved styles give it: build it that way. A second one names pictures that ours draws from a file of
 another width than the live page. It stands only where the difference lies mostly in pictures or a spot lies in one, and says which widths the live page loads.
+
+**An icon, a logo or a picture that is wrong in its own box** does not pass, however little of the page it is. The line gives
+the place, the live file, ours with its block, and what differs: the colour, the drawing or the size. It is asked where ours
+has a drawing of its own at that place. Not seen: a small logo in a slightly paler colour on white, an icon a tenth smaller, a
+filled one a third larger and a drawing in the ground of a box (dots, a pattern): compare those yourself when you build the
+block. The words in a search or form field are compared by font and size too: a field does not take the page's font by itself.
+A photo that is the same in other colours does not pass either: some live servers change the colours in the copies they make,
+and a visitor sees that copy, not the original. The line gives the address of the copy the live page loads: take that file.
 
 **A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
 live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it
@@ -208,7 +222,13 @@ chooses the state and not the browser, say so in your report.
 **A card whose picture leads nowhere** while the live one opens the card's page is named as REPAIR and fails nothing. The title's link
 is stretched over the card (`a::after { position: absolute; inset: 0 }`) and a positioned box between the two ends that layer or cuts it:
 position the card, and nothing between it and the link. The line says so too when the link covers less than nine tenths of the picture,
-or only its own words. A picture that is lost only under the pointer is not seen: look at it by hand.
+or only its own words. The other way round, **a press on … does nothing**: something in the card lies over the link, mostly an arrow with a
+`mask` or a positioned picture (one line for a kind of card; the cure is in SKILL.md, "What moves and what reacts"). It fails, for one of the kind was
+pressed on ours and nothing came of it; a script on the card that answers makes it right. The result says how
+many points were asked; a kind of card that was never asked is named: press it by hand, as what is lost only under the pointer.
+
+**A link to a place in its own page that is not there** (`leads nowhere`) fails, also where the live page's link was not used, unless the
+live page's own does the same. Mostly the address lost its page: the line says where the live link leads.
 
 **What follows the reader** (`position: sticky` or `fixed`) is noted on both sides while the page is scrolled for its picture,
 where a standing copy looks right. What stays in the window over 1200 px on the live page and stands on ours fails, with the
@@ -219,8 +239,8 @@ because every capture holds the page's timers. The freeze watches each such plac
 and says what came; the page file names it, with pictures of the designs. Where the live page changes by itself, ours is watched
 too, at every width, and fails until it changes between the same designs. "It stood still" is said only when no other design was
 drawn and no more than 1 % of the picture changed. It proves nothing (on a busy machine a card that changes every few seconds stood
-still): the page file and the check name the place, look at it by hand on the live page. A sentence in the report does not settle it. A design that stays for more than
-30 s is not noticed. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
+still, and a design that stays for more than 30 s is not noticed). The page does not pass before you have read in the live page's script whether the place changes
+by itself, and entered it with `not-seen.mjs`, as for an empty drawing above: it changes by a control only, and the page passes; or it changes by itself, you build that and name the block with `--built`. A place that could not be watched stays open: look at the live page by hand, or tell the owner.
 
 **A place that follows the visitor's clock** is compared at the hour of the frozen picture only. Where the live page keeps several
 designs in one place and our code reads the hour, the check opens ours once at every hour, without a live load, and names as REPAIR
@@ -251,7 +271,10 @@ means what it says, no round is used, and after two such checks you list it in t
 once more`: start `freeze`, it does only that, and check again.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
 own): the check cannot tell what it does. Use each one on ours, and on the live page as far as the rule above lets you, repair ours where it does less, and
-say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them. `BY NAME ONLY`
+say in your report what you saw. `choice(s) NOT TRIED` names choices the check left alone: do the same with them. `action(s) NOT TRIED` are controls no check presses,
+because a press changes something for the site (a vote, a basket), or whose request was stopped: the page does not pass without an answer. Don't press
+them on the live page. Read in its script what each does, build that, and enter it with `not-seen.mjs --built <block>`; without `--built` you say that
+a press shows a visitor nothing there. One call can name several controls and several pages where the same script serves them. `BY NAME ONLY`
 names lists of which only the first entries were opened (a third menu level, a long list of choices): look at the others.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
 by CSS alone, goes on: beside it "does something" can be wrong for a control that does nothing, and no line says so.
@@ -278,7 +301,7 @@ that refuses our address is the owner's: write `dynamics-report.md`'s part "For 
 has to do in your report, and never call that feature done.
 An embedded widget has a link to the service's own page. Show it when the script does not load, and when what the widget
 should show (its list, its map entries: the block names the selector) is not there after 8 s: that covers data that is
-refused and data that never comes, however the widget words it. The check loads the page once more with the data refused
+refused and data that never comes, however the widget words it. Keep watching: take the link away when the widget comes late after all. The check loads the page once more with the data refused
 and lists a missing link as `REPAIR`: ours, repair it. Where the service refuses our address, a missing link fails the
 page's feature (`service-link`): it has to stand in that place and lead to the film, map or form itself, not to the
 service's home page. A service without a public page of it: `page: null` and `noPage: "why"` in `outside`, and it is

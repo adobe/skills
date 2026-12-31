@@ -313,7 +313,7 @@ export function main(argv, env = process.env) {
       return 0;
     }
     const decideCmd = `node ${process.argv[1] && existsSync(process.argv[1]) ? process.argv[1] : 'stardust/scripts/replica/rounds.mjs'} decide ${target} --stage ${stage}`;
-    if (why === 'closed') console.error(`rounds: ${name} ${stage} — round "${label}" refused: closed by the recorded decision ${t.closed.decision} ("${t.closed.reason}") after ${describe(t)} — act on it (source-fidelity-gate.md § Iteration discipline)`);
+    if (why === 'closed') console.error(`rounds: ${name} ${stage} — round "${label}" refused: closed by the recorded decision ${t.closed.decision} ("${t.closed.reason}") after ${describe(t)} — act on it`);
     else console.error(`rounds: ${name} ${stage} — round "${label}" refused: ${describe(t)} spent, the last one a FAIL. Two ways forward: (1) decide — ${decideCmd} --decision accept-residual|re-prototype --reason "<why>"; (2) only when a counted round measured an instrument defect — ${decideCmd} --decision extend --reason "<the evidence file and the defect>" (one more round)`);
     return 6;
   }

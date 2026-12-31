@@ -123,9 +123,9 @@ writeFileSync(join(assets, 'd.mp3'), randomBytes(300)); writeFileSync(join(asset
 const LEDGER = join(proj, 'stardust', 'deploy', 'media-ledger.json');
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const run = (args, { token = TOKEN, extraEnv = {} } = {}) => new Promise((resolve) => {
+const run = (args, { token = TOKEN, extraEnv = {}, short = false } = {}) => new Promise((resolve) => { // short = as it is called: without the line of every file
   const env = { ...process.env, ...extraEnv }; delete env.DA_TOKEN; if (!('ADOBE_IMS_TOKEN_FILE' in extraEnv)) delete env.ADOBE_IMS_TOKEN_FILE; if (token) env.DA_TOKEN = token;
-  const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--admin-url', BASE, '--content-url', `${BASE}/content`, '--hlx-url', `${BASE}/hlx`, '--backoff-ms', '5', ...args], { cwd: proj, env });
+  const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--admin-url', BASE, '--content-url', `${BASE}/content`, '--hlx-url', `${BASE}/hlx`, '--backoff-ms', '5', ...(short ? [] : ['--list']), ...args], { cwd: proj, env });
   let out = ''; let err = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
   p.on('close', (code) => { allOutput.push(out, err); resolve({ code, out, err }); });
@@ -698,6 +698,17 @@ await check('usage errors exit 2: missing --org/--repo/--scope, both or neither 
   await bad(['--scope', 's', '--dir'], /--dir needs a value$/m);
   await bad(['--scope', 's', '--dir', 'assets', '--concurrency', '--retries', '2'], /--concurrency needs a value \(got --retries\)/);
   const help = await run(['--help']); assert.equal(help.code, 0); assert.match(help.out, /Usage: DA_TOKEN=… node da-media-upload\.mjs/);
+});
+await check('what is printed is what needs a reader: no line for an image that went well, every line in the named file, and one line when there was nothing new', async () => {
+  const LIST = 'stardust/.work/deploy/media-upload.txt'; const list = () => readFileSync(join(proj, LIST), 'utf8').trim().split('\n').sort(); const dir = join(proj, 'quiet'); mkdirSync(dir, { recursive: true }); for (let i = 0; i < 12; i += 1) writeFileSync(join(dir, `q${i}.png`), Buffer.concat([FILES.a, randomBytes(8)]));
+  const args = ['--scope', 'quiet', '--dir', 'quiet']; const r = await run(args, { short: true }); assert.equal(r.code, 0, r.out + r.err); assert.equal(r.out.trim().split('\n').length, 1, r.out); assert.match(r.out, /12 file\(s\) — 12 uploaded, 0 skipped/); assert.ok(r.out.includes(LIST)); assert.ok(r.out.includes(`authored as ${BASE}/content/${ORG}/${REPO}/media/quiet/<file>`), r.out);
+  assert.equal(list().length, 12); assert.match(list()[0], /^OK quiet\/q0\.png -> \S+\/media\/quiet\/q0\.png$/);
+  const again = await run(args, { short: true }); assert.equal(again.code, 0); assert.match(again.out, /^da-media-upload: nothing new, all 12 file\(s\) are uploaded already · ledger \S+ · every file: \S+media-upload\.txt\n$/); assert.ok(list().every((l) => /^SKIP \S+ already uploaded/.test(l)) && list().length === 12);
+  writeFileSync(join(dir, 'sound.mp3'), randomBytes(300)); writeFileSync(join(dir, 'page.png'), '<!doctype html><title>Busy</title>'); writeFileSync(join(dir, 'new.png'), Buffer.concat([FILES.a, randomBytes(9)]));
+  const mixed = await run(args, { short: true }); assert.equal(mixed.code, 1, 'the exit code is what it was'); assert.deepEqual(mixed.out.trim().split('\n').map((l) => l.split(' ').slice(0, 2).join(' ')).sort(), ['FAIL quiet/page.png', 'SKIP quiet/sound.mp3', 'da-media-upload: 15']); assert.equal(list().length, 15);
+});
+await check('a list that cannot be written: every line is printed, none is lost', async () => {
+  rmSync(join(proj, 'stardust', '.work'), { recursive: true, force: true }); writeFileSync(join(proj, 'stardust', '.work'), 'a file'); const r = await run(['--scope', 'quiet', '--dir', 'quiet'], { short: true }); rmSync(join(proj, 'stardust', '.work')); assert.equal(r.out.match(/^SKIP quiet\/q\d+\.png already uploaded/gm).length, 12); assert.doesNotMatch(r.out, /every file/);
 });
 await check('the token value never appears in any stdout or stderr', () => {
   assert.ok(allOutput.length > 10);

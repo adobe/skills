@@ -39,8 +39,14 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - **Which blocks.** Before the first block of a page, write its rows in `stardust/blocks.md`, the home page's first: a table with one row per pattern (Pattern; Kind:
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
   what updates it on the source, and what does here. Read `stardust/dynamics/services.md` for these rows (`freeze` writes
-  it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason. Look in this order: plain content, a block of this project, the
-  Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
+  it): each service there is a feature, or stands in `parity.json`'s `leftOut` with its reason.
+  A component visitors use that the live page loads as a file of its own from a host that stays (another company's, or a
+  service the owner runs beside the site) loads here from the same address, the same way, in a small block. Its row holds
+  the link shown when the service does not answer; its `outside` says `embedded`. Build it anew only when the file is part
+  of the old site's own code, when the owner asks, or when it fails on the preview host: open it there before you write
+  that it cannot run.
+  Look in this order: plain content, a block of this project, the Block Collection, a new block. A new variant needs its
+  reason. When the plan changes, change the file.
   `blocks-check.mjs` compares the build with it: the check that judges a page of every type runs it, and `close-run.mjs`.
 - **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
   one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source or, without
@@ -49,13 +55,17 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `replica/crop-compare.mjs stardust/replica/gates/all-<width>/<slug>/baseline.png <file> --box <x,y,w,h> --threshold 1`.
   Above 1 % it is another state or place: take it again. What stays above goes in the report, with the reason. A drawing
   that answers a press or the pointer is code of your own. Never the source's markup: `blocks-check.mjs` finds it.
+  A logo that stands in several places is often several files: take the one the page file names at that place, not the
+  one you already have.
 
 ## Platform facts
 
 - **Code** is the repository: `blocks/<name>/<name>.{js,css}`, `styles/`, `fonts/`, `scripts/`, `head.html`. No build
   step. Pushing a branch puts it on `https://<branch>--<repo>--<org>.aem.page` within a minute. Never edit
-  `scripts/aem.js`. A fallback `@font-face` lists a Linux font beside the usual one (`local('Arial'), local('Liberation
-  Sans')`): the browser that checks the page has no Arial, and a face it cannot load fails the page. Register the
+  `scripts/aem.js`. The substitutes that stand until the fonts are there (`<font>-fallback`) come from
+  `replica/font-fallback.mjs --write styles/styles.css`, as soon as the fonts stand in `styles/fonts.css`: it measures them
+  from the files, one per weight, so that nothing moves when the real font arrives. Never guess the numbers. It lists a
+  Linux font beside the usual one: the browser that checks the page has no Arial, and a face it cannot load fails the page. Register the
   source's fonts under the source's own names, letter for letter: what another company draws into the page (reviews, a
   shop) asks for them by name, and gets a wider or narrower fallback where the name is yours.
 - **Content** is one document per page in DA, kept locally as `content/<path>.html`: a `<body>` with an empty
@@ -76,12 +86,27 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
   it again. Where the source lists copies of an image (`srcset`), take its largest resized copy, not the original upload,
-  though the list can name that too: its colours can be others than visitors see. The platform serves an image 2000 px
-  wide, or 750 below a 600 px viewport: never ask for less. Where the source shows its own file (`nat` in
-  `live-snapshot.json`) at a third of its width or smaller, and at 100 px or wider, 750 looks softer than the source: ask
-  for 2000 at every width, `createOptimizedPicture(src, alt, false, [{ width:
-  '2000' }])` from `aem.js` (it loads lazily). Not for the first large picture of a page. The check lists the ones that
-  came smaller as `REPAIR`: no page fails by it, repair them all the same.
+  though the list can name that too: its colours can be others than visitors see. By itself the platform
+  gives a page a copy of 2000 px, or 750 below a 600 px window. Ask for the width of the file the live page loads in each
+  window (`own` or `file` in the page file; `nat` in `live-snapshot.json`), and no more than 2000, or 1200 below 600 px. From
+  a wider file every edge in the photo differs and the page is several times as heavy; from a narrower one the photo is soft.
+  In the block's code, the widest window first, switching where the source does; the second line keeps it sharp on fine screens:
+  ```js
+  const picture = createOptimizedPicture(src, alt, false, [{ media: '(min-width: 1200px)', width: '316' }, { media: '(min-width: 600px)', width: '729' }, { width: '505' }]); // from aem.js, loads lazily
+  picture.querySelectorAll('source').forEach((s) => { s.srcset += ` 1x, ${s.srcset.replace(/width=(\d+)/, (_, w) => `width=${Math.min(s.media ? 2000 : 1200, 2 * w)}`)} 2x`; });
+  ```
+  Where the live file is cut to another shape than ours, more is needed for the same sharpness: 576x576 there and ours 16:9
+  is 1024. The first large picture of a page too, but in `decorateMain`, before the page shows: changed later it is loaded
+  twice. The check lists photos that came narrower, or from a file twice as wide or more, as `REPAIR`: no page fails by it,
+  repair them all the same.
+- The first step of a page marks only the first `img` of the first section as urgent. Where that section is a bar, breadcrumbs
+  or a text, the large picture below it stays lazy and stands in line behind scripts and other pictures, for seconds on a slow
+  line. Mark it at the end of `decorateMain`, and leave `loadEager` as it is: `const first = main.isConnected &&
+  main.querySelector('.section:nth-child(-n+3) picture img'); if (first) window.addEventListener('load', () => { first.loading
+  = 'eager'; first.fetchPriority = 'high'; });` (`isConnected`: not in the menu's and the footer's document; `load`: marked
+  before it, a large picture and all that comes meanwhile hold that event back, and tags wait for it). Where a small picture
+  comes first, choose the large one by its block. Where a block gives it another address (`createOptimizedPicture`, a
+  `srcset`), mark it there, after that: else it is loaded twice.
 - The social picture is the `Image` row of the page's metadata. The original names one (`og.image` in the captured page):
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
@@ -114,7 +139,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build, for a cause the check does not name. Takes minutes: use `run-bg.mjs` |
 | Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
 | Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
-| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360, the live one only within the rule for pressing there (`reference/check-once.md`: only what opens or shows something). What starts once a share of its box is in view has to reach that share at every width, also where the box is taller than the window or runs out of it: take a small share, or a line inside the box. What lies over a link that is stretched over its card, or comes to lie over it only on hover (`transform`, `opacity` and `filter` lift it), takes `pointer-events: none`: else it takes the press. Nothing between such a link and its card is positioned, else the link covers only that box. In an opened menu each button has the width and the place of the live one, not only its words |
+| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360, the live one only within the rule for pressing there (`reference/check-once.md`: only what opens or shows something). What starts once a share of its box is in view has to reach that share at every width, also where the box is taller than the window or runs out of it: take a small share, or a line inside the box. A link that is stretched over its card lies above everything in it: its layer has `z-index: 1`, the card `isolation: isolate`, and only what has a use of its own in there stands higher. Else a masked arrow or a positioned picture takes the press, or what `transform`, `opacity` or `filter` lift on hover; what must stay above lets the press through (`pointer-events: none`). Nothing between such a link and its card is positioned, else the link covers only that box. In an opened menu each button has the width and the place of the live one, not only its words |
 | Lint and publish documents | `deploy/davids-model-lint.mjs content/`; `rollout/delivery-lint.mjs content/` (each once for all pages, a repeated fault is one line); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan, find markup copied from the source | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
@@ -126,24 +151,26 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
 the page list exists; build the home page alone first: shared styles, header, footer and its blocks, publish that one document
-with `nav` and `footer`, check it, and repair it first when it fails. Where it lists other pages (the latest news), publish those
+with `nav` and `footer`, check it, and stay with it until it passes: when its check ends, put other work down as it is, repair what
+the check names on the home page, publish, and check it alone again. Only while that check runs (from its second on) build the page
+type its first line names: its own blocks and documents, no shared code. Where it lists other pages (the latest news), publish those
 it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
-then; write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
+then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`../dynamics/reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.
+A page with a service that refuses this address (a map, reviews; the check names it) is built and checked once like any other. Enter the refusal for
+the owner, let the pages that can pass go first, then repair its other faults and check it again. The home page keeps its place.
 Let a running check end: collect what it names, repair it all, publish once. Stop one only when few of its pages are done
 and the repair changes what it judges on every page (the header, a shared style); the pages it was on are judged again.
 On a site with several designs build the home page's first and nothing of the others.
 As soon as the first page of every type is published, write the feature list. From then on every page check uses the features
 that were never used or failed, and ends with a line for each that does not work: repair that beside the pages, not when they are done.
 Use all of them after the last change. What a `REPAIR` line asks of a shared block comes before the check of all pages, not after it.
-Helpers (agents that build beside you): start them when a check says so (`NOW: … Start 3 helpers`), all in the next step, while you repair the home
-page. The check has written the task of each: give it as it is, with what it must know of this site besides. It says so only where large designs that have
-little in common are still to build, and again until each helper has written its file; elsewhere build alone, a helper only costs its start there. The home page is yours: build it,
-check it, repair it and check it alone again until it passes, each time as soon as its repairs are published, before you go on with another type. From its second check on, build the page type its first line names while it
-runs: its own blocks and documents only, shared code when the check has ended, and what it names on the home page first. Each builds and publishes its pages, commits, writes one line per page
-on what it left open and why into its file (`stardust/replica/helpers/<type>.md`), and ends there. You run the checks, one at a time, for all
+Helpers (agents that build beside you) are fine where many page types have little in common. The home page is yours. Each helper gets another type, when its design
+stands and the page file of its first page is there (`page-file.mjs`, right after that page's freeze), and the others as they come. Give it these files, a long one to
+be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
+pages, commits, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
 that is published by then, and commit their records. While nothing runs but helpers, wait with
 `run-bg.mjs wait --commit`, one per step: it returns when one of them has committed. Pages that fail go to a new helper, with the check's lines, each
 `failing.jpg`, the page files and the first helper's lines; it asks `page-file.mjs off` for the cause before it changes code, with all its pages in one call.
@@ -165,10 +192,10 @@ the part you need.
   n, "verdict": "…" } } }`, updated as each type finishes. Commit after each; a new session continues from there.
 - `stardust/replica/report.md` at the end. First the pages that do not pass, with width, numbers and cause, or "none";
   then what was delivered, the check's table, its lines `Height, fails nothing` (summary.md), what `recheck` masked or
-  replaced, every feature not rebuilt with its reason, each form whose service was not tried (`form-flow` says so), and
-  what the owner has to do. The line `for the
-  owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
-  feature list`, analytics and advertising included, and each line `for the report`.
+  replaced, every feature not rebuilt with its reason, for each rebuilt search, filter
+  and list what it covers and how many of the live site's entries that is, as far as you know, each form whose service was
+  not tried (`form-flow` says so), and what the owner has to do. The line `for the owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
+  feature list`, analytics and advertising included, and each line `for the report`. A line on tags comes first of the owner's when they are switched off.
 
 **While the last check of all pages runs, do everything else.** Before you start it: every repair, also of what the check
 only lists and fails nothing by, the lists of pages, and the `redirects` sheet, written and published: a document or a line
@@ -184,8 +211,8 @@ answers with one word.
   the report and stop without those two lines: say that the site is not ready, and why. Where it prints a `blocked` line
   too, nothing is left for you: do as with the next answers.
 - `owner_needed`, `check_cannot_see`, `look_once` (an outside player takes the machine for a robot, on the live site too:
-  a person presses play once, more tries are of no use): nothing is left for you to do. Its lines come first in the
-  report, the site is not ready, no page and no feature passes by it. Add the `blocked` line it prints to
+  a person presses play once, more tries are of no use; or something no check sees, built and entered with `not-seen.mjs --built`: a person looks once): nothing is left for you to do. Its lines come first in the
+  report, the site is not ready, and no feature passes by it. Add the `blocked` line it prints to
   `stardust/status.jsonl`, word for word, and stop. A session that finds this line last runs `close-run.mjs` once and
   nothing else: same answer, same line, end.
 - `rounds_used`: pages fail and every check they get is used. The same end as above, but the fault is ours: the report

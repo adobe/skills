@@ -105,7 +105,7 @@
  * Requires playwright importable from the script's location and the master
  * skill's browser.mjs in one of two layouts — the plugin tree
  * (../../stardust/scripts/browser.mjs) or the project copy
- * (../stardust/browser.mjs; replica SKILL.md § Setup copies both scripts
+ * (../stardust/browser.mjs; replica SKILL.md § Tools copies both scripts
  * dirs into the project and you run the copy). The delta and table functions
  * are exported and pure — the contract test runs them without a browser.
  */
@@ -138,7 +138,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.code
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 async function loadLiveSession() {
-  if (!BROWSER) throw new UsageError('browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  if (!BROWSER) throw new UsageError('browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   return import(BROWSER.href);
 }
 

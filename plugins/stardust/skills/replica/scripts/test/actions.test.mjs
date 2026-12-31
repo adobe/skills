@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
+import { beingDrawn, openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, changes, useActions } from '../actions-use.mjs';
 import { timerHoldScript } from '../stitch-shot.mjs';
@@ -150,7 +150,7 @@ let failed = 0; const check = async (what, fn) => { try { await fn(); console.lo
 const place = (href) => new URL(href, base).pathname;
 let browser; try { browser = await openBrowser({ mode: 'chrome' }); } catch (e) { console.log(`skip  actions (no browser: ${e.message.split('\n')[0]})`); process.exit(0); }
 const use = async (page, width, fault = '', options = {}) => {
-  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: `${watchScript(false)}${timerHoldScript(2000)}` }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); const r = await useActions(p, { width, ...options }); await c.close(); return r;
+  const c = await newContext(browser, { viewport: { width, height: 900 } }); await c.addInitScript({ content: `${watchScript(false)}${timerHoldScript(2000)}` }); const p = await c.newPage(); await p.goto(`${base}/${page}?f=${fault}`); await beingDrawn(p); const r = await useActions(p, { width, ...options }); await c.close(); return r;
 };
 const all = (jobs) => { const q = jobs.map((j, i) => [j, i]); const out = []; return Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const [j, i] = q.shift(); out[i] = await j(); } })).then(() => out); }; // pages of one browser
 
@@ -269,7 +269,9 @@ await check('a player the button makes counts as playing, also when its file tak
   assert.deepEqual(player.controls.find((x) => x.text === 'Play video').did.media, ['plays']); assert.equal(say(player, made), ''); assert.equal(say(made, player), ''); assert.equal(say(made, made), '');
   for (const r of [still, broken]) assert.equal(say(player, r), 'action "Play video" plays nothing: the film plays on the live page'); assert.match(say(player, dead), /^action "Play video" does nothing[^\n]*$/);
 });
-const slow = await all([['turner'], ['brief'], ['brief', 'own'], ['brief', 'silent']].map(([p, f]) => () => use(p, 1440, f)));
+// a message whose time is over in the half second after Escape is recorded as closed by it, and one that goes a moment later as gone by itself: by chance, so such a record is taken again
+const brief = async (f) => { let r; for (let i = 0; i < 4; i += 1) { r = await use('brief', 1440, f); if (!r.controls.some((x) => ['Save', 'Copy'].includes(x.text) && x.atOnce)) break; } return r; }; // eslint-disable-line no-await-in-loop
+const slow = await all([() => use('turner', 1440), () => brief(), () => brief('own'), () => brief('silent')]);
 await check('a search that covers the page and closes by its own Cancel only: used, closed again, and what lies behind it is used too; one that stays open is named, and what it covers is not judged', async () => {
   const [fine, stuck, open] = await all([() => use('search', 360), () => use('search', 360, 'stuck'), () => use('search', 360, 'open')]); const at = (r, name) => r.controls.find((x) => nameOf(x) === name);
   const S = at(fine, 'Open search'); assert.equal(S.closed, true); assert.deepEqual(S.inside.map((x) => [x.kind, nameOf(x)]).filter(([k]) => k === 'button'), [['button', 'Cancel']]); assert.ok(S.inside.some((x) => x.kind === 'field')); assert.deepEqual([S, at(fine, 'More')].map((o) => o.inside.filter((x) => x.kind === 'send').map(nameOf)), [['Search'], []], 'a send button without a picture'); assert.ok(!at(fine, 'Next').did.none && !at(fine, 'More').did.none);
@@ -321,6 +323,12 @@ await check('two links whose names differ in capitals only: each with the very s
   assert.deepEqual(got(live()), [[0, 0], [1, 1]]); assert.deepEqual(says(live()), []); assert.deepEqual(got([...live()].reverse()), [[0, 1], [1, 0]]);
   assert.deepEqual(got([link('YOUR RIGHTS', 9000, 'part-9', null, used), link('your rights', 400, 'part-9s', 'Part 9. Your rights')]), [[0, 1], [1, 0]], 'no name is the same: by where they lead');
   assert.deepEqual(says([link('Your rights', 400, 'part-9', null), live()[1]]), ['Your rights leads nowhere']);
+});
+await check('a link of ours to a place that is not on its page is a fault, also without one like it on the live page; not where its own does the same, where our script answers it, or where nobody pressed it', () => {
+  const dead = (more = {}) => c('Bed', { to: 'rooms', there: null, did: did({ goes: '/a#rooms' }), ...more }); const says = (L, b, links = []) => compareActions(rec(L, { links }), rec([b]), { place }).problems.filter((p) => p.what === 'leads nowhere').map(sayAction);
+  assert.deepEqual(says([], dead()), ['action "Bed" leads nowhere: there is no #rooms on the page']); assert.deepEqual(says([], dead(), [{ t: '', href: 'https://a.example/hotel#rooms' }]), ['action "Bed" leads nowhere: there is no #rooms on the page, on the live page a link leads to https://a.example/hotel#rooms']);
+  assert.deepEqual(says([], dead({ did: undefined, unused: UNUSED.link })).length, 1); assert.deepEqual(says([dead()], dead()), []); assert.deepEqual(says([dead({ text: 'Other', says: 'Other' })], dead()), []);
+  for (const more of [{ there: 'Rooms' }, { did: did({ goes: '/a#rooms', gone: [row('Bed')] }) }, { did: did({ goes: '/hotel' }) }, { did: undefined, unused: UNUSED.time }, { did: undefined, foreign: true, unused: UNUSED.foreign }]) assert.deepEqual(says([], dead(more)), []);
 });
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {
