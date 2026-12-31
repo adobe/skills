@@ -1192,7 +1192,7 @@ const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug)
 /** The live page's cut texts, or null when its list was full: what is not in it is then no difference. */
 const cutsOf = (clip) => { const l = (clip || {}).findings || []; return l.length >= (clip && clip.max ? clip.max : 400) ? null : l; };
 /** The pictures of cards that lead nowhere on ours and somewhere on the live page (card-links.mjs). A broken record says nothing. */
-const deadCards = (live, read) => { try { const own = [live.url, read.url].map((u) => new URL(u).host); const key = (h, base) => linkKey(h, base, own); return (read.short || []).length ? deadPictures(read.short, live.side(), { live: (h) => { const k = key(h, live.url); return (live.moved && live.moved.get(k)) || k; }, ours: (h) => key(h, read.url) }) : []; } catch { return []; } };
+const deadCards = (live, read) => { try { const own = [live.url, read.url].map((u) => new URL(u).host); const key = (h, base) => linkKey(h, base, own); return (read.short || []).length ? deadPictures(read.short, live.side(), { live: (h) => { const k = key(h, live.url); return (live.moved && live.moved.get(k)) || k; }, ours: (h) => key(h, read.url), hands: live.hands }) : []; } catch { return []; } };
 let movedNow = null;
 /** signsDropped of this project; the pages of the run count with a document under content/ only. And the files that came along (site-files.mjs): a link of the live page to one is the same as ours to where it is now. */
 function movedOf(o, base) {
@@ -1205,7 +1205,7 @@ export function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, moved: movedOf(o, s.url), smoothing: s.smoothing, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, moves: base.moves, empty: base.empty, height: base.height, tree: () => s.dom, fields: (l) => fieldProblems(s, l), side: () => readSide(s).els, exact: () => (s.elements ? exactOf(inv.items.filter((i) => i.state === 'visible' && i.n >= 0), s.elements) : []) };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, moved: movedOf(o, s.url), smoothing: s.smoothing, hands: s.hands, pictures: livePictures(s), marks: liveMarks(s), width: s.width, items: whole(pictured(inv.items, s.dom), s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, follows: base.follows, moves: base.moves, empty: base.empty, height: base.height, tree: () => s.dom, fields: (l) => fieldProblems(s, l), side: () => readSide(s).els, exact: () => (s.elements ? exactOf(inv.items.filter((i) => i.state === 'visible' && i.n >= 0), s.elements) : []) };
   }
   return null;
 }

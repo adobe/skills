@@ -84,11 +84,15 @@ export function overLink() {
   }
   window.scrollTo({ left: at[0], top: at[1], behavior: 'instant' }); return out;
 }
-/** Of those the ones where a link to the same address holds that picture on the live page: as large, as far to the right. els = readSide(snapshot).els; same = (address on live) → key, ours = (address on ours) → key. Pure. */
-export function deadPictures(short, els, { live, ours }) {
+/**
+ * Of those the ones where a link to the same address holds that picture on the live page: as large, as far to the right. els = readSide(snapshot).els; same = (address on live) → key, ours = (address on ours) → key.
+ * hands = the live pictures a script opens (live-snapshot-capture handsInPage): they count for a card of ours with one such picture, for alike cards are equally large. Pure.
+ */
+export function deadPictures(short, els, { live, ours, hands = [] }) {
   if (!(short || []).length) return []; const to = new Map(); const near = (p, q) => Math.abs(p[0] - q[0]) <= 8 && [1, 2].every((i) => Math.abs(p[i] - q[i]) <= Math.max(4, q[i] * 0.1));
   for (const e of els) if (e && e.on && e.tag === 'a' && e.attrs.href) for (let i = e.i + 1; i <= e.end; i += 1) { const x = els[i]; if (x && x.on && /^(img|video|svg|canvas)$/.test(x.tag) && x.box[2] >= 40 && x.box[3] >= 40) { const k = live(e.attrs.href); to.set(k, [...(to.get(k) || []), [x.box[0], x.box[2], x.box[3]]]); } }
-  return short.flatMap(({ dead, ...s }) => { const l = dead.filter((p) => (to.get(ours(s.href)) || []).some((q) => near(p, q))); return l.length ? [{ ...s, part: Math.min(...l.map((p) => p[3])) }] : []; });
+  const hand = new Map(); for (const { href, box } of hands) hand.set(live(href), [...(hand.get(live(href)) || []), box]);
+  return short.flatMap(({ dead, ...s }) => { const k = ours(s.href); const l = dead.filter((p) => [...(to.get(k) || []), ...(dead.length === 1 ? hand.get(k) || [] : [])].some((q) => near(p, q))); return l.length ? [{ ...s, part: Math.min(...l.map((p) => p[3])) }] : []; });
 }
 /** The lines of a page, one for each layer and the box that ends it, with the widths. Pure. */
 export function cardRepairs(widths = {}) {

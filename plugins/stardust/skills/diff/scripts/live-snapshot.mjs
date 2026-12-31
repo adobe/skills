@@ -25,6 +25,8 @@
  *              8 clipped past 50 %, 16 boxed)
  *   nodes      { <row>: { role, own, vt, ia, aria, alt, fs, lh, fw, ff, color, bg, tt, ta, position, of, nat, boxed } }
  *              for every rendered text, heading, link, button, image, input or boxed element
+ *   hands      [{ href, box: [x, w, h] }] pictures in no link over which the page shows the hand, in a card with one address (absent: none, or a
+ *              snapshot from before)
  *   landmarks  [{ n, banner }] header / footer landmarks (content-presence's chrome rule)
  *   probes     each probe's own live-side measurement of that load, by the settings that shape it:
  *              contentDiff [{ key { profile, main, chrome }, roots }], visualDiff [{ key { main }, metrics }],

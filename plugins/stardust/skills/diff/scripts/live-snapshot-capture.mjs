@@ -116,6 +116,20 @@ export function smoothingInPage() {
 }
 
 /**
+ * Runs IN THE PAGE: the pictures over which the page shows the hand though they are in no link: a script opens the card around them, the largest box with the hand.
+ * Only cards that hold one address → [{ href, box: [x, w, h] }].
+ */
+export function handsInPage() {
+  const hand = (e) => getComputedStyle(e).cursor === 'pointer'; const out = [];
+  for (const e of document.querySelectorAll('img,video,svg')) {
+    const b = e.getBoundingClientRect(); if (b.width < 40 || b.height < 40 || e.parentElement.closest('svg') || e.closest('a[href],button,summary,label,[role=button]') || !hand(e) || !e.checkVisibility({ visibilityProperty: true })) continue;
+    let card = e; while (card.parentElement && card.parentElement !== document.body && hand(card.parentElement)) card = card.parentElement;
+    const to = new Set([...card.querySelectorAll('a[href]')].map((a) => a.href)); if (to.size === 1) out.push({ href: [...to][0], box: [b.left + window.scrollX, b.width, b.height].map(Math.round) });
+  }
+  return out;
+}
+
+/**
  * The snapshot of `page` (loaded and settled by the caller). spec = live-snapshot.mjs's spec ({ contentDiff,
  * visualDiff, chromeParity }); flags = the capture settings to stamp; html / status = the navigation's response body (read
  * right after the navigation: it becomes sourceHash, what `drift` compares) and status. `measureChrome(page, regions)` is chrome-parity's live-side measurement (passed in: it lives in
@@ -131,7 +145,7 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
   await page.setViewportSize({ width, height: 900 });
   await settleTop(page); alive();
   const t = await page.evaluate(inPage(snapshotTableInPage, {})); alive();
-  const smoothing = await page.evaluate(smoothingInPage).catch(() => null);
+  const smoothing = await page.evaluate(smoothingInPage).catch(() => null); const hands = await page.evaluate(handsInPage).catch(() => []);
   const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }, morePrelude(null))); alive();
   const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude(null))); alive();
   const contentPresence = { key: { minCut: 2, countWords: null, moreWords: null }, mainN: t.mainN, inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings, max: MAX_FINDINGS }, textBoxes: clip.textBoxes };
@@ -169,7 +183,7 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
     status, tier, compat: t.compat,
     flags: { consent: flags.consent ?? null, dismiss: flags.dismiss ?? null, noDismiss: flags.noDismiss === true, locale: flags.locale ?? null, holdTimers: flags.holdTimers ?? null, main: [...new Set(want.contentDiff.map((e) => e.main).concat(want.visualDiff.map((e) => e.main)))] },
     contentHash: sha256(t.text), sourceHash: sourceHashOf(html),
-    page: { pageW: t.pageW, docH: t.docH }, ...(smoothing ? { smoothing } : {}),
+    page: { pageW: t.pageW, docH: t.docH }, ...(smoothing ? { smoothing } : {}), ...(hands.length ? { hands } : {}),
     spec: want,
     landmarks: t.landmarks,
     elements: { cols: COLS, rows: t.rows }, nodes: t.nodes,
