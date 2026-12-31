@@ -105,14 +105,26 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   is 1024. The first large picture of a page too, but in `decorateMain`, before the page shows: changed later it is loaded
   twice. The check lists photos that came narrower, or from a file twice as wide or more, as `REPAIR`: no page fails by it,
   repair them all the same.
-- The first step of a page marks only the first `img` of the first section as urgent. Where that section is a bar, breadcrumbs
-  or a text, the large picture below it stays lazy and stands in line behind scripts and other pictures, for seconds on a slow
-  line. Mark it at the end of `decorateMain`, and leave `loadEager` as it is: `const first = main.isConnected &&
-  main.querySelector('.section:nth-child(-n+3) picture img'); if (first) window.addEventListener('load', () => { first.loading
-  = 'eager'; first.fetchPriority = 'high'; });` (`isConnected`: not in the menu's and the footer's document; `load`: marked
-  before it, a large picture and all that comes meanwhile hold that event back, and tags wait for it). Where a small picture
-  comes first, choose the large one by its block. Where a block gives it another address (`createOptimizedPicture`, a
-  `srcset`), mark it there, after that: else it is loaded twice.
+- What a visitor sees first is the words and the large picture at the top, and only what they need comes before them. The
+  first step of a page shows the first section alone and waits for its first `img`. Where that section is a bar, breadcrumbs
+  or a text, go on in `loadEager` up to the one with the picture, in place of its `loadSection` line: its words show at
+  once, the menu starts beside it, and on a wide screen what comes further down waits for the picture:
+  ```js
+  const sections = [...main.querySelectorAll('.section')];
+  const top = Math.max(0, sections.slice(0, 3).findIndex((s) => s.querySelector('picture img')));
+  for (let i = 0; i <= top; i += 1) {
+    await loadSection(sections[i], top ? undefined : waitForFirstImage);
+    if (!i && top) loadHeader(doc.querySelector('body > header'));
+  }
+  if (top && window.innerWidth >= 900) await waitForFirstImage(sections[top]);
+  ```
+  and in `loadLazy`: `if (!doc.querySelector('body > header .header')) loadHeader(doc.querySelector('body > header'));`.
+  Where a small picture comes first, look for the large one by its block. `scripts.js` imports `aem.js` and nothing else:
+  each other file is a round trip more before anything shows, on every page. A film behind or beside that picture gets its
+  address when the picture is there (`load` or `error`). Its still is the picture itself, left in the page under the film: a
+  `poster` made from `currentSrc` loads a second copy. Where a block gives the picture another address
+  (`createOptimizedPicture`, a `srcset`), do it before the page shows, else it is loaded twice. The check names each of
+  these as `REPAIR — first picture`.
 - The social picture is the `Image` row of the page's metadata. The original names one (`og.image` in the captured page):
   the row holds that picture. It names none: the row is there with an empty cell. Without the row the platform names the
   first picture of the page, or `/default-meta-image.png`, a file the repository does not have. `record-delivery.mjs`
