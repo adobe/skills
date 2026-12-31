@@ -1631,6 +1631,12 @@ async function main(turns = null) { // turns = what the first load of a live pag
       if (opts.lessMotion && !inRows(opts.lessMotion, chunkTarget(y, totalH, opts.vh), opts.vh)) { y += opts.vh; continue; }
       await page.evaluate((ty) => window.scrollTo(0, ty), chunkTarget(y, totalH, opts.vh));
       if (net) await frames(page); if (net) await pause(450, { quiet: 80 }); else await loadedStep(page, requests, { min: 150, max: 450 });
+      // some pages move the reader on by a pixel when their bar takes hold (a filter bar at `top: -1px`): the rows before were in no window. The bar
+      // holds now, so the same place is asked for again, the last time by as much less as it was moved
+      for (let n = 0; chunks.length && n < 3; n += 1) {
+        const over = (await page.evaluate(() => window.scrollY)) - y; if (over < 1) break;
+        await page.evaluate((ty) => window.scrollTo(0, ty), n < 2 ? y : y - over); await frames(page); await pause(150, { quiet: 50 });
+      }
       // wait for in-viewport images to complete (max 3s per chunk)
       await page.evaluate(async () => {
         const t0 = Date.now();
@@ -1678,6 +1684,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       if (scrollStalled(prevActualY, actualY, target)) {
         throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead (source-fidelity-gate.md § Hardening rule 13).`);
       }
+      if (chunks.length && actualY - y >= 1) console.error(`stitch-shot WARNING: ${Math.round(actualY - y)} row(s) from y ${y} are in no window: the page moves on by itself when it is scrolled there. They are empty in the picture, and a comparison finds a line there that the page does not have.`);
       prevActualY = actualY;
       const buf = await page.screenshot(opts.still && freeze === 'applied' ? { caret: 'initial' } : {}); // the freeze hides the text cursor: Playwright, hiding it again, would write to every field, and the page would not be still
       chunks.push({ y: actualY, buf }); alive();
