@@ -38,8 +38,9 @@ try {
   await t.check('a link on the lower edge of the window is asked as any other, one far down too, and the page stands where it stood', async () => {
     const l = await ask('<body style="margin:0"><main style="height:890px"></main><footer style="height:3000px"><a href="/a" style="display:block;height:19.4px;width:90px">Edge</a><a href="/b" style="position:absolute;top:3000px">Far</a></footer>'); assert.deepEqual(l.map((x) => [x.text, x.at.every(Boolean)]), [['Edge', true], ['Far', true]]); assert.equal(await p.evaluate(() => window.scrollY), 0);
   });
-  await t.check('under a cookie question the menu is asked all the same; not asked: a closed menu, a link of the content', async () => {
+  await t.check('under a cookie question or a note the menu is asked all the same, not under a layer that nobody sees; not asked: a closed menu, a link of the content', async () => {
     const l = await ask('<header><nav><a href="/a">Open</a><div style="height:0;overflow:hidden"><a href="/b">Shut</a></div></nav></header><main><nav><a href="/c">Crumb</a></nav></main><div style="position:fixed;inset:0"><p>We use cookies</p></div>'); assert.deepEqual(l.map((x) => [x.text, x.at.every(Boolean)]), [['Open', true]]);
+    const under = (style, words) => ask(`<header><nav><a href="/a">Open</a></nav></header><div style="position:fixed;top:0;left:0;width:200px;height:60px;${style}">${words}</div>`); for (const [style, words, at] of [['', 'You are in another country', true], ['opacity:0', 'You are in another country', false], ['', '', false]]) assert.equal((await under(style, words))[0].at[0], at, style + words);
   });
 } finally { await browser.close(); }
 t.end();
