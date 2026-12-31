@@ -49,7 +49,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handNow } from './by-hand.mjs';
 import { forClose } from './not-seen.mjs';
@@ -220,7 +220,9 @@ export async function closeRun(argv, tools = TOOLS) {
   const arg = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : null; };
   if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\n\/\*\*[\s\S]*?\*\//)[0].replace(/^\n\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim()); return 0; }
   const live = (arg('live') || '').replace(/\/$/, ''); if (!arg('source') || !live) { console.error('usage: close-run.mjs --source <url> --live <https://branch--repo--org.aem.live>'); return 1; }
-  const state = readJson(join(GATES, 'check/summary.json'))?.state; if (state) { console.error(`close-run: no answer. ${state}. Wait for the check, or start it again: it does the rest. Then this command again`); return 1; }
+  const state = readJson(join(GATES, 'check/summary.json'))?.state; const { command, judgedNow, leftOf, released, releasedLine, startOf } = await import('./stopped.mjs'); const host = (arg('preview') || live.replace(/\.aem\.live$/, '.aem.page')).replace(/\/$/, ''); const again = (more = []) => command(relative(process.cwd(), HERE), 'again', ['check', '--eds-host', host, ...more]);
+  const ran = Number((/\(process (\d+)\)/.exec(state || '') || [])[1]); if (ran && startOf(ran) === '') { console.error(`close-run: no answer. The last check was stopped before its end, its process is gone. Start it again, it does the rest: ${again()}. Then this command again`); return 1; }
+  if (state) { console.error(`close-run: no answer. ${state}. Wait for the check, or start it again: it does the rest. Then this command again`); return 1; }
   const preview = (arg('preview') || live.replace(/\.aem\.live$/, '.aem.page')).replace(/\/$/, ''); const open = []; const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', maxBuffer: 64e6 });
   const d = run(tools.delivery, argv); if (![0, 2].includes(d.status)) throw new Error((d.stderr || d.stdout).trim().split('\n').pop()); const delivery = readJson('stardust/rollout/left.json');
   const checked = readJson(join(GATES, 'check/summary.json'), { rows: [] }); open.push(...delivery.left.filter((l) => !l.startsWith('failed: ')));
@@ -238,10 +240,11 @@ export async function closeRun(argv, tools = TOOLS) {
   const { pages: listed } = readJson('stardust/state.json', {}); const served = (url) => documentUrl(arg('content') || 'content', sourcePathOf(url) || ''); let moved = pagesMoved(listed, served); if (moved.rows.length) moved = pagesMoved(listed, served, await redirected(live));
   if (moved.rows.length) open.push(`${moved.rows.length} page(s) have another address here and no redirect from the old one on ${live}: other sites link to it. Put the rows into stardust/redirects.tsv and publish them in the sheet /redirects: ${moved.rows.slice(0, 5).map((x) => x.join(' → ')).join('; ')}${moved.rows.length > 5 ? `; and ${moved.rows.length - 5} more of these pages` : ''}`);
   const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
-  const { alikeLine, noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const alike = alikeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
+  const { ROUNDS, alikeLine, noTimeLine, notComeLine, nothingLeft } = await import('./check-once.mjs'); const files = checked.rows.map((r) => ({ slug: r.slug, ...readJson(join(GATES, 'check/pages', `${r.slug}.json`)) })); const untimed = noTimeLine(files); const alike = alikeLine(files); const absent = notComeLine(files); const over = open.length || f.open.length || !pages.open.length ? [] : nothingLeft(checked.rows.map((r) => readJson(join(GATES, 'check/pages', `${r.slug}.json`)))) || [];
   const used = pages.slugs.length > 0 && pages.slugs.every((s) => over.includes(s)); open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const blind = [...pages.blind, ...f.blind]; const looked = forClose(checked.rows); const person = [...looked.person, ...f.person]; const word = answer({ open, owner, blind, person, used });
   const repair = [...dataRepairs(checked.rows).map((d) => d.line), ...markRepairs(checked.rows), ...firstRepairs(checked.rows), ...jumpRepairs(checked.rows), ...wideRepairs(checked.rows), ...checked.rows.flatMap((r) => [...pictureRepairs(r.widths), ...turnRepairs(r.widths), ...followRepairs(r.widths), ...cardRepairs(r.widths), ...overRepairs(r.widths)].map((l) => `${r.path}: ${l}`)), ...report.results.filter((r) => r.repair).map((r) => `${r.feature}: ${r.detail}`)];
   for (const l of repair.slice(0, 20)) console.log(`REPAIR — ${l}`); if (repair.length > 20) console.log(`REPAIR — and ${repair.length - 20} more, all in ${OUT}`);
+  const lost = files.filter((x) => x.pending && !judgedNow(x)).map((x) => { const { record, given } = released(x); return { name: x.path || x.slug, given, left: leftOf(record, ROUNDS) }; }); const said = releasedLine(lost, again(lost.some((x) => x.left === 'again') ? ['--again'] : [])); if (said) console.log(`do this first — ${said}`);
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });

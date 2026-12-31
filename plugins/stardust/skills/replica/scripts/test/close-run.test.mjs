@@ -2,6 +2,7 @@
 /* eslint-disable no-console, max-len, object-curly-newline, no-await-in-loop */
 /** The closing command: which word a run may end with. A made-up site, a small server for the live page's files, real pictures, no browser.   node test/close-run.test.mjs */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -161,6 +162,14 @@ await check('a check that still runs or was stopped: no answer', async () => {
   const err = console.error; const told = []; assert.equal(await run([], good), 0); const f = 'stardust/replica/gates/check/summary.json'; const before = readFileSync('stardust/replica/closing.json', 'utf8'); put(f, { ...JSON.parse(readFileSync(f, 'utf8')), state: 'NOT FINISHED: this check still runs (process 1)' }); said.length = 0;
   console.error = (l) => told.push(l); console.log = (l) => said.push(l); try { assert.equal(await closeRun(['--source', site, '--live', live], tools), 1); } finally { console.error = err; console.log = log; }
   assert.match(told.join(), /^close-run: no answer\. NOT FINISHED: this check still runs/); assert.deepEqual(said, []); assert.equal(readFileSync('stardust/replica/closing.json', 'utf8'), before);
+});
+await check('a check that was stopped, its process gone: what to start, ready to use; a page it left without a verdict is named with its --again', async () => {
+  const gone = spawnSync(process.execPath, ['-e', '']).pid; const err = console.error; const told = []; assert.equal(await run([], good), 0); const f = 'stardust/replica/gates/check/summary.json'; put(f, { ...JSON.parse(readFileSync(f, 'utf8')), state: `NOT FINISHED: this check still runs (process ${gone})` });
+  console.error = (l) => told.push(l); try { assert.equal(await closeRun(['--source', site, '--live', live], tools), 1); } finally { console.error = err; }
+  assert.match(told.join(), /its process is gone\. Start it again, it does the rest: node \S*run-bg\.mjs start --name again --slots 9 -- node \S*check-once\.mjs check --eds-host https?:\S+\. Then this command again$/);
+  const bad = { slug: 't', path: '/t', url: `${site}/t`, pass: false, widths: { 1440: { pass: false, pct: 3, fails: 3, reasons: ['pixel 3%'] } } }; const at = `stardust/replica/gates/check/pages/${bad.slug}.json`; const page = (more) => put(at, { slug: bad.slug, path: bad.path, widths: bad.widths, pending: '1440', ...more });
+  page({ by: gone }); assert.equal(await run([bad], good), 2); assert.match(said.join('\n'), new RegExp(`do this first — not judged, [^\\n]*: ${bad.path}\\. No other page waits[^\\n]*check-once\\.mjs check --eds-host \\S+ --again`)); assert.equal(JSON.parse(readFileSync(at, 'utf8')).by, gone, 'only a check changes it');
+  page({ by: process.ppid }); assert.equal(await run([bad], good), 2); assert.doesNotMatch(said.join('\n'), /do this first/, 'it is judged at this moment'); rmSync(at);
 });
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);

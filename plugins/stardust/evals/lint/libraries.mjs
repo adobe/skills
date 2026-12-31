@@ -41,6 +41,7 @@ export const LIBRARIES = {
   'replica/scripts/choices.mjs': 'library: does a filter, day choice or tab of our page ever leave something of its list? Imported by check-once; no CLI',
   'replica/scripts/opened-words.mjs': 'library: words of an opened panel that are drawn differently from the live page, imported by actions-compare and actions-use; no CLI',
   'replica/scripts/open-work.mjs': 'library: which page type can be built now and is not published, and which page is the home page, imported by run-bg and check-once; no CLI',
+  'replica/scripts/stopped.mjs': 'library: a page whose check was stopped before its verdict, and who still judges one, imported by check-once and close-run; no CLI',
   'replica/scripts/same-code.mjs': 'library: do two versions of a code file differ in their comments only, imported by check-once; no CLI',
   'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
   'replica/scripts/link-names.mjs': 'library: where a link without words of its own leads, found by its name or the heading of its card, imported by check-once; no CLI',
