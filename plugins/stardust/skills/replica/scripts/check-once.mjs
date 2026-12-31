@@ -33,6 +33,7 @@ import { clockArg, clockScript, clockZone, turnRepairs, turning, untried } from 
 import { brokenNotes } from './capture-broken.mjs';
 import { MOVE_WIDTHS, emptyItems, moveNotes, moveProblems } from './capture-moves.mjs';
 import { homePath } from './open-work.mjs';
+import { sameButComments } from './same-code.mjs';
 import { answersNow, judged as judgedUnseen, stateOf, stillAnswered } from './not-seen.mjs';
 import { judgeOurs, openToWatch, placesOf, seenFile, stillItems, stillReasons, unsettled, watchLivePlaces, watchOurPlaces } from './designs.mjs';
 import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs';
@@ -1227,24 +1228,25 @@ export function liveSite(origin) { const m = /^https:\/\/([a-z0-9-]+?)--([a-z0-9
  * The code files a host does not serve as they are here → Map file → { why, newer }. `ask(file, preview)` says 'same', 'older'
  * or why not. aem.live hands files out of its cache for up to two hours (aem.page: one minute), and a push does not always
  * clear it: a file that is older there and right on aem.page is cleared once (`clear`), and asked again. newer = only the cache is old, the
- * platform has the file that is here. Whatever is still arriving gets `waitMs`.
+ * platform has the file that is here. Whatever is still arriving gets `waitMs`. 'comments' = older too, but it does the same (same-code.mjs): a check names it and
+ * judges, and does not wait for it.
  */
 export async function lateFiles(files, { ask, clear = null, waitMs = 60000, everyMs = 5000, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }) }) {
-  const state = new Map(); const cleared = new Map(); let left = files;
+  const state = new Map(); const cleared = new Map(); let left = files; const old = (f) => /^(older|comments)$/.test(state.get(f));
   for (let spent = 0; ; spent += everyMs) {
     const now = []; await pool(left, 8, async (f) => { const a = await ask(f, false); if (a !== 'same') { state.set(f, a); now.push(f); } else state.delete(f); });
-    left = now; if (!left.length) break;
-    if (clear) await pool(left.filter((f) => state.get(f) === 'older' && !cleared.has(f)), 4, async (f) => { if (await ask(f, true) === 'same') cleared.set(f, await clear(f)); });
+    left = now; if (!left.length || (!clear && left.every((f) => state.get(f) === 'comments'))) break;
+    if (clear) await pool(left.filter((f) => old(f) && !cleared.has(f)), 4, async (f) => { if (await ask(f, true) === 'same') cleared.set(f, await clear(f)); });
     if (spent >= waitMs || (spent >= waitMs / 4 && left.every((f) => cleared.has(f) && cleared.get(f) !== 'cleared'))) break; // a refused one does not get newer by waiting
     await wait(Math.min(everyMs, waitMs || 1));
   }
-  return new Map([...left].sort().map((f) => { const newer = state.get(f) === 'older' && cleared.has(f); return [f, { newer, why: newer ? `older in the host's cache, for up to two hours (clearing it: ${cleared.get(f)})` : state.get(f) === 'older' ? 'older than the one here: pushed?' : state.get(f) }]; }));
+  return new Map([...left].sort().map((f) => { const newer = old(f) && cleared.has(f); const comments = state.get(f) === 'comments'; return [f, { newer, ...(comments ? { comments } : {}), why: newer ? `older in the host's cache, for up to two hours (clearing it: ${cleared.get(f)})` : state.get(f) === 'older' ? 'older than the one here: pushed?' : comments ? 'differs from the one here in its comments only: pushed?' : state.get(f) }]; }));
 }
 /** lateFiles for a real host, with the project's own token where there is one. `ctx.request` is a browser context's, or its like. */
 export async function lateCode(ctx, origin, waitMs = Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000)) {
   const files = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => join(d, f)));
   const live = liveSite(origin); let auth = null;
-  const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; keepPoints(pointIn(r.headers?.())); if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); return b && b.equals(readFileSync(f)) ? 'same' : 'older'; };
+  const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; keepPoints(pointIn(r.headers?.())); if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); const here = readFileSync(f); return b && b.equals(here) ? 'same' : b && sameButComments(b, here, f) ? 'comments' : 'older'; };
   const clear = live && (async (f) => {
     if (auth === null) { try { const lib = ['../../stardust/scripts/lib/da-token.mjs', '../stardust/lib/da-token.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const T = await import(lib.href); const token = T.readDaToken(T.daTokenSource()); auth = token ? { authorization: `Bearer ${token}` } : {}; } catch { auth = {}; } }
     const r = await ctx.request.post(`https://admin.hlx.page/cache/${live.org}/${live.site}/${live.ref}/${f}`, { timeout: 20000, headers: auth }).catch(() => null);
@@ -1418,6 +1420,11 @@ async function checkNow(o) {
   if (sel.unrecorded.length) console.log(`${sel.unrecorded.length} of ${sel.pages.length} page(s) are not recorded as delivered and are checked too, their documents are here: ${some(sel.unrecorded)}`);
   if (sel.left.length) console.log(`not checked: ${[...new Set(sel.left.map((x) => x.why))].map((why) => `${some(sel.left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`);
   const chosen = new Map(sel.pages.map((p) => [p.slug, p]));
+  /** The code a host does not serve as it is here. What differs in its comments only is named and judged all the same. */
+  const askCode = async (ctx, origin) => {
+    const all = await lateCode(ctx, origin); const but = [...all].filter(([, x]) => x.comments); if (!but.length) return all; const push = but.some(([, x]) => !x.newer); // newer: pushed, only the host's cache is old
+    console.log(`${origin}: ${but.length} code file(s) differ from those here in comments only: ${some(but.map(([f]) => f))}. Judged all the same${push ? '; push them' : ''}`); log(o, 'late comments', { host: origin, files: but.map(([f]) => f) }); return new Map([...all].filter(([, x]) => !x.comments));
+  };
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
   // a page that failed too often waits, so that the others go on; `--again` gives it one last round. Not before they are done: code they share still
   // changes. Only the home page, which carries most of that code, gets it as soon as it was changed
@@ -1608,7 +1615,7 @@ async function checkNow(o) {
     await browse(o, null, async () => {
       const b = await front.openBrowser({ mode: 'chrome' }); const allow = readJson(join(out, 'text-allow.json'), {});
       try {
-        if (o.stage !== 'prototype') { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set(over.map((a) => new URL(buildOf(a.page)).origin))) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); }
+        if (o.stage !== 'prototype') { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set(over.map((a) => new URL(buildOf(a.page)).origin))) late.set(origin, await askCode(ctx, origin)); await ctx.close().catch(() => {}); }
         await pool(over, 3, async (a) => {
           const build = buildOf(a.page); const files = late.get(new URL(build).origin) || new Map(); const ending = ends.now.includes(a); const failed = Object.fromEntries(Object.entries(a.widths).filter(([, r]) => !r.pass && !r.owed)); const reads = {};
           for (const w of Object.keys(failed)) {
@@ -1694,7 +1701,7 @@ async function checkNow(o) {
   const askHosts = async (slugs) => {
     const ask = [...new Set([...slugs].map((s) => new URL(buildOf(chosen.get(s))).origin))].filter((origin) => !late.has(origin)); if (!ask.length) return;
     await browse(o, null, async () => {
-      const b = await front.openBrowser({ mode: 'chrome' }); try { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of ask) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); } finally { await b.close().catch(() => {}); }
+      const b = await front.openBrowser({ mode: 'chrome' }); try { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of ask) late.set(origin, await askCode(ctx, origin)); await ctx.close().catch(() => {}); } finally { await b.close().catch(() => {}); }
     });
   };
   if (fresh.size && o.stage !== 'prototype') {

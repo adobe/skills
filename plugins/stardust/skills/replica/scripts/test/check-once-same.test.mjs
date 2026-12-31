@@ -28,7 +28,7 @@ const serve = (css, more = () => '') => new Promise((ok) => {
   srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
 });
 const mine = () => readFileSync(join(cwd, 'styles/styles.css')); const bad = (p) => (p === 'worse' ? `<section style="height:${300 + wrong}px"><p>Too much</p></section>` : '');
-const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); const old = await serve(() => CSS, bad); marks = live.host.slice(7);
+const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); let behind = CSS; const old = await serve(() => behind, bad); marks = live.host.slice(7);
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 1500)}`); } };
 const run = (h, ...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...(h ? ['--eds-host', h.host, '--no-detail'] : ['freeze']), '--widths', '768', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
 const record = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/check/pages/${slug}.json`), 'utf8')).widths[768]; const at = (...s) => s.map((x) => record(x).measuredAt); const two = ['--only', 'plain,quote'];
@@ -63,6 +63,10 @@ try {
     const sum = () => JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')).totals;
     r = await run(old, ...two); assert.equal(r.code, 2, r.out); assert.match(r.out, /does not serve 1 code file\(s\) as they are here: styles\/styles\.css \(older than the one here: pushed\?\)/, r.out); assert.match(r.out, /0 of 2 page.*pass.*\(0 page loads/, r.out); assert.equal(sum().pass, 0);
     r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was); assert.equal(sum().pass, 2);
+  });
+  await check('a file that is not pushed yet and differs in a comment only: named, and judged as any other', async () => {
+    const now = readFileSync(join(cwd, 'styles/styles.css'), 'utf8'); behind = now; put('styles/styles.css', `/* stylelint-disable no-descending-specificity */\n${now}`); r = await run(old, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /: 1 code file\(s\) differ from those here in comments only: styles\/styles\.css\. Judged all the same; push them/); assert.doesNotMatch(r.out, /does not serve/); assert.match(r.out, /2 of 2 page × width draw/, r.out);
+    put('styles/styles.css', `/* one */\n${now}.quote{color:#020202}\n`); r = await run(old, ...two); assert.equal(r.code, 2, 'a rule more is no comment'); assert.match(r.out, /older than the one here: pushed\?/); put('styles/styles.css', now); behind = CSS; r = await run(page, ...two); assert.equal(r.code, 0, r.out); was = at('plain', 'quote');
   });
   await check('a file the host only has older in its cache: loaded with the one that is here, the page draws what it draws where the host is right', async () => {
     const { readPage } = await import(pathToFileURL(join(cwd, 'stardust/scripts/replica/check-once.mjs')).href); const front = await import(pathToFileURL(join(cwd, 'stardust/scripts/stardust/browser.mjs')).href);
