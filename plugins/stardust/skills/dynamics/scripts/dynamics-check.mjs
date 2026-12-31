@@ -6,7 +6,7 @@
  * empty submission is refused and a filled one is sent to the right address, a player
  * actually plays), never because a block rendered.
  *
- * Input: `stardust/dynamics/parity.json` (reference/parity-report.md) — per feature
+ * Input: `stardust/dynamics/parity.json` — per feature
  * a `checks[]` list from the closed set below. Also exported as `replay()` for the
  * qa `dynamics` check.
  *

@@ -340,7 +340,7 @@ check('a clean round prints "every declared face loaded" for both sides, after t
   && /overflow assert[^\n]*\n[^]*fonts on the live capture[^\n]*\n[^]*fonts on the build capture/.test(r.stdout), r.stdout);
 r = await gate(['fonts1', 'https://live.example/fonts1', buildUrl, '1440', 'f2', '--marker', 'home-proposed'], { STUB_FONTS_BUILD: 'Brand Sans,Brand Serif Fallback' });
 check('dead faces on the build side are named on its line — DEAD FACE(S) with both causes — and the round still passes (information, not a verdict)', r.status === 0
-  && fontsLine('build', 'DEAD FACE\\(S\\) Brand Sans, Brand Serif Fallback: the capture renders fallback type for them \\(a file that failed to fetch, or a local\\(\\) source this browser cannot resolve — recreation-procedure\\.md § Fonts policy\\)').test(r.stdout)
+  && fontsLine('build', 'DEAD FACE\\(S\\) Brand Sans, Brand Serif Fallback: the capture renders fallback type for them \\(a file that failed to fetch, or a local\\(\\) source this browser cannot resolve\\)').test(r.stdout)
   && fontsLine('live', 'every declared face loaded').test(r.stdout), `status ${r.status} ${r.stdout}`);
 r = await gate(['fonts1', 'https://live.example/fonts1', buildUrl, '1440', 'f3', '--marker', 'home-proposed'], { STUB_FONTS_BUILD: 'X', STUB_PIXEL_RC: '2' });
 check('the fonts lines are printed on a failing round too, before the exit', r.status === 2 && fontsLine('build', 'DEAD FACE\\(S\\) X: .*').test(r.stdout), `status ${r.status} ${r.stdout}`);
@@ -350,7 +350,7 @@ check('a live record whose font check could not run (fontsFailed null) prints NO
 r = await gate(['fonts3', 'https://live.example/fonts3', buildUrl, '1440', 'f5', '--marker', 'home-proposed'], { STUB_NO_JSON_LIVE: '1', STUB_BAD_JSON_BUILD: '1', GATE_HOLD_TIMERS: '0' }); // unheld: under the hold a capture with no record is never compared (exit 1)
 check('no record (an older stitch-shot) or an unreadable one prints NOT CHECKED naming the record path and the fix, per side', r.status === 0
   && fontsLine('live', `NOT CHECKED \\(no readable capture record at ${gdir('fonts3')}/live.capture\\.json — delete live\\.png to re-take it with the check\\)`).test(r.stdout)
-  && fontsLine('build', `NOT CHECKED \\(no readable capture record at ${gdir('fonts3')}/build.capture\\.json — re-copy stitch-shot\\.mjs \\(replica SKILL\\.md § Setup\\)\\)`).test(r.stdout), `status ${r.status} ${r.stdout}`);
+  && fontsLine('build', `NOT CHECKED \\(no readable capture record at ${gdir('fonts3')}/build.capture\\.json — re-copy stitch-shot\\.mjs \\(replica SKILL\\.md § Tools\\)\\)`).test(r.stdout), `status ${r.status} ${r.stdout}`);
 r = await gate(['fonts2', 'https://live.example/fonts2', buildUrl, '1440', 'f6', '--marker', 'home-proposed']);
 check('a later round reuses live.png AND its record: the live line still reads the cached capture\'s check (NOT CHECKED), the build side is fresh', r.status === 0
   && fontsLine('live', 'NOT CHECKED \\(Execution context was destroyed\\).*').test(r.stdout) && fontsLine('build', 'every declared face loaded').test(r.stdout), `status ${r.status} ${r.stdout}`);
@@ -901,75 +901,6 @@ resetRefArgs(); r = await refRound('hintun', 'i2', [], { STUB_REF_RC: '2', STUB_
 check('hint: … and on a default round exit 5 with no hint', r.status === 5 && hintLines(r.stdout + r.stderr).length === 0, r.stderr);
 for (const bad of [['--hold-min', '1999'], ['--hold-min', 'soon']]) { r = await refRound('plain', 'n2', bad); check(`hold: ${bad.join(' ')} is a usage error (exit 125)`, r.status === 125 && /at least 2000/.test(r.stderr), r.stderr); }
 r = await gate(['--help']);
-// ── The header contract at the prototype stage: the first comparison belongs here (chrome-compare.mjs --status) ──
-{
-  const DIFF_SCRIPTS = join(scripts, '..', '..', 'diff', 'scripts');
-  for (const f of ['chrome-compare.mjs', 'chrome-explore.mjs']) cpSync(join(DIFF_SCRIPTS, f), join(diff, f));
-  const chromeDir = join(root, 'stardust/chrome'); mkdirSync(chromeDir, { recursive: true });
-  const contractFile = join(chromeDir, 'header-contract.json');
-  const ledger = (rounds, decisions = []) => writeFileSync(join(chromeDir, 'rounds.json'), JSON.stringify({ version: 1, stages: { prototype: { rounds: rounds.map((verdict, i) => ({ label: `compare-${i + 1}`, at: `2026-11-20T10:0${i}:00Z`, verdict, kind: i ? 'fix' : 'first' })), decisions } } }));
-  const hc = (label, env = {}, slug = 'hc', extra = []) => gate([slug, `https://live.example/${slug}`, buildUrl, '1440', label, '--marker', 'home-proposed', '--full', ...extra], env);
-  const probe = (slug, label) => ((verdictJson(slug, label) || {}).probes || {})['header-contract'];
-  r = await hc('n0');
-  check('header contract: no contract file → nothing printed, nothing failed', r.status === 0 && !/header contract/.test(r.stdout) && !probe('hc', 'n0') && !existsSync(join(root, gdir('hc'), 'header-contract-n0.txt')), `status ${r.status} ${r.stdout}`);
-  // never recorded: a replica project (state.json flow) asks on every page's round; any other project is not asked
-  const stateFile = join(root, 'stardust/state.json');
-  const notRecorded = (slug) => new RegExp(`^header contract: NOT RECORDED — node stardust/scripts/diff/chrome-explore\\.mjs "https://live\\.example/${slug}" stardust/chrome/header-contract\\.json$`, 'm');
-  writeFileSync(stateFile, JSON.stringify({ flow: 'replica', pages: [] }, null, 2));
-  r = await hc('nr1');
-  check('header contract: no contract in a replica project → the NOT RECORDED line with the explore command for this page\'s source, a failed probe (exit 2) on a pixel pass', r.status === 2 && notRecorded('hc').test(r.stdout) && (probe('hc', 'nr1') || {}).rc === 2 && (roundsOf('hc').find((x) => x.label === 'nr1') || {}).verdict === 'fail', `status ${r.status} ${r.stdout} ${r.stderr}`);
-  r = await hc('nr2', {}, 'hcother');
-  check('header contract: … on every page\'s round until one is recorded', r.status === 2 && notRecorded('hcother').test(r.stdout), `status ${r.status} ${r.stdout}`);
-  r = await hc('nr3', { STUB_PIXEL_RC: '2' });
-  check('header contract: NOT RECORDED is printed on a pixel FAIL too; the pixel verdict is the exit', r.status === 2 && notRecorded('hc').test(r.stdout), `status ${r.status} ${r.stdout}`);
-  r = await hc('nr4', { GATE_REGIME: 'published' });
-  check('header contract: NOT RECORDED is not asked at the published stage', r.status === 0 && !/header contract/.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  writeFileSync(stateFile, JSON.stringify({ flow: 'reskin' }));
-  r = await hc('nr5');
-  check('header contract: no contract in a project of another flow → nothing printed, nothing failed', r.status === 0 && !/header contract/.test(r.stdout) && !probe('hc', 'nr5'), `status ${r.status} ${r.stdout}`);
-  writeFileSync(stateFile, JSON.stringify({ flow: 'replica' }));
-  writeFileSync(contractFile, JSON.stringify({ url: 'http://live.example/hc/index.html', widths: { 1440: {}, 390: {} } }));
-  r = await hc('n1');
-  check('header contract: recorded on this page and never compared at the prototype stage → the NOT COMPARED verdict line with the two commands, a failed probe (exit 2) on a pixel pass',
-    r.status === 2 && new RegExp(`^header contract: NOT COMPARED at this stage — node stardust/scripts/diff/chrome-explore\\.mjs "${buildUrl}" stardust/chrome/header-build\\.json --width 390,1440 --max-requests 0 --pace-ms 0 --reload-pause-ms 0 && node stardust/scripts/diff/chrome-compare\\.mjs stardust/chrome/header-contract\\.json stardust/chrome/header-build\\.json --profile replica --json stardust/chrome/header-parity\\.json$`, 'm').test(r.stdout), `status ${r.status} ${r.stdout} ${r.stderr}`);
-  check('… every other probe ran and passed, the verdict file records the probe and its evidence, and the round is a FAIL in the page\'s ledger', /^content-diff: none/m.test(r.stdout) && /^chrome-parity: ✓/m.test(r.stdout) && (probe('hc', 'n1') || {}).rc === 2 && /header-contract-n1\.txt$/.test((probe('hc', 'n1') || {}).evidence || '') && / stardust\/replica\/gates\/hc-1440\/header-contract-n1\.txt /.test(r.stdout.split('\n').find((l) => l.startsWith('evidence: ')) || '') && (roundsOf('hc').find((x) => x.label === 'n1') || {}).verdict === 'fail', JSON.stringify(verdictJson('hc', 'n1')));
-  check('… the status question writes no ledger', !existsSync(join(chromeDir, 'rounds.json')));
-  r = await hc('n2', { STUB_PIXEL_RC: '2' });
-  check('header contract: on a pixel FAIL the line is still printed; the pixel verdict is the exit', r.status === 2 && /^header contract: NOT COMPARED at this stage — /m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  r = await hc('o1', {}, 'hcother');
-  check('header contract: a page the contract was not recorded on → nothing printed, nothing failed, no evidence file', r.status === 0 && !/header contract/.test(r.stdout) && !probe('hcother', 'o1') && !existsSync(join(root, gdir('hcother'), 'header-contract-o1.txt')), `status ${r.status} ${r.stdout}`);
-  r = await gate(['hc', 'https://live.example/hc', `${base}/hc`, '1440', 'lb1', '--marker', 'home-proposed', '--full'], { GATE_REGIME: '' });
-  check('header contract: not asked at the local-build stage', r.status === 0 && !/header contract/.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  r = await hc('p1', { GATE_REGIME: 'published' });
-  check('header contract: not asked at the published stage', r.status === 0 && !/header contract/.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  ledger(['fail']);
-  r = await hc('f1');
-  check('header contract: a failing comparison inside its cap → FAIL at this stage, a failed probe', r.status === 2 && /^header contract: FAIL at this stage — 1 counted round of 3, the last one a FAIL: fix the header, then node /m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  ledger(['fail', 'pass']);
-  r = await hc('ok1');
-  check('header contract: a passing comparison recorded for the stage → PASS, the round passes', r.status === 0 && /^header contract: PASS at this stage \(2 counted rounds\)$/m.test(r.stdout) && (probe('hc', 'ok1') || {}).rc === 0, `status ${r.status} ${r.stdout}`);
-  ledger(['fail', 'fail', 'fail']);
-  r = await hc('c0');
-  check('header contract: at its cap with no class recorded → still FAIL, naming the decisions file', r.status === 2 && /^header contract: FAIL at this stage — 3 counted rounds of 3, the last one a FAIL: record a class per remaining error in stardust\/chrome\/header-decisions\.json /m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  ledger(['fail', 'fail', 'fail'], [{ decision: 'accept-residual', reason: '12 header-contract error(s) classed (12 accept-residual) in stardust/chrome/header-decisions.json', at: '2026-11-20T10:05:00Z', counted: 3 }]);
-  const open = [{ key: 'motion@390 Menu [click]', id: 'motion', width: 390, path: 'Menu', action: 'click', severity: 'error' }, { key: 'keyboard@1440 Shop', id: 'keyboard', width: 1440, path: 'Shop', severity: 'error' }];
-  writeFileSync(join(chromeDir, 'header-parity.json'), JSON.stringify({ stage: 'prototype', findings: open }));
-  r = await hc('c0b');
-  check('header contract: a closing decision in the ledger without a class per remaining error (a hand-made accept-residual) is not a cap → FAIL', r.status === 2 && /^header contract: FAIL at this stage — closed in the ledger by accept-residual, but 2 of 2 error\(s\) have no class: record a class per remaining error in stardust\/chrome\/header-decisions\.json /m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  writeFileSync(join(chromeDir, 'header-decisions.json'), JSON.stringify({ decisions: open.map((f) => ({ finding: f.key, class: 'accept-residual', reason: 'the prototype carries no behaviour script' })) }));
-  r = await hc('c1');
-  check('header contract: a capped comparison (three rounds, then a class per error) → CAPPED, the round passes: a prototype without the behaviour is not stuck', r.status === 0 && /^header contract: CAPPED at this stage — 3 counted rounds, closed by accept-residual: 12 header-contract error\(s\) classed /m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  writeFileSync(join(chromeDir, 'rounds.json'), '{ "version": 1, ');
-  r = await hc('e1');
-  check('header contract: a ledger that cannot be read is no verdict (exit 1), never "compared"', r.status === 1 && /^header contract: ERROR \(exit 1\) — chrome-compare: .*rounds\.json is not a readable round ledger/m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  rmSync(join(chromeDir, 'rounds.json'));
-  writeFileSync(join(diff, 'chrome-compare.mjs'), '#!/usr/bin/env node\nconsole.error("usage: chrome-compare.mjs <source.json> <build.json>"); process.exit(1);\n');
-  r = await hc('e2');
-  check('header contract: a chrome-compare.mjs copy without --status is no verdict (exit 1), with the re-copy instruction', r.status === 1 && /^header contract: ERROR \(exit 1\) — usage: chrome-compare\.mjs .* re-copy the diff scripts dir$/m.test(r.stdout), `status ${r.status} ${r.stdout}`);
-  rmSync(chromeDir, { recursive: true, force: true }); rmSync(stateFile);
-  r = await gate(['--help']);
-  check('--help documents the header contract probe and its lines', /^Header contract \(--full, the prototype stage/m.test(r.stdout) && /header contract: NOT COMPARED at this stage — /.test(r.stdout) && /CAPPED at this stage/.test(r.stdout) && /header contract: NOT RECORDED — /.test(r.stdout));
-}
 check('--help names the default hold, --no-hold-timers, --hold-min, --hold-timers, GATE_HOLD_TIMERS and the precedence', r.status === 0 && /Timer hold — ON by default at 2000 ms/.test(r.stdout) && /--no-hold-timers /.test(r.stdout) && /--hold-timers /.test(r.stdout) && /--hold-min <ms>/.test(r.stdout)
   && /Precedence: a flag wins over GATE_HOLD_TIMERS \(0 = off, 1 = 2000, a number = that threshold\)/.test(r.stdout) && /GATE_HOLD_TIMERS=0/.test(r.stdout), r.stdout.slice(0, 200));
 unlinkSync(join(replica, 'rounds.mjs'));
@@ -996,7 +927,7 @@ unlinkSync(join(replica, 'rounds.mjs'));
     && /^gate\.sh: reference: a live capture[^\n]*\ngate\.sh: reference: SUBSTITUTED: https:\/\/live\.example\/refpage\?page-mode=static stands in for https:\/\/live\.example\/refpage \(query page-mode=static added\), accepted by R-01 in the inconsistency register\. A pass is a pass against that rendering, not the page visitors see/m.test(r.stdout)
     && /^SUBSTITUTED: .*accepted by R-01/.test(((verdictJson('refpage', 'u3') || {}).reference || {}).substitution || ''), `status ${r.status} ${r.stdout}`);
   r = await gate(['--help']);
-  check('--help documents the reference URL check and exit 7', /^Reference URL \(source-fidelity-gate\.md § Hardening rule 13\)/m.test(r.stdout) && /7 another rendering than/.test(r.stdout));
+  check('--help documents the reference URL check and exit 7', /^Reference URL: /m.test(r.stdout) && /7 another rendering than/.test(r.stdout));
   rmSync(regFile);
   r = await ref(STATIC, 'u4');
   check('reference URL: with the register entry gone the same URL is refused again', r.status === 7 && attempts().length === 0 && !verdictJson('refpage', 'u4'), `status ${r.status} ${r.stderr}`);

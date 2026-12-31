@@ -155,7 +155,7 @@ with `nav` and `footer`, check it, and stay with it until it passes: when its ch
 the check names on the home page, publish, and check it alone again. Only while that check runs (from its second on) build the page
 type its first line names: its own blocks and documents, no shared code. Where it lists other pages (the latest news), publish those
 it shows, not all. The cookie panel, the other blocks and the importers come after its first check, and you read the other pages
-then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`dynamics` skill, `reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
+then; with the panel the site's tags: `dynamics/live-tags.mjs --write`, and start the file as it says (`../dynamics/reference/martech.md` § Same design, same domain); write one importer per page type, for all its pages; after the first publication the next step is the check, never a comparison of your own,
 and before it `page-file.mjs off` once at most, with all pages of the type in one call:
 the check names more, and in one go; check the first page of every type once, as soon as its live pictures are there
 (build on while they are not), before any second round but the home page's, and every page before any third. No type waits for the menu.

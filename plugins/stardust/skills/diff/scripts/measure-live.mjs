@@ -22,7 +22,7 @@ const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'
 const front = BROWSER ? await import(BROWSER.href) : null;
 // Absent master scripts surface where a browser is first needed, so a caller's --help still answers.
 const frontDoor = () => {
-  if (!front) throw new Error('measure-live: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  if (!front) throw new Error('measure-live: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   return front;
 };
 

@@ -190,7 +190,6 @@ if (pwProbe.status !== 0 && pwHere.status !== 0) {
   const url = `http://127.0.0.1:${server.address().port}/page`;
   const front = await import('../../../stardust/scripts/browser.mjs');
   const { inPage } = await import('../clip-probe.mjs');
-  const { unitInventoryInPage } = await import('../unit-geometry.mjs');
   const { presenceInventoryInPage } = await import('../content-presence.mjs');
   const { inventoryRoots, parseRoots } = await import('../content-diff.mjs');
   const { analyse } = await import('../visual-diff.mjs');
@@ -207,18 +206,11 @@ if (pwProbe.status !== 0 && pwHere.status !== 0) {
     const stripN = (o) => JSON.parse(JSON.stringify(o, (k, v) => (k === 'n' ? undefined : v)));
     // the probes' own measurements of this load, taken directly (900 px tall, as their pages open)
     const SELS = ['.card', '.cards > .card:nth-child(2)', 'p > div.inner-card', 'x-shadow'];
-    const direct = {};
-    for (const sel of SELS) direct[sel] = await page.evaluate(inPage(unitInventoryInPage, { sel, n: 3 }));
     const presDefault = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }));
     const presScoped = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: '.cards', variableSels: ['.promo', 'header nav'] }));
     // the snapshot of the same load
     const snap = await captureSnapshot(page, { url, width: 1200, vh: 900, html: await resp.text(), status: resp.status(), tier: 'test', spec: specFor({ main: '#content' }), measureChrome: (p, regions) => measureChrome(p, regions, true), chromeProbe: PROBE_VERSION });
     const resolved = await resolveSelectors(browser, snap, [...SELS, ':not(', '.cards', '.promo', 'header nav']);
-    await check('parity: unit-geometry — the snapshot\'s units equal unitInventoryInPage on the same load, for a class, a structural selector, a <div> a script put inside a <p>, a shadow host', () => {
-      for (const sel of SELS) assert.deepEqual(unitSide(snap, sel, 3, resolved.get(sel)), direct[sel], sel);
-      assert.ok(direct['p > div.inner-card'].units.length === 1 && direct['x-shadow'].units[0].elements.some((e) => e.text === 'shadow link'), 'the fixture exercises both');
-      assert.equal(resolved.get(':not('), null, 'an invalid selector resolves to null (the probe\'s "bad selector")');
-    });
     await check('parity: content-presence — the frozen inventory equals presenceInventoryInPage at the defaults, and re-scoped to --main .cards --variable .promo,header nav', () => {
       assert.deepEqual(stripN(presenceSide(snap, {}, resolved)).items, stripN(presDefault).items);
       const s = presenceSide(snap, { rootSel: '.cards', variableSels: ['.promo', 'header nav'] }, resolved);

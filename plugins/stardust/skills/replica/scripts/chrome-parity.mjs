@@ -119,7 +119,7 @@ await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).cat
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!BROWSER) {
-  console.error('chrome-parity: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  console.error('chrome-parity: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   process.exit(1);
 }
 const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
@@ -127,13 +127,13 @@ const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, d
 const SIGNATURE = ['../../diff/scripts/image-signature.mjs', '../diff/image-signature.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!SIGNATURE) {
-  console.error('chrome-parity: image-signature.mjs not found (looked in ../../diff/scripts/ and ../diff/). Copy the diff skill\'s scripts dir alongside this one (replica SKILL.md § Setup).');
+  console.error('chrome-parity: image-signature.mjs not found (looked in ../../diff/scripts/ and ../diff/). Copy the diff skill\'s scripts dir alongside this one (replica SKILL.md § Tools).');
   process.exit(1);
 }
 const { sameImage, signElements } = await import(SIGNATURE.href);
 // live-snapshot.mjs (the frozen reference's live side) sits beside image-signature.mjs in the diff scripts dir
 const SNAPSHOT = new URL('live-snapshot.mjs', SIGNATURE);
-const snapshotLib = () => (existsSync(SNAPSHOT) ? import(SNAPSHOT.href) : Promise.reject(new Error(`chrome-parity: --live-snapshot needs ${fileURLToPath(SNAPSHOT)} — re-copy the diff scripts dir (replica SKILL.md § Setup)`)));
+const snapshotLib = () => (existsSync(SNAPSHOT) ? import(SNAPSHOT.href) : Promise.reject(new Error(`chrome-parity: --live-snapshot needs ${fileURLToPath(SNAPSHOT)} — re-copy the diff scripts dir (replica SKILL.md § Tools)`)));
 
 const HELP = `chrome-parity — computed-style + rect diff of matched chrome elements (live vs build)
 
@@ -665,7 +665,7 @@ export function compareRegion(name, L, B, tol, o = {}) {
     r.names = { carried: n.carried.length, live: li.names.length, build: bi.names.length };
   }
 
-  if (li.icons.length !== bi.icons.length) r.findings.push({ kind: 'ICONS', msg: `${li.icons.length} live vs ${bi.icons.length} build (svg/img) — harvest the live vectors verbatim (recreation-procedure.md § Asset harvest), never approximate` });
+  if (li.icons.length !== bi.icons.length) r.findings.push({ kind: 'ICONS', msg: `${li.icons.length} live vs ${bi.icons.length} build (svg/img) — harvest the live vectors verbatim, never approximate` });
   const n = Math.min(li.icons.length, bi.icons.length);
   for (let i = 0; i < n; i += 1) {
     const a = li.icons[i]; const b = bi.icons[i];

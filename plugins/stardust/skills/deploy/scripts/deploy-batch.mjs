@@ -126,7 +126,7 @@ await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).cat
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) {
-  console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   process.exit(1);
 }
 const { documentPath, daTokenSource, readDaToken, jwtExpiry, edsFetcher, RATE_LIMITED } = await import(CONTRACTS.href);

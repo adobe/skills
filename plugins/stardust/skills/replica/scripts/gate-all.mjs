@@ -198,7 +198,7 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
-if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
+if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).'); process.exit(1); }
 const {
   SIZING_FILE, SizingError, contentCandidates, coveragePath, deliveredUrl, documentUrl, findFile, readSizing,
   siblingPath,
@@ -868,8 +868,8 @@ const STITCH = join(HERE, 'stitch-shot.mjs');
 const PIXEL = join(HERE, 'pixel-compare.mjs'); const PNG_FAST = join(HERE, 'png-fast.mjs');
 const REFERENCE = join(HERE, 'reference.mjs');
 // The diff skill's scripts dir (content-presence, clip-probe, unit-geometry), in whichever layout holds it (lib/resolve.mjs).
-const DIFF_DIR = (() => { const p = siblingPath('diff', 'unit-geometry.mjs'); return p ? dirname(p) : null; })();
-const { unitsFor } = DIFF_DIR ? await import(pathToFileURL(join(DIFF_DIR, 'unit-geometry.mjs')).href) : { unitsFor: () => [] };
+const DIFF_DIR = (() => { const p = siblingPath('diff', 'content-presence.mjs'); return p ? dirname(p) : null; })();
+const { unitsFor } = DIFF_DIR && existsSync(join(DIFF_DIR, 'unit-geometry.mjs')) ? await import(pathToFileURL(join(DIFF_DIR, 'unit-geometry.mjs')).href) : { unitsFor: () => [] };
 // The live snapshot's rules (header § LIVE SNAPSHOT), when the diff scripts carry them; GATE_SNAPSHOT=0 turns it off.
 const SNAPSHOT_LIB = DIFF_DIR && existsSync(join(DIFF_DIR, 'live-snapshot.mjs')) ? await import(pathToFileURL(join(DIFF_DIR, 'live-snapshot.mjs')).href) : null;
 const SNAPSHOT_FILE = 'live-snapshot.json';
@@ -1181,7 +1181,7 @@ export function preflight({ shoot, prune = false, perPage = null, free = null, f
     `preflight: ${shoot} page(s) to capture × ~${Math.round(per / 2 ** 20)} MB${perPage ? '' : ' (default — no capture on disk to measure)'} → peak ~${gb(disk)} GB ${prune ? `(--prune-captures: ${peakPages} page(s) on disk at a time)` : '(a failing page keeps its PNGs)'} + ${gb(reserve)} GB reserve; free ${free == null ? 'unknown (the free space could not be read)' : `${gb(free)} GB`} → ${fits ? 'fits' : 'does NOT fit'}`,
     `preflight: up to ${browsers} browser(s) at once (the browser budget${budgetFrom === 'flag' ? ', --max-browsers' : budgetFrom === 'env' ? ', STARDUST_MAX_BROWSERS' : ''}) × ~${Math.round(BROWSER_BYTES / 2 ** 20)} MB = ~${gb(memory)} GB; the OS reports ${gb(freeMem)} GB free${freeMem != null && memory > freeMem ? ` — warning: the run may swap and lose browsers; the budget stands as set: lower ${budgetFrom === 'flag' ? '--max-browsers' : budgetFrom === 'env' ? 'STARDUST_MAX_BROWSERS' : '--eds-concurrency / --probe-concurrency, or set --max-browsers'} to use less` : ''}`,
   ];
-  if (!fits) lines.push(`preflight: refused — nothing captured (exit 4). Free space, or ${prune ? '' : 'add --prune-captures (peak = one batch), '}gate fewer pages per run (--only <batch>, or --only <a unit's slugs> --sample <n>: gate-evidence.mjs --unit counts the rest as pending the all-pages run), or --no-preflight to run anyway`);
+  if (!fits) lines.push(`preflight: refused — nothing captured (exit 4). Free space, or ${prune ? '' : 'add --prune-captures (peak = one batch), '}gate fewer pages per run (--only <batch>, or --only <a unit's slugs> --sample <n>), or --no-preflight to run anyway`);
   return { fits, disk, memory, lines };
 }
 
@@ -1231,7 +1231,7 @@ async function main() {
   const ignoreNote = referenceIgnoreNote(readTextSafe('stardust/.gitignore'));
   if (ignoreNote) console.error(`gate-all: ${ignoreNote}`);
   if (!existsSync(opts.state)) { console.error(`gate-all: ${opts.state} not found — run from the project root or pass --state`); process.exit(1); }
-  if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Setup) or pass --no-probes'); process.exit(1); }
+  if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Tools) or pass --no-probes'); process.exit(1); }
   const state = readJson(opts.state);
   const coverage = opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage);
   // deploy sent the document before this gate runs, whatever the ledger says
@@ -1271,7 +1271,7 @@ async function main() {
     sample = { n: opts.sample, from: pages.map((p) => p.slug), picked };
     for (const x of picked) console.error(`gate-all: sample ${x.slug} — ${x.why.join('; ')}`);
     const keep = new Set([...picked.map((x) => x.slug), ...refused.keys()]);
-    console.error(`gate-all: sample ${picked.length} of ${pages.length} page(s) gated now${refused.size ? `, ${refused.size} with a refused reference kept as error rows` : ''}; the other ${pages.length - keep.size} wait for the all-pages run (gate-evidence.mjs --unit reads this record)`);
+    console.error(`gate-all: sample ${picked.length} of ${pages.length} page(s) gated now${refused.size ? `, ${refused.size} with a refused reference kept as error rows` : ''}; the other ${pages.length - keep.size} wait for the all-pages run`);
     pages = pages.filter((p) => keep.has(p.slug));
   }
   mkdirSync(opts.out, { recursive: true });
@@ -1606,7 +1606,7 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, PNG_FAST, STITCH, REFERENCE, fileURLToPath(new URL('./capture-clock.mjs', import.meta.url)), fileURLToPath(new URL('./capture-follow.mjs', import.meta.url)), ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, PNG_FAST, STITCH, REFERENCE, fileURLToPath(new URL('./capture-clock.mjs', import.meta.url)), fileURLToPath(new URL('./capture-follow.mjs', import.meta.url)), ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)).filter((f) => existsSync(f) || !f.endsWith('unit-geometry.mjs')) : [])].map(fileDigest); // a missing instrument is no key, so no pass is used again: only the one this build leaves out is not asked for
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
@@ -1723,7 +1723,7 @@ async function main() {
   const rows = pages.map(rowOf);
   const n = (f) => rows.filter(f).length;
   const overCap = opts.wide ? [] : await recordRounds(measured.map((p) => rowOf(p)).filter((r) => !r.pass), opts, { now: () => stamp }); // a report records no round; a pass has its round already (settle)
-  if (overCap.length) log(`round cap (source-fidelity-gate.md § Iteration discipline) reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix per § What a failing row means, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
+  if (overCap.length) log(`round cap reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix what the rows name, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
   const totals = { pages: rows.length, pass: n((r) => r.pass), pixelOnlyPass: n((r) => r.pixelOnlyPass), overridePass: n((r) => !r.pass && r.passWithOverride), fail: n((r) => !r.pass && !isErrorRow(r)), error: n(isErrorRow), probeErrors: n((r) => r.probeErrors.length > 0),
     failPixel: n((r) => r.pct != null && !r.pixelPass), failHeight: n((r) => r.pct != null && !r.heightPass), failClip: n((r) => r.clipPass === false), failContent: n((r) => r.contentPass === false), failUnits: n((r) => r.unitPass === false), unitsNotDeclared: n((r) => r.unitsDeclared === 0), unitsRecordedNotDeclared: n((r) => r.unitsDeclared === 0 && r.unitsRecorded > 0), fontsNotLoaded: n((r) => r.fontsNotLoaded.some(fontFails)), fontsDeadOnSource: n((r) => r.fontsNotLoaded.some((f) => !fontFails(f))), fontChecksSkipped: n((r) => r.fontChecksSkipped && r.fontChecksSkipped.length > 0), contentNA: n((r) => r.contentNA), asymmetricOrigins: n((r) => r.originAsymmetric), degradedTier: n((r) => r.browser && r.browser !== 'chrome'),
     ...(n((r) => r.referenceSubstitution) ? { referenceSubstituted: n((r) => r.referenceSubstitution) } : {}), ...(refused.size ? { referenceRefused: refused.size } : {}),

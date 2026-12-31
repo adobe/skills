@@ -19,7 +19,6 @@ import { fileURLToPath } from 'node:url';
 import { ATTRIBUTE_HINTS, alignPrimary, applyAccepted, attributeInventory, diffAttributes, diffRoot, formatFinding, glyphLabel, parseRoots, subjectOf, tierLine, tierOf } from '../content-diff.mjs';
 import { resolveProfile } from '../diff-profiles.mjs';
 import { diffInventories, inventory, editableInventory } from '../content-inventory.mjs';
-import * as deployInventory from '../../../deploy/scripts/content-inventory.mjs';
 
 // the front door (browser.mjs) in either layout (plugin tree / project copy)
 const { CONSENT_CANDIDATES } = await import(['../../../stardust/scripts/browser.mjs', '../../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
@@ -272,7 +271,7 @@ await check('CONSENT_UI: one list in inventory, editableInventory (diff + deploy
   const literal = /CONSENT_UI = '([^']+)'/.exec(inventory.toString());
   assert.ok(literal, 'inventory declares CONSENT_UI');
   assert.deepEqual(literal[1].split(', ').sort(), [...new Set(Object.values(CONSENT_CONTAINER_OF))].sort());
-  for (const [name, fn] of [['inventory (deploy)', deployInventory.inventory], ['editableInventory', editableInventory], ['editableInventory (deploy)', deployInventory.editableInventory], ['attributeInventory', attributeInventory]]) {
+  for (const [name, fn] of [['editableInventory', editableInventory], ['attributeInventory', attributeInventory]]) {
     assert.ok(fn.toString().includes(literal[1]), `${name} carries the same consent list`);
   }
 });

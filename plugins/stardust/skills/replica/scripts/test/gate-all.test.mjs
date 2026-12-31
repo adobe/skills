@@ -948,8 +948,7 @@ check('child commands: both captures get --consent, --dismiss and --locale (or -
   assert.deepEqual(stitchArgs('s', 'u', 'o.png', parseArgs(['node', 'x', '--no-hold-timers'])), ['s', 'u', 'o.png', '--width', '1440', '--settle', '--locale', 'en-US'], '--no-hold-timers: the command line as it was');
 });
 check('CHILD_FLAGS is what each child\'s own parseArgs accepts — a flag listed is accepted, an accepted one is listed (a probe that gains --dismiss fails here until it is wired)', () => {
-  const src = { 'stitch-shot': join(HERE, '../stitch-shot.mjs'), 'content-presence': join(HERE, '../../../diff/scripts/content-presence.mjs'), 'clip-probe': join(HERE, '../../../diff/scripts/clip-probe.mjs'), 'unit-geometry': join(HERE, '../../../diff/scripts/unit-geometry.mjs') };
-  assert.deepEqual(Object.keys(CHILD_FLAGS).sort(), Object.keys(src).sort());
+  const src = { 'stitch-shot': join(HERE, '../stitch-shot.mjs'), 'content-presence': join(HERE, '../../../diff/scripts/content-presence.mjs'), 'clip-probe': join(HERE, '../../../diff/scripts/clip-probe.mjs') };
   for (const [name, file] of Object.entries(src)) {
     const text = readFileSync(file, 'utf8');
     // a probe takes the three overlay flags through measure-live's overlayFlag(); --locale and stitch-shot's own flags are parsed in place
@@ -2518,37 +2517,6 @@ check('preflight × browser budget: the memory line reads the budget in force (b
     assert.equal(r.status, 2, r.stderr); assert.match(r.stdout, /browser budget: 1 at once/);
     assert.equal(recordedPass(join(out, 'bad'), {}), null, 'a pruned FAIL is a measurement, never a recorded pass --skip-existing could reuse');
     assert.ok(prunedMeasurement(join(out, 'bad'), { masks: [], edsUrl: 'https://eds.example/bad' }));
-  } finally { done(); }
-});
-check('the unit check (gate-evidence --unit) counts a pass only while gate-all would still reuse it: a fresh pass and a reused one stand; an edit to the page\'s content or a block it uses makes the row stale (exit 2, named) until --skip-existing gates it again', () => {
-  const { root, out, gateAll, shots, done } = sandbox(['good', 'bad']);
-  try {
-    const rep = join(root, 'stardust/scripts/replica');
-    for (const f of ['gate-evidence.mjs', 'run-bg.mjs', 'open-work.mjs', 'run-capped.mjs']) copyFileSync(join(HERE, '..', f), join(rep, f));
-    const unit = () => { const r = spawnSync(process.execPath, [join(rep, 'gate-evidence.mjs'), '--unit', 'good,bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
-    let r = gateAll(['--only', 'good,bad']);
-    assert.equal(r.status, 2, r.stderr);
-    let u = unit();
-    assert.equal(u.code, 0, u.out); assert.match(u.out, /^good {2}1440=pass 1%$/m); assert.match(u.out, /^bad {2}1440=fail 30%$/m); assert.match(u.out, /1 failing: bad/);
-    r = gateAll(['--only', 'good,bad', '--skip-existing']);
-    assert.match(r.stdout, /good → recorded pass reused/); assert.deepEqual(shots(), [], 'the failing page reuses its captures, the passed one its record');
-    u = unit();
-    assert.equal(u.code, 0, u.out); assert.match(u.out, /^good {2}1440=pass 1%$/m, 'the reused pass, in the newer run file, counts');
-    writeFileSync(join(root, 'content/good.html'), readFileSync(join(root, 'content/good.html'), 'utf8').replace('<h1>good</h1>', '<h1>good, edited</h1>'));
-    u = unit();
-    assert.equal(u.code, 2, u.out); assert.match(u.out, /^good {2}1440=stale 1%$/m);
-    assert.match(u.out, /^good: NOT gated at 1440 — the pass in .* no longer holds: page content changed since the pass of 20\d\d-/m);
-    assert.match(u.out, /1 NOT gated — the unit is not done/);
-    r = gateAll(['--only', 'good,bad', '--skip-existing']);
-    assert.match(r.stdout, /good → recorded pass not reused \(page content changed\) — gated again/);
-    assert.equal(unit().code, 0, 'gated again: the new pass stands');
-    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: blue; }\n');
-    u = unit();
-    assert.equal(u.code, 2, u.out); assert.match(u.out, /good: NOT gated at 1440 — .*no longer holds: block cards changed since the pass/);
-    r = gateAll(['--only', 'good', '--compare-only']);
-    u = unit();
-    assert.equal(u.code, 2, 'a --compare-only run does not refresh the record: the pass is still stale'); assert.match(u.out, /block cards changed/);
-    assert.match(readFileSync(join(out, 'good/pixel.json'), 'utf8'), /"capturesDropped"/);
   } finally { done(); }
 });
 // ---- live snapshot (capture-once) --------------------------------------------------------------------------------------

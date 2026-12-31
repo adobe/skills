@@ -2,7 +2,7 @@
 /* eslint-disable no-console, max-len, no-undef */
 /**
  * content-inventory.mjs measures the width of every text to see which font is drawn. It does so where no rule of the page is asked again; the widths are
- * those a probe in the page itself gives, also on a page whose rules reach the probe. Both copies (diff, deploy). Real Chrome, no server.
+ * those a probe in the page itself gives, also on a page whose rules reach the probe. Real Chrome, no server.
  *   node test/content-inventory.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 
 const here = import.meta.url; try { createRequire(here).resolve('playwright/package.json'); } catch { console.log('skip  content-inventory (playwright not importable)'); process.exit(0); }
 const { openBrowser } = await import(new URL('../../../stardust/scripts/browser.mjs', here).href);
-const copies = await Promise.all(['diff', 'deploy'].map(async (s) => [s, (await import(new URL(`../../../${s}/scripts/content-inventory.mjs`, here).href)).inventory]));
+const copies = await Promise.all(['diff'].map(async (s) => [s, (await import(new URL(`../../../${s}/scripts/content-inventory.mjs`, here).href)).inventory]));
 const texts = Array.from({ length: 60 }, (_, i) => `<p class="${i % 3 ? 'a' : 'b'}">Office waffle number ${i}, tāva & “to”</p>`).join('');
 const PAGES = {
   plain: ['', texts],

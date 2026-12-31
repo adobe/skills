@@ -72,7 +72,7 @@ const DETAIL_HEAD = 72;
 // When a SKILL.md renames or adds a phase, update the matching entry here — the source heading is
 // noted beside every ledger form.
 export const PHASES = {
-  // skills/stardust/SKILL.md — the master has no numbered phases; these are the H2 sections that do work.
+  // the master has no numbered phases; these are the H2 sections that do work.
   stardust: {
     setup: [], // ## Setup (run before anything else)
     routing: ['state-report'], // ## Routing (no-arg invocation renders the state report)
@@ -192,7 +192,7 @@ const HELP = `Usage:
   (--dir defaults to ${DEFAULT_DIR}; the ledger is <dir>/${FILE_NAME}, created on first write;
    an explicit --dir must already exist; there is no other reader — page states: state.mjs summary)
 
-Appends one run-status.md line { ts, skill, phase, event, track?, detail?, artifact?, next?, owner? }
+Appends one line { ts, skill, phase, event, track?, detail?, artifact?, next?, owner? }
 and prints it. --track tags the line with the run track that wrote it (two tracks running one
 skill). --next / --owner are optional (an end line without --next is fine). A value flag followed
 by nothing or by another flag is a usage error.
@@ -343,7 +343,7 @@ export function checkOwnBrowserScripts(dir, since = null) {
   if (!found.length) return null;
   const more = found.length - OWN_BROWSER_LISTED;
   const listed = found.slice(0, OWN_BROWSER_LISTED).join(', ') + (more > 0 ? `, +${more} more` : '');
-  return `${found.length} script(s) import playwright themselves (${listed}) — a script you write opens its pages with the recipe in skills/stardust/SKILL.md § Setup, step 7 (newLiveContext and gotoLive from stardust/scripts/stardust/browser.mjs)`;
+  return `${found.length} script(s) import playwright themselves (${listed}) — a script you write opens its pages with newLiveContext and gotoLive from stardust/scripts/stardust/browser.mjs`;
 }
 
 export const ledgerPath = (dir) => join(dir, FILE_NAME);

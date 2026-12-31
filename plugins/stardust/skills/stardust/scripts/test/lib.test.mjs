@@ -38,7 +38,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs, design-files.mjs, live-stop.mjs and shader-limits.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'findings.mjs', 'foundation.mjs', 'kinds.mjs', 'live-stop.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'shader-limits.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'findings.mjs', 'kinds.mjs', 'live-stop.mjs', 'names.mjs', 'paths.mjs', 'picture.mjs', 'resolve.mjs', 'same-page.mjs', 'shader-limits.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -185,7 +185,6 @@ check('kinds: chrome ids, documentKind, meta blocks, enums, defaults', () => {
   assert.equal(kinds.DEFAULT_CONTENT, 'default-content'); assert.deepEqual([...kinds.CODED], ['block', 'dynamic', 'widget']);
   assert.deepEqual(kinds.SPEC_MAP_KINDS, ['block', 'dynamic', 'widget', 'default', 'metadata', 'drop']); assert.deepEqual(kinds.SPEC_CATALOG_KINDS, ['block', 'dynamic', 'global', 'widget']);
   assert.deepEqual(kinds.ROLLOUT_KINDS, ['chrome', 'module', 'section', 'widget']); assert.deepEqual(kinds.DYNAMICS_TARGETS, ['block', 'widget', 'runtime', 'content', 'embed']); assert.deepEqual(kinds.AI_EXCLUDE_DEFAULT, ['client-app', 'widget']);
-  assert.deepEqual(JSON.parse(readFileSync(join(HERE, '..', '..', '..', 'rollout', 'schemas', 'rollout-blocks.schema.json'), 'utf8')).$defs.block.properties.kind.enum, kinds.ROLLOUT_KINDS, 'the rollout schema enum is the exported one');
 });
 
 // ---- taxonomy.mjs ---------------------------------------------------------------------------------------------------

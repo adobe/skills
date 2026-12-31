@@ -6,12 +6,10 @@
 // and has no argv handling of its own; a script that grows a CLI leaves this list and gets an
 // index row.
 export const LIBRARIES = {
-  'deploy/scripts/content-inventory.mjs': 'library: role-classified inventory + diff, imported by block-roundtrip and section-schema; no CLI',
   'deploy/scripts/css-as-text.mjs': 'library: is this authored text CSS? (D15 / #134), imported by davids-model-lint and ew-editability-probe; no CLI',
   'deploy/scripts/eds-path.mjs': 'library: the delivered-path contract (deliveredUrl, daPath, pathKey) imported by spec, rollout and deploy; no CLI',
   'deploy/scripts/publish-guard.mjs': 'library: the extend pass\'s publish guard, read by deploy-batch and localize-links; no CLI',
   'deploy/scripts/file-lock.mjs': 'library: cross-process lock + atomic merge for the shared deploy ledgers; no CLI',
-  'deploy/scripts/diff-profiles.mjs': 'library: stack profiles (eds|generic) for the inventory classifiers; no CLI',
   'diff/scripts/content-inventory.mjs': 'library: the diff skill\'s copy of the inventory classifier, imported by content-diff; no CLI',
   'diff/scripts/image-signature.mjs': 'library: icon pixel signatures, imported by content-diff and chrome-parity; no CLI',
   'diff/scripts/diff-profiles.mjs': 'library: the diff skill\'s copy of the stack profiles, imported by content-diff and visual-diff; no CLI',
@@ -26,7 +24,6 @@ export const LIBRARIES = {
   'dynamics/scripts/press.mjs': 'library: the cookie question over a button and a form\'s controls, imported by dynamics-check; no CLI',
   'dynamics/scripts/refusal.mjs': 'library: a player that takes the machine for a robot, here and on the source, imported by dynamics-check; no CLI',
   'dynamics/scripts/martech.mjs': 'library: martech contract + hand-off for dynamics-plan --martech; no CLI',
-  'qa/scripts/lib.mjs': 'library: shared helpers for qa.mjs and its checks; no CLI',
   'replica/scripts/actions-compare.mjs': 'library: does our page do what the live page does? Compares two action records, imported by check-once; no CLI',
   'replica/scripts/asked.mjs': 'library: the files of the project that the code of a page asks its own host for, part of what a pass stands for, imported by check-once; no CLI',
   'replica/scripts/capture-clock.mjs': 'library: the time a page is opened with, imported by stitch-shot, gate-all and check-once; no CLI',
@@ -64,7 +61,6 @@ export const LIBRARIES = {
   'replica/scripts/search-data.mjs': 'library: the kinds of JSON-LD on the live page and on ours, imported by check-once and close-run; no CLI',
   'rollout/scripts/lib.mjs': 'library: shared IO + roll-up helpers for the rollout scripts; no CLI',
   'spec/scripts/lib.mjs': 'library: shared args, config, HTML tree reader and pool for the spec stages; no CLI',
-  'spec/scripts/rules.mjs': 'library: the rule format spec-knowledge evaluates for reach, impact and findings; no CLI',
   'stardust/scripts/browser.mjs': 'library: the one entry to the browser for every script; no CLI',
   'stardust/scripts/contracts.mjs': 'library: the shared rules (lib/) every skill imports, found like browser.mjs; no CLI',
   'stardust/scripts/printed.mjs': 'library: how much one call of a tool prints, one line per call in the project, called by the tools a run uses; no CLI',

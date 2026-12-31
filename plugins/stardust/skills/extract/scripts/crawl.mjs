@@ -474,21 +474,21 @@ const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'
 // The same-page rule (landedOn, TRACKING) is the master skill's lib/same-page.mjs, beside browser.mjs in every layout:
 // pure, so imported up front. Without the front door it stays unloaded and liveSession() below names the fix.
 const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
-if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
-if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 // Which site answered (own-page.mjs, same place): asked for now, not after the pages are captured
 const OWN_JOB = BROWSER && new URL('own-job.mjs', BROWSER);
 const OWN_PAGE = BROWSER && new URL('own-page.mjs', BROWSER);
 const DIRECT_MAX = 40; // pages crawled in one step: up to 4.5 s each
-if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+if (OWN_PAGE && !existsSync(OWN_PAGE)) { console.error(`crawl: ${fileURLToPath(OWN_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).`); process.exit(2); }
 let liveSessionModule;
 // the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
 const docUrlOf = async () => { const m = await liveSession(); return typeof m.documentUrl === 'function' ? m.documentUrl : async (page) => page.url(); };
 async function liveSession() {
   if (liveSessionModule === undefined) {
     if (!BROWSER) {
-      console.error('crawl: browser.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+      console.error('crawl: browser.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
       process.exit(2);
     }
     liveSessionModule = await import(BROWSER.href);
@@ -2515,7 +2515,7 @@ async function main() {
   }
   if (dead) {
     console.error(`[crawl] ${dead.detail}`);
-    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${path.join(args.out, '_crawl-log.json')}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
+    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${path.join(args.out, '_crawl-log.json')}#crawl.noLivePages`);
     process.exitCode = NO_LIVE_PAGES_EXIT;
   }
 }

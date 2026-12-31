@@ -98,7 +98,7 @@ test('every script uses the URL of the delivered document (#1091)', async (t) =>
   const run = (script, ...args) => promisify(execFile)(process.execPath,
     [join(scripts, script), '--out', out, ...args], { cwd: tmpdir() }).catch((e) => e);
   for (const [script, flag] of [
-    ['verify.mjs', '--base'], ['optimize.mjs', '--base'], ['done-check.mjs', '--live-host'],
+    ['verify.mjs', '--base'], ['optimize.mjs', '--base'],
   ]) {
     await t.test(script, async () => {
       writeFileSync(file, JSON.stringify({ pages }));
@@ -152,7 +152,6 @@ test('a saved URL that disagrees with the delivered document gives one warning',
   writeFileSync(join(cwd, 'stardust/current/_crawl-log.json'), '{}');
   for (const [script, ...args] of [
     ['verify.mjs', '--base', base], ['optimize.mjs', '--base', base], ['assemble.mjs'],
-    ['done-check.mjs', '--live-host', base, '--json'], ['seed-redirects.mjs'],
   ]) {
     await t.test(script, async () => {
       writeFileSync(file, JSON.stringify({ pages: [...quiet, ...loud] }));
@@ -166,7 +165,6 @@ test('a saved URL that disagrees with the delivered document gives one warning',
         assert.ok(warnings[i].includes(want), warnings[i]);
       }
       assert.doesNotMatch(stdout, /warning/);
-      if (args.includes('--json')) assert.equal(JSON.parse(stdout).liveChecked, true);
     });
   }
 });

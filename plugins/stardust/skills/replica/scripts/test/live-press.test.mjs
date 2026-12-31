@@ -37,14 +37,11 @@ const s = createServer((q, r) => { if (q.method !== 'GET') got.push(`${q.method}
 const url = `http://127.0.0.1:${s.address().port}/`; const cwd = mkdtempSync(join(tmpdir(), 'live-press-'));
 const run = (file, args) => new Promise((ok) => { const p = spawn(process.execPath, [fileURLToPath(new URL(file, import.meta.url)), ...args], { cwd }); let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => ok({ code, out })); });
 try {
-  const [a, b, c] = await Promise.all([run('../motion-observe.mjs', [url, 'motion.json', '--click', '#more', '--click', '#buy', '--wait', '300']), run('../stitch-shot.mjs', [url, 'shot.png', '1440']), run('../../../diff/scripts/chrome-explore.mjs', [url, 'chrome.json', '--width', '1440', '--plain', '--pace-ms', '0', '--reload-pause-ms', '0'])]);
+  const [a, b] = await Promise.all([run('../motion-observe.mjs', [url, 'motion.json', '--click', '#more', '--click', '#buy', '--wait', '300']), run('../stitch-shot.mjs', [url, 'shot.png', '1440'])]);
   check('motion-observe: what shows something is pressed, what adds to the basket is not, and the record says why', () => {
     assert.equal(a.code, 0, a.out); const w = JSON.parse(readFileSync(join(cwd, 'motion.json'), 'utf8')); const l = w.widgets || w.widgetSamples; assert.equal(l[0].error, undefined); assert.ok(l[0].frames.length); assert.match(l[1].error, /not pressed: "Add to basket" would change something/); assert.match(a.out, /#buy NOT PRESSED/); assert.match(a.out, /stopped.*more-count/);
   });
   check('stitch-shot: the slider goes back to its first slide', () => assert.equal(b.code, 0, b.out));
-  check('chrome-explore: the menu is opened, the basket button is listed and not pressed', () => {
-    assert.equal(c.code, 0, c.out); const l = JSON.parse(readFileSync(join(cwd, 'chrome.json'), 'utf8')).widths[1440].controls; const of = (n) => l.find((x) => x.name === n); assert.ok(of('Products').actions.click.opened, JSON.stringify(l).slice(0, 600)); assert.equal(of('Add to basket').skipped, 'not-pressed'); assert.deepEqual(of('Add to basket').actions, {});
-  });
   check('nothing reached the site, neither from a refused button nor from an allowed one', () => assert.deepEqual(got, []));
 } finally { s.closeAllConnections(); s.close(); rmSync(cwd, { recursive: true, force: true }); }
 console.log(failed ? `\nlive-press: ${failed} check(s) failed` : '\nlive-press: all checks passed'); process.exit(failed ? 1 : 0);

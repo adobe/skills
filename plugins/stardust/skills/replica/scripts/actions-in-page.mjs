@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 
 const LOCK = ['../../stardust/scripts/live-lock.mjs', '../stardust/live-lock.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
-if (!LOCK) throw new Error('actions-in-page: live-lock.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+if (!LOCK) throw new Error('actions-in-page: live-lock.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
 /** What keeps every press from changing anything for the site: the network stop and the names. One file for all skills. */
 export const { lockChanges, pressFacts, sayStopped, waitedFor, whyNot, wouldChange } = await import(LOCK.href);
 

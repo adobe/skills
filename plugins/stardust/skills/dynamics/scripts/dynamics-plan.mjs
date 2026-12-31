@@ -5,7 +5,7 @@
  * Turns `_dynamics.json` into a draft inventory: one row per finding with the
  * four axes pre-filled from the catalogue (class · disposition · reproducibility
  * · status) plus pattern, phase, the owner decision it needs and `target`, the
- * delivery form (block | widget | runtime | content | embed — reference/triage.md
+ * delivery form (block | widget | runtime | content | embed
  * § Target): `widget` for client-compute tools, search boxes, definition-driven
  * forms with no authored copy (form-less control groups), locators and the
  * chrome's sign-in / account / cart UI. Two probes
@@ -23,7 +23,7 @@
  *   --chrome [file]              the header contract (default stardust/chrome/header-contract.json): one row per
  *                                control family it records (menus, drawer, search, cart, account, locale); the UI is
  *                                rebuilt per the contract and gated by chrome-compare, the data side is the row's decision
- * The run curates the draft into `stardust/dynamic-features.md` (reference/triage.md).
+ * The run curates the draft into `stardust/dynamic-features.md`.
  *
  *   node dynamics-plan.mjs [--in stardust/current/_dynamics.json] [--out stardust/dynamics]
  *        [--target-origin https://…] [--auth-header "token …" | --token-env SITE_TOKEN] [--migrated stardust/migrated]
@@ -145,7 +145,7 @@ function knowledgeRows(dir) {
     pattern: f.pattern || 'inspect', disposition: f.disposition, target: f.target || targetFor(f.pattern || 'inspect', { feature: f.name }), reproducibility: f.reproducibility, status: f.status || 'pending', phase: 'spec',
     decision: (f.decisions || []).map((q) => (qs[q] ? `${q}: ${qs[q].effective}${qs[q].answer ? ' (answered)' : ' (default)'}` : q)).join(' · ') || 'none',
   }, f.disposition === 'decided-out' && !(f.decisions || []).some((q) => qs[q]?.answer)
-    ? { flags: ['decided-out without a recorded owner answer: confirm with the owner or pick another disposition (triage.md)'] } : {}));
+    ? { flags: ['decided-out without a recorded owner answer: confirm with the owner or pick another disposition'] } : {}));
 }
 
 /** search-query checks from a spec's probes, grouped by their S feature; resultSelector is the curator's to fill. */
@@ -225,7 +225,7 @@ const batch = rows.filter((r) => r.reproducibility !== 'self' && r.status === 'p
 const md = [
   `<!-- stardust provenance: skill=stardust:dynamics · phase=plan draft · ${draft._provenance.writtenAt} · input ${IN} (${probed} pages, ${rows.length} findings)${TARGET ? ` · target probe ${TARGET}` : ''}${MIGRATED ? ` · reconciled against ${MIGRATED}` : ''}${KNOWLEDGE ? ` · spec knowledge ${KNOWLEDGE}` : ''} -->`,
   '# Dynamic features — draft inventory (curate into `stardust/dynamic-features.md`)', '',
-  'One row per detected finding. Merge duplicates, drop noise, keep every axis honest. Columns: disposition = what we do · target = the delivery form (widget where no authored rows remain) · reproducibility = what it needs · status = where it stands (reference/triage.md).', '',
+  'One row per detected finding. Merge duplicates, drop noise, keep every axis honest. Columns: disposition = what we do · target = the delivery form (widget where no authored rows remain) · reproducibility = what it needs · status = where it stands.', '',
   '| # | id | class | feature | pages | disposition | target | reproducibility | status | pattern | decision needed | notes |', '|---|---|---|---|---|---|---|---|---|---|---|---|',
   ...rows.map((r, i) => `| ${i + 1} | ${r.id} | ${r.class} | ${r.feature.replace(/\|/g, '/')} | ${r.pages}/${r.probed}${r.reach ? ` (reach ${r.reach.pages}/${r.reach.of})` : ''} | ${r.disposition} | ${r.target || '—'} | ${r.reproducibility} | ${r.status} | ${r.pattern} | ${r.decision} | ${[r.hostBound && `**${r.hostBound}**`, r.alreadyDelivered, ...(r.flags || [])].filter(Boolean).join('; ')} |`),
   '', '## Triage', '',

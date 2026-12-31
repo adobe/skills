@@ -1,8 +1,7 @@
 # Check once: how a page is judged
 
 One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the preview host (`aem.page`). It comes first: detailed
-instruments, and scripts or pictures of your own that compare, only where it flagged something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
-where the two differ on when something is measured, this page wins.
+instruments, and scripts or pictures of your own that compare, only where it flagged something. This page is enough to use it.
 
 ```bash
 C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mjs
@@ -163,8 +162,7 @@ once without `--only` (what did not change costs nothing) and publish everything
 compares the two hosts without a browser: documents, menu and footer, indexes, redirects, code. Publish or push what it
 names as `left`. An old file in the cache is a `note`: copy it to the report, never wait for it.
 
-**What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
-(`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
+**What is not run:** a confirmation round after a pass, a second roster table, the wide report.
 
 **Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address
 must be the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.

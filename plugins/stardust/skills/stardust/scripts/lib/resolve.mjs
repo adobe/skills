@@ -23,8 +23,8 @@ const LIB_DIR = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_SKILLS = resolve(LIB_DIR, '..', '..', '..'); // skills/            (plugin tree)
 const PROJECT_SCRIPTS = resolve(LIB_DIR, '..', '..');     // stardust/scripts/  (project copy)
 
-/** Which layout this file sits in: the plugin tree has the master SKILL.md beside its scripts dir. */
-export const layout = () => (existsSync(join(PLUGIN_SKILLS, 'stardust', 'SKILL.md')) ? 'plugin' : 'project');
+/** Which layout this file sits in: the plugin tree has a SKILL.md, a project copy has none. */
+export const layout = () => (existsSync(join(PLUGIN_SKILLS, 'replica', 'SKILL.md')) ? 'plugin' : 'project');
 
 /** The two places a sibling skill's script can be, in lookup order. */
 export const siblingCandidates = (skill, file) => [join(PLUGIN_SKILLS, skill, 'scripts', file), join(PROJECT_SCRIPTS, skill, file)];

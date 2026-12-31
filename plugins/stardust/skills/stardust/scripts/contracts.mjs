@@ -3,7 +3,7 @@
  * names and the widget contract, kinds, the dynamics taxonomy, the DA token source, the measured sizing model, the design tokens, the design files' readers, when two URLs are the same page, the paced delivery-host fetch, when bytes are a picture (lib/*.mjs, lib/README.md has the
  * map) and the sibling-script resolver (lib/resolve.mjs). Library, no CLI; pure, nothing runs on import.
  *
- * It ships and resolves the way browser.mjs does: Setup step 7 (skills/stardust/SKILL.md) copies this scripts dir, lib/
+ * It ships and resolves the way browser.mjs does: replica SKILL.md § Tools copies this scripts dir, lib/
  * included, to stardust/scripts/stardust/, and a consumer looks in both layouts:
  *
  *   const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']

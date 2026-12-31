@@ -73,7 +73,7 @@ advance  moves every named page to <status>: appends { status, at[, approvedBy] 
          (exit 1) unless every named page is gatesOk in <dir>/reskin/ledger.json; --by user is not.
          Backward moves exit 2 unless --force. All-or-nothing: one bad slug, nothing is written.
          --history-only appends the history entry and leaves status untouched (re-running prototype
-         after approved does not demote — state-machine.md § Linearity rule); no direction check,
+         after approved does not demote); no direction check,
          stale untouched, paths still set. Not combinable with --force.
          A value flag followed by nothing or by another --flag is a usage error.
 summary  prints page counts by status (and the slugs per status with --slugs).
@@ -175,7 +175,7 @@ export function advance(state, slugs, { to, by = null, prototype = null, migrate
   const bad = plan.filter((m) => m.kind === 'backward' || m.kind === 'unknown-from');
   if (bad.length && !force) {
     throw new UsageError(bad.map((m) => (m.kind === 'backward'
-      ? `${m.slug}: ${m.from} → ${to} moves backward; a page never moves backward (state-machine.md § Linearity rule). Re-run the producing phase to append a fresh entry at its current status, or pass --force to override.`
+      ? `${m.slug}: ${m.from} → ${to} moves backward; a page never moves backward. Re-run the producing phase to append a fresh entry at its current status, or pass --force to override.`
       : `${m.slug}: current status "${m.from}" is not in the lifecycle (${ORDER.join(' → ')}); pass --force to move it to ${to}.`)).join('\n'));
   }
   const cleared = [];
@@ -241,7 +241,7 @@ function parseArgs(argv) {
     else if (a === '--prototype') opts.prototype = need();
     else if (a === '--migrated') opts.migrated = need();
     else if (a === '--skill') opts.skill = need();
-    else if (a === '--gate' || a === '--note') throw new UsageError(`${a} is not accepted: a state.json history entry carries status, at and approvedBy only (state-machine.md § File). Gate evidence belongs in the producing skill's own ledger; free-text notes belong in stardust/journal.md.`);
+    else if (a === '--gate' || a === '--note') throw new UsageError(`${a} is not accepted: a state.json history entry carries status, at and approvedBy only. Gate evidence belongs in the producing skill's own ledger; free-text notes belong in stardust/journal.md.`);
     else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
     else pos.push(a);
   }

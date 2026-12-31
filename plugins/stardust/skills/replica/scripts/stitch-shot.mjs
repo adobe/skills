@@ -211,7 +211,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!BROWSER) {
-  console.error('stitch-shot: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  console.error('stitch-shot: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools).');
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
@@ -1043,7 +1043,7 @@ export function fontCheckOutcome(faces, error) {
 export function fontCheckLines({ fontsFailed, fontCheck } = {}) {
   if (!Array.isArray(fontsFailed)) return [`stitch-shot WARNING: font-load check failed (${String(fontCheck || 'failed: unknown').replace(/^failed: /, '')}) — the record says fontsFailed: null (not checked): no face is known to have loaded`];
   if (!fontsFailed.length) return [];
-  return [`stitch-shot WARNING: FONT LOAD FAILED for declared face(s) ${fontsFailed.join(', ')} — this capture renders fallback type for them (silent false measurement, F-B2 class): the file failed to fetch, or a local() source names a font this browser does not have (recreation-procedure.md § Fonts policy). Verify the face loads in a real browser: instrument-induced → fix the capture before gating; genuinely broken on the live site → log as capture-state.`];
+  return [`stitch-shot WARNING: FONT LOAD FAILED for declared face(s) ${fontsFailed.join(', ')} — this capture renders fallback type for them (silent false measurement, F-B2 class): the file failed to fetch, or a local() source names a font this browser does not have. Verify the face loads in a real browser: instrument-induced → fix the capture before gating; genuinely broken on the live site → log as capture-state.`];
 }
 
 // Dismiss both overlay classes (consent + timed marketing modals) via
@@ -1290,7 +1290,7 @@ export const expectUrlFor = (url, opts) => (opts.build ? null : opts.expectUrl |
 const SNAPSHOT_LIB = ['../../diff/scripts/live-snapshot-capture.mjs', '../diff/live-snapshot-capture.mjs'].map((p) => new URL(p, import.meta.url));
 async function takeSnapshot(page, url, opts, { html, status, tier, alive }) {
   const lib = SNAPSHOT_LIB.find((u) => existsSync(u));
-  if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Setup)`);
+  if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Tools)`);
   const { captureSnapshot, writeSnapshot } = await import(lib.href);
   const { measureChrome, PROBE_VERSION } = await import(new URL('./chrome-parity.mjs', import.meta.url).href);
   const { specFor } = await import(new URL('live-snapshot.mjs', lib).href);
@@ -1673,7 +1673,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       // the one clamped to the CURRENT height: a document that shrank under
       // the scroll is at its (new) bottom, not stalled.
       if (scrollStalled(prevActualY, actualY, target)) {
-        throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead (source-fidelity-gate.md § Hardening rule 13).`);
+        throw new Error(`scroll stall at chunk target ${target}px: window scroll is a no-op (window.scrollY stuck at ${actualY}px) while the document reports ${totalH}px — likely an inner scroll container / scroll-jacked layout (html/body overflow:hidden). Stitched capture cannot measure this page class (capturing the inner scroller is future work): record the page as gate-blocked for the pixel probe, rely on content-diff/visual-diff against this URL and tell the user. Never gate against another rendering of it (a static, print, AMP or no-JS mode) instead.`);
       }
       prevActualY = actualY;
       const buf = await page.screenshot(opts.still && freeze === 'applied' ? { caret: 'initial' } : {}); // the freeze hides the text cursor: Playwright, hiding it again, would write to every field, and the page would not be still

@@ -626,7 +626,7 @@ const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-ses
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
   const diff = siblingPath('diff', 'measure-live.mjs');
-  if (!diff) throw new Error('the diff scripts are not beside this directory (replica SKILL.md § Setup, step 3)');
+  if (!diff) throw new Error('the diff scripts are not beside this directory (replica SKILL.md § Tools)');
   return { diffDir: dirname(diff) };
 }
 
@@ -673,7 +673,7 @@ export const againText = (all) => [...[['taken again, the live page shows this o
 const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(from, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
 const OWN_PAGE = ['../../stardust/scripts/own-page.mjs', '../stardust/own-page.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 const OWN_JOB = ['../../stardust/scripts/own-job.mjs', '../stardust/own-job.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); // older copies of the scripts lack it: then nothing is refused
-const ownPage = () => { if (!OWN_PAGE) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); return import(OWN_PAGE.href); };
+const ownPage = () => { if (!OWN_PAGE) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/replica/SKILL.md § Tools)'); return import(OWN_PAGE.href); };
 /** The widths at which the live server gives a sister site's page and no other: they have no live picture and are not judged, the page cannot pass. → Map width → the host or words it came with */
 const awayOf = (slug) => new Map(readJson(join(CURRENT, 'other-site.json'), []).filter((r) => r.open && r.slug === slug && r.at !== 'saved').map((r) => [Number(r.at), r.host || `"${r.words.here.join('", "')}"`]));
 const AWAY = (what) => `not judged: the live server gives another site's page at this width (${what})`;
