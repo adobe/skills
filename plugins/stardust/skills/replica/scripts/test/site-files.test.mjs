@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ASKED_MAX, CODE_ALL, CODE_MAX, PDF_MAX, addressOf, copyLines, filesIn, filesOf, isOwn, judge, leftFiles, leftLine, nameOf, ownHosts, recordOrNone, redirectRows, rowsLeft, staysLines, take } from '../site-files.mjs';
+import { ASKED_APART, ASKED_MAX, CODE_ALL, CODE_MAX, PDF_MAX, addressOf, cdnLines, copyLines, filesIn, filesOf, isOwn, judge, leftFiles, leftLine, nameOf, ownHosts, recordOrNone, redirectRows, rowsLeft, staysLines, take } from '../site-files.mjs';
 
 let failed = 0; const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.error(`✗ ${name}\n  ${e.stack}`); } };
 const SITE = 'https://www.example.com/'; const pdf = (n = 20) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(n)]);
@@ -39,8 +39,8 @@ await check('what an answer means', async () => {
   const big = await of(A, res(pdf(), { 'content-length': String(PDF_MAX + 1) })); assert.equal(big.state, 'too large'); assert.equal(big.bytes, PDF_MAX + 1); assert.equal((await of(A, res(pdf(PDF_MAX)))).state, 'too large');
   assert.equal((await of(I, res('BEGIN:VCALENDAR', { type: 'text/calendar' }))).state, 'taken'); assert.match((await of(I, res(Buffer.alloc(CODE_MAX + 1), { type: 'text/calendar' }))).why, /a file of the repository may have/); assert.match((await of(I, res(Buffer.alloc(99), { type: 'text/calendar' }), 50)).why, /all files of the repository together/); assert.ok(CODE_ALL > CODE_MAX);
 });
-const project = async (answers, { record = null, pages, texts = [], root = mkdtempSync(join(tmpdir(), 'files-')) } = {}) => {
-  const asked = []; const said = []; let busy = 0; const r = await take({ source: SITE, pages, texts, record, root, log: (l) => said.push(l), ask: async (a) => { assert.equal(busy, 0, 'one after the other'); busy += 1; asked.push(a); await new Promise((ok) => { setTimeout(ok, 2); }); busy -= 1; const x = answers[new URL(a).pathname]; if (x instanceof Error) throw x; return x(); } }); return { r, asked, said, root };
+const project = async (answers, { record = null, now, pages, texts = [], root = mkdtempSync(join(tmpdir(), 'files-')) } = {}) => {
+  const asked = []; const said = []; let busy = 0; const r = await take({ source: SITE, pages, texts, record, root, now, log: (l) => said.push(l), ask: async (a) => { assert.equal(busy, 0, 'one after the other'); busy += 1; asked.push(a); await new Promise((ok) => { setTimeout(ok, 2); }); busy -= 1; const x = answers[new URL(a).pathname]; if (x instanceof Error) throw x; return x(); } }); return { r, asked, said, root };
 };
 const page = (...links) => [{ slug: 'a', url: SITE, links }];
 await check('each file once: into its folder by its kind, a second call asks for nothing, one whose link was changed to ours stays known', async () => {
@@ -60,9 +60,10 @@ await check('links that are left: to a file that is here or was never asked for;
   assert.deepEqual(leftFiles(`<a href="${SITE}x.pdf#page=2">x</a>`, record, none), [{ address: `${SITE}x.pdf`, ours: '/media/files/x.pdf' }]); const l = leftFiles('<a href="/new.pdf">n</a>', record, none); assert.equal(l[0].why, 'nobody has asked for it yet'); assert.deepEqual(leftFiles('<a href="/new.pdf">n</a>', record, (p) => p === '/new.pdf'), []);
   assert.match(leftLine(l), /^1 link to a file on the old site, .*new\.pdf \(nobody has asked/); assert.deepEqual(leftFiles('<a href="/new.pdf">n</a>', null), []); assert.deepEqual(staysLines(record).length, 2); assert.match(staysLines(record)[0], /big\.pdf \(a\) is too large for the new site: 28\.6 MB/);
 });
-await check('an address that never gives the file is asked for in three calls, not in a fourth; then the owner reads what it answered and the page passes; asked anew when it is taken out', async () => {
+await check('an address that never gives the file is asked for three times, ten minutes apart, not a fourth time; a call in between asks and does not count; then the owner reads what it answered and the page passes; asked anew when it is taken out', async () => {
   const answers = { '/1.pdf': () => res('<html>sign in', { type: 'text/html' }) }; let record = null; const link = `<a href="${SITE}1.pdf">1</a>`; const none = () => false;
-  for (let i = 1; i <= ASKED_MAX; i += 1) { const x = await project(answers, { pages: page('/1.pdf'), record }); record = x.r; assert.deepEqual([x.asked.length, record.files[0].asked], [1, i]); if (i < ASKED_MAX) assert.match(leftLine(leftFiles(link, record, none)), new RegExp(`answers with a page, not with the file, asked ${i} of 3 times: site-files`)); }
+  let t = Date.parse('2026-12-31T09:00:00Z'); const now = () => t; const call = async (n) => { const x = await project(answers, { pages: page('/1.pdf'), record, now }); record = x.r; assert.deepEqual([x.asked.length, record.files[0].asked], [1, n]); };
+  for (let i = 1; i <= ASKED_MAX; i += 1) { await call(i); if (i === ASKED_MAX) break; t += ASKED_APART - 1; await call(i); assert.equal(record.files[0].state, 'unanswered'); if (i === 1) assert.match(leftLine(leftFiles(link, record, none)), /asked 1 of 3 times, the next counts from 09:10 UTC: site-files/); t += 1; if (i < ASKED_MAX) assert.match(leftLine(leftFiles(link, record, none)), new RegExp(`answers with a page, not with the file, asked ${i} of 3 times, the next counts from \\d\\d:\\d\\d UTC: site-files`)); }
   assert.equal(record.files[0].state, 'not to be had'); assert.deepEqual(leftFiles(link, record, none), []); assert.match(staysLines(record)[0], /1\.pdf \(a\) was asked for 3 times and did not come \(answers with a page, not with the file\)/);
   assert.deepEqual((await project(answers, { pages: page('/1.pdf'), record })).asked, []); assert.equal((await project({ '/1.pdf': () => res(pdf()) }, { pages: page('/1.pdf'), record: { ...record, files: [] } })).r.files[0].state, 'taken');
 });
@@ -77,6 +78,7 @@ await check('calendars and tables that came along are named with their day; a PD
 await check('the old paths: rows for the sheet, a rule at the CDN where it cannot match; none for another host, for the same path, for a file that did not come; what a list has already is not said again', () => {
   const f = (address, ours, state = 'taken') => ({ address, ours, state, on: ['a'] }); const record = { source: SITE, files: [f(`${SITE}d/Plan_1.pdf`, '/media/files/plan-1.pdf'), f('https://example.com/x.pdf', '/media/files/x.pdf'), f(`${SITE}d/a%20b.pdf`, '/media/files/a-b.pdf'), f(`${SITE}get.pdf?id=2`, '/media/files/get.pdf'), f('https://files.example.com/y.pdf', '/media/files/y.pdf'), f(`${SITE}files/c.ics`, '/files/c.ics'), f(`${SITE}z.pdf`, undefined, 'gone')] };
   assert.deepEqual(redirectRows(record), { rows: [['/d/Plan_1.pdf', '/media/files/plan-1.pdf'], ['/x.pdf', '/media/files/x.pdf']], cdn: [['/d/a%20b.pdf', '/media/files/a-b.pdf'], ['/get.pdf?id=2', '/media/files/get.pdf']] });
+  assert.equal(cdnLines(record)[0], "the old path of a file needs a rule at the CDN, the redirects sheet can't match it: /d/a%20b.pdf → /media/files/a-b.pdf"); assert.deepEqual(cdnLines(null), []);
   const dir = mkdtempSync(join(tmpdir(), 'files-')); const at = { tsv: join(dir, 'redirects.tsv'), json: join(dir, 'content/redirects.json') }; assert.equal(rowsLeft(record, at).length, 2); writeFileSync(at.tsv, '# rows\n/x.pdf\t/media/files/x.pdf\n'); assert.deepEqual(rowsLeft(record, at).map((x) => x[0]), ['/d/Plan_1.pdf']); mkdirSync(join(dir, 'content')); writeFileSync(at.json, '{"data":[{"Source":"/d/Plan_1.pdf","Destination":"/media/files/plan-1.pdf"}]}'); assert.deepEqual(rowsLeft(record, at), []); assert.deepEqual(rowsLeft(null, at), []); rmSync(dir, { recursive: true });
 });
 if (failed) { console.error(`\nsite-files: ${failed} failed`); process.exit(1); } console.log('\nsite-files: all checks passed');

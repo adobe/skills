@@ -22,7 +22,8 @@
  *          refused     the live server gave it to nobody without a sign-in, or not to this machine: as above
  *          gone        the live site's own link is broken (404, 410)
  *          unanswered  no answer, or one that is not a file: asked for again by the next call, `asked` counts
- *          not to be had   the same after the third call: the link keeps its old address, the owner reads what it answered
+ *                          the askings that came ten minutes or more after the one counted before (`counted`)
+ *          not to be had   the same after the third of them: the link keeps its old address, the owner reads what it answered
  *          null        not asked for yet: the page with the link does not pass
  *        PDFs under stardust/current/files/, uploaded with
  *          da-media-upload.mjs --scope files --dir stardust/current/files      → /media/files/<name>.pdf
@@ -46,9 +47,11 @@ export const PDF_MAX = 20 * 1024 * 1024;
 export const CODE_MAX = 1024 * 1024;
 export const CODE_ALL = 3 * 1024 * 1024;
 export const KINDS = /\.(pdf|ics|csv|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|epub|zip|kmz?|gpx|mp3)$/i;
-/** So often an address is asked for, in calls of their own, before it counts as one nobody gets. */
+/** So often an address is asked for before it counts as one nobody gets. An asking counts when it is this long after the last one that counted: an outage of a minute is none. */
 export const ASKED_MAX = 3;
+export const ASKED_APART = 10 * 60 * 1000;
 const ENDED = new Set(['too large', 'refused', 'gone', 'not to be had']); // the link keeps its address, the owner reads why
+const askedOf = (f) => `asked ${f.asked || 1} of ${ASKED_MAX} times, the next counts from ${new Date(Date.parse(f.counted || f.at || 0) + ASKED_APART).toISOString().slice(11, 16)} UTC`;
 const FINAL = new Set(['taken', ...ENDED]);
 const DATED = /\.(ics|csv|xlsx?|ods)$/i; // the live one may be renewed: ours is the copy of one day
 const urlOf = (a, base) => { try { return new URL(a, base); } catch { return null; } };
@@ -114,7 +117,7 @@ export function leftFiles(text, record, here = inRepository) {
   if (!record || !record.hosts) return []; const by = new Map((record.files || []).map((f) => [f.address, f]));
   const ours = new Set((record.files || []).map((f) => f.ours).filter(Boolean)); return [...new Set(linksIn(text).filter((l) => !onOurs(l, record.source, ours, here)).map((l) => addressOf(l, record.source)).filter(Boolean))].filter((a) => isOwn(a, record.hosts)).flatMap((address) => {
     const f = by.get(address); if (f && ENDED.has(f.state)) return [];
-    return [f && f.state === 'taken' ? { address, ours: f.ours } : { address, why: f && f.why ? `${f.why}, asked ${f.asked || 1} of ${ASKED_MAX} times` : 'nobody has asked for it yet' }];
+    return [f && f.state === 'taken' ? { address, ours: f.ours } : { address, why: f && f.why ? `${f.why}, ${askedOf(f)}` : 'nobody has asked for it yet' }];
   });
 }
 export const leftLine = (l) => `${l.length} link${l.length > 1 ? 's' : ''} to a file on the old site, which ends when the domain moves: ${l.slice(0, 3).map((x) => (x.ours ? `${x.address}, it is here as ${x.ours}` : `${x.address} (${x.why}: site-files.mjs)`)).join('; ')}${l.length > 3 ? `; and ${l.length - 3} more` : ''}`;
@@ -130,6 +133,8 @@ export function redirectRows(record) {
   for (const f of record.files || []) if (f.state === 'taken' && f.ours) { const u = new URL(f.address); if (bare(u.host) !== own || u.pathname === f.ours) continue; if (u.search || /[^A-Za-z0-9._~/-]/.test(u.pathname)) cdn.push([`${u.pathname}${u.search}`, f.ours]); else rows.set(u.pathname, f.ours); } // eslint-disable-line no-continue
   return { rows: [...rows], cdn };
 }
+/** For the report: old paths only the CDN can lead on. */
+export const cdnLines = (record) => redirectRows(record).cdn.map(([from, to]) => `the old path of a file needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`);
 /** The rows that neither stardust/redirects.tsv nor content/redirects.json has. */
 export function rowsLeft(record, { tsv = 'stardust/redirects.tsv', json = 'content/redirects.json' } = {}) {
   const has = new Set([...(existsSync(tsv) ? readFileSync(tsv, 'utf8') : '').split('\n').map((l) => l.split('\t')[0].trim()), ...((readJson(json) || {}).data || []).map((x) => x && (x.Source || x.source))]); return redirectRows(record).rows.filter(([from]) => !has.has(from));
@@ -137,7 +142,7 @@ export function rowsLeft(record, { tsv = 'stardust/redirects.tsv', json = 'conte
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 /** Asks for what the record lacks. ask(address) → a Response. Injected in tests. → the record, written after every file. */
-export async function take({ source, pages, texts, record, root = '.', ask, log = console.log, save = () => {} }) {
+export async function take({ source, pages, texts, record, root = '.', ask, log = console.log, save = () => {}, now = Date.now }) {
   const known = new Map(((record || {}).files || []).map((f) => [f.address, f])); const { hosts, files } = filesOf({ source, pages, texts, ours: [...known.values()].map((f) => f.ours).filter(Boolean) }); const ended = new Map();
   for (const f of known.values()) if (!files.some((x) => x.address === f.address)) files.push({ address: f.address, on: f.on }); // the link was changed to `ours`: the file stays known
   const list = files.map((f) => ({ ...known.get(f.address), ...f, on: [...new Set([...((known.get(f.address) || {}).on || []), ...f.on])], state: (known.get(f.address) || {}).state || null })); const used = new Set(list.map((f) => f.ours && f.ours.split('/').pop()).filter(Boolean)); const out = { source, hosts, files: list };
@@ -148,7 +153,7 @@ export async function take({ source, pages, texts, record, root = '.', ask, log 
     const { host } = new URL(f.address); for (const k of ['why', 'status', 'bytes', 'ms', 'at']) delete f[k];
     if (ended.has(host)) { Object.assign(f, { state: 'refused', why: `not asked for: ${host} ${ended.get(host)} for another file` }); save(out); continue; } // eslint-disable-line no-continue
     const from = Date.now(); let r; try { r = await judge(f.address, await ask(f.address), room); } catch (e) { r = e.name === 'BotChallengeError' ? { state: 'refused', why: e.message.slice(0, 160) } : { state: 'unanswered', why: String((e.cause && e.cause.code) || e.message).slice(0, 160) }; }
-    const { body, ...said } = r; Object.assign(f, said, { ms: Date.now() - from, asked: (f.asked || 0) + 1, at: new Date().toISOString() }); if (f.state === 'unanswered' && f.asked >= ASKED_MAX) f.state = 'not to be had';
+    const { body, ...said } = r; Object.assign(f, said, { ms: Date.now() - from, at: new Date(now()).toISOString() }); if (!f.counted || now() - Date.parse(f.counted) >= ASKED_APART) Object.assign(f, { asked: (f.asked || 0) + 1, counted: f.at }); if (f.state === 'unanswered' && f.asked >= ASKED_MAX) f.state = 'not to be had';
     if (r.state === 'refused') { ended.set(host, r.why); log(`NOW: site-files: ${host} ${r.why} for ${f.address}. No more files are asked of it, and none another way`); }
     if (body) {
       if (!f.ours) { const name = nameOf(f.address, used); used.add(name); f.ours = isPdf(f.address) ? `/media/files/${name}` : `/${IN_REPOSITORY}/${name}`; } const name = f.ours.split('/').pop();
@@ -184,10 +189,10 @@ async function main(argv) {
   const save = (r) => { mkdirSync(dirname(RECORD), { recursive: true }); writeFileSync(`${RECORD}.new`, `${JSON.stringify(r, null, 1)}\n`); renameSync(`${RECORD}.new`, RECORD); }; const { pages, texts } = read({ current: arg('current'), content: arg('content') });
   const r = await take({ source, pages, texts, record, ask, save }); const of = (s) => r.files.filter((f) => f.state === s); const pdf = of('taken').filter((f) => isPdf(f.address)); const took = of('taken').filter((f) => f.ms);
   if (argv.includes('--list')) for (const f of r.files) console.log(`${f.state}: ${f.address}${f.ours ? ` → ${f.ours}` : ''}${f.bytes ? `, ${mb(f.bytes)}` : ''}`);
-  for (const l of staysLines(r)) console.log(l); for (const f of of('unanswered')) console.log(`not here yet: ${f.address} (${f.why}, asked ${f.asked} of ${ASKED_MAX} times). Call this again`);
+  for (const l of staysLines(r)) console.log(l); for (const f of of('unanswered')) console.log(`not here yet: ${f.address} (${f.why}, ${askedOf(f)}). Call this again then`);
   console.log(`site-files: ${r.files.length} file(s) behind links${took.length ? `, ${(took.reduce((n, f) => n + f.ms, 0) / took.length / 1000).toFixed(1)} s each` : ''}: ${['taken', 'too large', 'refused', 'gone', 'not to be had', 'unanswered'].filter((s) => of(s).length).map((s) => `${of(s).length} ${s}`).join(', ') || 'nothing to do'} · ${RECORD}`);
   if (pdf.length) console.log(`${pdf.length} PDF(s): da-media-upload.mjs --scope files --dir ${TAKEN}, and in the documents \`ours\` of the record in place of \`address\``);
-  const left = rowsLeft(r); const { cdn } = redirectRows(r); if (left.length) console.log(`${left.length} row(s) for stardust/redirects.tsv, other sites link to the old paths:\n${left.map((x) => x.join('\t')).join('\n')}`); for (const x of cdn) console.log(`the redirects sheet can't match ${x[0]} → ${x[1]}: a rule at the CDN`);
+  const left = rowsLeft(r); if (left.length) console.log(`${left.length} row(s) for stardust/redirects.tsv, other sites link to the old paths:\n${left.map((x) => x.join('\t')).join('\n')}`); for (const l of cdnLines(r)) console.log(l);
   return 0;
 }
 const real = (f) => { try { return realpathSync(f); } catch { return f; } };

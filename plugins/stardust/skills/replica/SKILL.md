@@ -87,8 +87,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   them in `stardust/replica/site-files.json`. Write each file's `ours` in place of its `address`, upload the PDFs with the
   command that `freeze` prints, commit `files/`, and put the rows it prints into `stardust/redirects.tsv`: other sites link
   to the old paths. A page with a link left to a file on the old site does not pass, unless the file is too large, the site
-  refused it, or three calls did not bring it. `close-run.mjs` names those for the owner, and each calendar or table with
-  the day of its copy.
+  refused it, or three askings, ten minutes or more apart, did not bring it. `close-run.mjs` names those for the owner, each
+  calendar or table with the day of its copy, and the old paths that need a rule at the CDN.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
   401 there is normal. A busy live server can answer an image address with an error page: the upload refuses it, download
   it again. Where the source lists copies of an image (`srcset`), take its largest resized copy, not the original upload,

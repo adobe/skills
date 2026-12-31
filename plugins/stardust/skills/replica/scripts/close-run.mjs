@@ -57,7 +57,7 @@ import { oldAddresses, oldAddressFile, oldAddressLine } from './old-address.mjs'
 import { turnRepairs } from './capture-clock.mjs';
 import { followRepairs } from './capture-follow.mjs';
 import { cardRepairs, overRepairs } from './card-links.mjs';
-import { copyLines, leftFiles, leftLine, read as filesSide, recordOrNone, rowsLeft, staysLines } from './site-files.mjs';
+import { cdnLines, copyLines, leftFiles, leftLine, read as filesSide, recordOrNone, rowsLeft, staysLines } from './site-files.mjs';
 import { pictureRepairs, wideRepairs } from './picture-size.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { markRepairs } from './menu-mark.mjs';
@@ -241,7 +241,7 @@ export async function closeRun(argv, tools = TOOLS) {
   const hand = handNow(); console.log(hand);
   const old = oldAddresses({ source: arg('source'), content: arg('content') || 'content' }); const beforeMove = oldAddressLine(old, arg('source'), MOVE);
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
-  for (const l of [...staysLines(kept), ...copyLines(kept)]) console.log(`for the owner's list — ${l}`);
+  for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept)]) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
