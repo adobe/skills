@@ -43,6 +43,7 @@ export const LIBRARIES = {
   'replica/scripts/card-links.mjs': 'library: cards whose picture leads nowhere on ours and opens the page on the live site, imported by check-once and close-run; no CLI',
   'replica/scripts/link-names.mjs': 'library: where a link without words of its own leads, found by its name or the heading of its card, imported by check-once; no CLI',
   'replica/scripts/reader-heads.mjs': 'library: headings for screen readers only that the live page has and ours lacks, imported by check-once; no CLI',
+  'replica/scripts/day-later.mjs': 'library: our page a day and three weeks after its picture, what a card has lost by then, imported by check-once; no CLI',
   'replica/scripts/day-designs.mjs': 'library: a place of ours that follows the clock, looked at once at every hour, imported by check-once; no CLI',
   'replica/scripts/live-sheets.mjs': 'library: the style sheets of a live page, kept from the answers of its freeze, imported by stitch-shot, reference and page-file; no CLI',
   'replica/scripts/capture-follow.mjs': 'library: what keeps its place in the window while the page is scrolled, on both sides, imported by stitch-shot, check-once and close-run; no CLI',
