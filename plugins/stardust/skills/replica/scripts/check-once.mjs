@@ -2133,7 +2133,7 @@ const onceMore = (last, again) => (!last ? '' : again ? ': it gets one more chec
 /** The last line of a check whose home page failed: it is repaired and checked by itself, before anything else is. → a line, or null when it has no check left. Pure. */
 export function homeNext({ slug, row, fails, again, early = false }) {
   const last = fails >= ROUNDS; if (row.pass || row.owed || row.error || (last && again && early)) return null;
-  return `NEXT: the home page. Repair all its causes in one go: ${causesOf(row.reasons)}. Then publish it and check it alone (--only ${slug}${onceMore(last, again)}), before you check anything else`;
+  return `NEXT: the home page. Repair all its causes in one go: ${causesOf(row.reasons)}. Then publish it and check it alone (--only ${slug}${onceMore(last, again)}), before you build or check anything else`;
 }
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);

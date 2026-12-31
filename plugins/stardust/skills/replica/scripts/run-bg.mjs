@@ -69,7 +69,9 @@
  *        While check-once.mjs captures or checks and a page type can be built
  *        of which no page is published, home first, it does not wait at all: it
  *        ends at once with that work as its last line, once for each type. A later
- *        wait sits as usual and still names the work last.
+ *        wait sits as usual and still names the work last. The home page goes
+ *        before them while its last check failed and none is under way, for an
+ *        hour from its first: `wait` and `status` end with it, whatever runs.
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes. Such a
@@ -450,10 +452,10 @@ function waitsInOne(dir, asked) {
   } };
 }
 
-/** While check-once.mjs captures or checks: the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
+/** The home page while it failed and waits for its next check; else, while check-once.mjs captures or checks, the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
 const isCheck = (st) => [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x));
-const workBeside = (pending) => (pending.some(isCheck) ? openWork(process.cwd()) : []);
-const openBeside = (dir, names, sat = 0) => { const open = workBeside(names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };
+const workBeside = (dir, pending) => openWork(process.cwd(), listJobs(dir).filter(isPending).map((st) => ({ args: [st.cmd, ...(st.args || [])], from: Date.parse(st.launchedAt || st.queuedAt) })), pending.some(isCheck));
+const openBeside = (dir, names, sat = 0) => { const open = workBeside(dir, names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };
 const withWork = (text, open) => (open.length ? `${text.replace(' — run `wait` again as your next step', ' — it goes on by itself')}\n${openLine(open)}` : text);
 export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false, commit = false } = {}) {
   if (!Number.isFinite(maxSec) || maxSec < 0) throw new UsageError(`run-bg: --max must be a number of seconds\n${HELP}`);
@@ -466,7 +468,7 @@ export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, gre
   for (;;) {
     if (commit && first) { const now = tips(); if (now && String(now) !== at) { at = String(now); if (commitsAfter(first).length) { arrived = true; break; } } }
     const pending = names.map((n) => readState(dir, n)).filter((st) => st && isPending(st));
-    if ((!pending.length && !(commit && first && !names.length)) || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name)) || untold(dir, workBeside(pending)).length) break;
+    if ((!pending.length && !(commit && first && !names.length)) || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name)) || untold(dir, workBeside(dir, pending)).length) break;
     await sleep(Math.min(POLL_MS, Math.max(50, ceilingSec * 1000 - (Date.now() - t0))));
   }
   const r = names.length || !commit ? tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec }) : { text: arrived ? '' : `run-bg: no commit within ${Math.round((Date.now() - t0) / 1000)}s: run \`wait --commit\` again as your next step`, pending: 0 };

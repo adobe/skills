@@ -36,7 +36,8 @@ goes on. Repair it first, publish it, shared code too, and check it alone beside
 (`run-bg.mjs start --slots 9 … --only <home>`); nobody comes along then. It has the same three rounds as every page. After
 the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, it gets one more at once, this
 once only; then go on with the others.
-A check whose home page failed ends with `NEXT: the home page`: do that before you check anything else.
+A check whose home page failed ends with `NEXT: the home page`: do that before you build or check anything else. `run-bg.mjs status` and `wait` say it
+again, with the command, until that check runs or the hour is over.
 A check that judges the home page again begins with `NOW: do not wait for this check` and the page type to build meanwhile, while one has no page.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
