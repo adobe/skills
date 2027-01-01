@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dismissOverlays, feedbackBox, feedbackOf, newContext, newLiveContext, openBrowser } from '../browser.mjs';
+import { dismissOverlays, feedbackBox, feedbackOf, newContext, newLiveContext, openBrowser, uncounted } from '../browser.mjs';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1200)}`); } };
@@ -33,7 +33,7 @@ const listen = (answer) => new Promise((ok) => { const s = createServer(answer);
 const BOX = `(() => { const late = Number(new URL(document.currentScript.src).searchParams.get('late')); const show = () => { if (document.getElementById('survey_1')) return; const d = document.createElement('div'); d.id = 'survey_1'; d.className = '_hj-widget-container';
   d.innerHTML = innerWidth < 500 ? '<div class="hj-survey-bar" style="position:fixed;left:0;right:0;bottom:0;z-index:99;background:#3301c2;padding:10px"><button aria-label="Show survey" style="width:100%">Did you find the information on this page useful?</button></div>' : '<div class="hj-survey-box" style="position:fixed;right:24px;bottom:0;z-index:99;background:#3301c2;color:#fff;padding:20px"><button aria-label="Hide survey">v</button><p>Did you find the information on this page useful?</p><form><input name="why"><button>Next</button></form></div>'; document.body.append(d); };
   window.hj = show; setTimeout(show, late); })();`;
-const service = await listen((q, r) => { hits.push(q.url); const frame = q.url.startsWith('/in-the-text'); r.writeHead(200, { 'content-type': frame ? 'text/html' : 'text/javascript' }); r.end(frame ? '<p>A survey in the text</p>' : BOX); }); const H = `http://static.hotjar.com:${service.port}`;
+const service = await listen((q, r) => { hits.push(q.url); const frame = q.url.startsWith('/in-the-text'); r.writeHead(200, { 'content-type': frame ? 'text/html' : 'text/javascript' }); r.end(frame ? '<p id="w"></p><script src="/its-words.js"></script>' : q.url === '/its-words.js' ? "document.getElementById('w').textContent = 'A survey in the text'" : BOX); }); const H = `http://static.hotjar.com:${service.port}`;
 const html = (late, frame = true) => `<!doctype html><title>x</title><body style="margin:0"><main><h1>Training</h1><p>${'Words of the page. '.repeat(40)}</p><button id="give" onclick="hj('open')">Give feedback</button><form id="own" action="/feedback"><label>Was this page useful? <textarea name="comment"></textarea></label><button>Send feedback</button></form>
  ${frame ? `<iframe id="in-text" src="${H}/in-the-text" width="300" height="100"></iframe>` : ''}</main><script>window.hj = window.hj || function () { (hj.q = hj.q || []).push(arguments); };</script>${late === null ? '' : `<script async src="${H}/c/hotjar-1.js?late=${late}"></script>`}</body>`;
 const site = await listen((q, r) => { const u = new URL(q.url, 'http://x'); r.writeHead(200, { 'content-type': 'text/html' }); r.end(html(u.pathname === '/plain' ? null : u.searchParams.get('late') || '0', !u.searchParams.has('no-frame'))); }); const at = `http://127.0.0.1:${site.port}`;
@@ -54,6 +54,9 @@ for (const width of [1440, 360]) {
     }
   });
 }
+await check('on a page of ours as well: its box does not come, and the survey in its text does, with the words it loads', async () => {
+  const ours = async (b, o) => { const c = await newContext(b, o); await uncounted(c, at); return c; }; const v = await visit(ours, '/?late=0', 1440); assert.deepEqual(v.scripts, []); assert.doesNotMatch(v.text, /Did you find/); assert.match(v.frame, /A survey in the text/);
+});
 await browser.close();
 await check('dynamics-detect finds the service and nothing of its box; the site\'s own form it does find', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'feedback-')); hits = []; let out = '';

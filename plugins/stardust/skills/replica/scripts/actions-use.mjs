@@ -150,7 +150,7 @@ export const missingOf = (list, path = []) => list.flatMap((c) => { const way = 
 export const waysTo = (list) => [...missingOf(list), ...[...new Set(list.filter((c) => c.late && c.came && missingOf([c]).length).map((c) => c.came))].flatMap((name) => { const c = list.find((x) => x.did && !x.late && nameOf(x) === name); return c ? [`${stepOf(c, list)}\n`] : []; })];
 const NO_ANSWER = [UNUSED.time, UNUSED.left, UNUSED.header, UNUSED.reach, UNUSED.gone, UNUSED.under]; // of another load: these stay open
 export const MORE_LOADS = 6; // of the live page at most, for what the first one did not reach. One that brings nothing is the last one
-export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, had = [], apart = [], live = [], alive = () => {} }) {
+export async function useActions(page, { width, shot = async () => null, earlier = () => null, few = 0, tries = 0, limitMs = ACTION_LIMIT_MS, extraMs = 0, held = new Set(), ours = null, barredThere = new Set(), leavers = [], only = null, missing = null, had = [], apart = [], live = [], overlay = null, alive = () => {} }) {
   // away: ms for which the mouse was sent off (leave). No action pays for them, up to a quarter of the time: whoever waits for all of this does not wait for ever
   // reopened: ms for opening a menu again that an entry had closed (reopen), up to half of the time
   // studied: ms for watching the page untouched, to learn which parts of it play by themselves (study): nobody pays for them
@@ -237,11 +237,16 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
   /** The address is another page's: does that page come, or is it a panel with an address of its own? */
   const comes = async () => { for (let i = 0; i < 5 && !quit; i += 1) { await sleep(400); await see(); } };
+  /** The pop-up of an outside service that comes only now, on the live page (`overlay` = live-session servicePopupShown): closed as before the pictures, else nothing below it is reached any more and nobody compares it. */
+  const popups = []; const shut = async (who) => {
+    const o = overlay && popups.length < 3 && !quit ? await overlay(page).catch(() => null) : null; if (!o) return false; lock.begin('a pop-up'); await click(o.at, { way: 'a pop-up' }); popups.push({ service: o.service, says: o.says });
+    for (let i = 0; i < 8 && !await o.gone(); i += 1) await sleep(250); await still(900); lock.begin(who.way); return true;
+  };
   /** Points at it, then presses it. → { by, d: what changed }, or null when it cannot be reached. `path`: the controls that opened the panel it stands in. */
   const press = async (c, path = []) => {
-    const first = !path.length; if (quit) return null; const who = { way: wayOf(path, c), href: c.href, id: c.id, barred: barred(c) }; const since = lock.requests.length; lock.begin(who.way); ways.set(c.id, who); const onOther = () => quit && quit.by.id !== c.id;
+    const first = !path.length; if (quit) return null; const who = { way: wayOf(path, c), href: c.href, id: c.id, barred: barred(c) }; let since = lock.requests.length; lock.begin(who.way); ways.set(c.id, who); const onOther = () => quit && quit.by.id !== c.id;
     said = null; let came = null; if (await act('bring', c.id)) { await act('glance'); if (first && views < STUDIES) came = await see(); await sleep(350); }
-    delete c.lies; let p = await act('point', c.id); if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
+    delete c.lies; let p = await act('point', c.id); if (!p && await shut(who)) { since = lock.requests.length; p = await act('point', c.id); } if (!p) { await act('calm', 900); p = await act('point', c.id); if (!p && await act('lies', c.id)) { c.lies = true; return null; } }
     for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
     // it shows only while a visitor is at one part of the page: there, where it was found
     if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
@@ -513,7 +518,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const learnt = lost && quit.by.id !== undefined && !quit.by.href && !leavers.some((x) => x.way === quit.by.way) ? [{ way: quit.by.way, to: quit.to }] : []; const goers = [...leavers.filter((x) => leaves.some((l) => l.known === x)), ...learnt];
   return {
     version: ACTIONS_VERSION, url: quit ? from : page.url(), width, header: { key: header, ...(twin ? { same: twin } : {}) }, height, controls: tried.sort((p, q) => p.n - q.n).map(tidy), ...base, used, tries: attempts,
-    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(nowhere.length ? { nowhere } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
+    late: lateOf(tried), restless: moving, ...(parts.length ? { plays: parts } : {}), ...(studied ? { studied } : {}), forms: [...sent, ...lock.forms.map((to) => ({ how: 'request', to }))], requests: lock.requests, ms: Date.now() - start, ...(lost || quit?.lost ? { left: { after: quit.by.way, to: quit.to, lost, ...(quit.lost && owed.length ? { open: true } : {}) } } : {}), ...(goers.length ? { leavers: goers } : {}), ...(owed.length ? { owed } : {}), ...(addresses.length ? { addresses } : {}), ...(popups.length ? { popups } : {}), ...(nowhere.length ? { nowhere } : {}), ...(away ? { away } : {}), ...(reopened ? { reopened } : {}),
   };
 }
 // how one of a kind is made stays with those that were used: another load of the page counts them (`had`)

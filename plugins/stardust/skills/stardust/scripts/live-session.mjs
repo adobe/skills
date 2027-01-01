@@ -1156,11 +1156,16 @@ const FEEDBACK_HOSTS = `hotjar.com hotjar.io siteintercept.qualtrics.com kampyle
 export function feedbackBox(address, type = 'script') {
   let u; try { u = new URL(address); } catch { return null; } return type === 'document' || !/^https?:$/.test(u.protocol) ? null : FEEDBACK_HOSTS.find((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) || null;
 }
+/** Is it a survey the page has put into its text: the frame's document, or what that document loads from the service? It stays, here and on ours. */
+function inItsFrame(q) {
+  if (!feedbackBox(q.url())) return false; if (q.resourceType() === 'document') return true;
+  try { const f = q.frame(); return !!f.parentFrame() && !!feedbackBox(f.url()); } catch { return false; /* a worker's request has no frame */ }
+}
 const feedbackAsked = new WeakMap(); // live context → Map(service → how often)
 /** For a context of the live page: its feedback services get an answer with nothing in it. */
 export async function withoutFeedback(context) {
   if (feedbackAsked.has(context)) return; const asked = new Map(); feedbackAsked.set(context, asked);
-  await context.route((u) => !!feedbackBox(u.href), (route) => { const q = route.request(); const service = feedbackBox(q.url(), q.resourceType()); if (!service) return route.fallback(); asked.set(service, (asked.get(service) || 0) + 1); return route.fulfill(nothingAt(q)).catch(() => {}); });
+  await context.route((u) => !!feedbackBox(u.href), (route) => { const q = route.request(); const service = feedbackBox(q.url(), q.resourceType()); if (!service || inItsFrame(q)) return route.fallback(); asked.set(service, (asked.get(service) || 0) + 1); return route.fulfill(nothingAt(q)).catch(() => {}); });
 }
 /** The feedback services a live page of this context asked for, whose boxes were kept away: { service: times }. */
 export const feedbackOf = (context) => Object.fromEntries([...(feedbackAsked.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -1179,7 +1184,7 @@ const kept = new WeakMap(); // context → Map(host → how often)
  */
 export async function keepIn(context, url) {
   if (!context || typeof context.route !== 'function' || kept.has(context)) return; const asked = new Map(); kept.set(context, asked); const own = new URL(url).origin;
-  await context.route((u) => u.origin !== own && (measures(u.href) || !!feedbackBox(u.href)), (route) => { if (!measures(route.request().url()) && !feedbackBox(route.request().url(), route.request().resourceType())) return route.fallback(); const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
+  await context.route((u) => u.origin !== own && (measures(u.href) || !!feedbackBox(u.href)), (route) => { if (inItsFrame(route.request())) return route.fallback(); const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
 }
 /** The measuring services the pages of this context asked for, none of which got the request: { host: times }. */
 export const keptIn = (context) => Object.fromEntries([...(kept.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -2116,8 +2121,9 @@ export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { set
 // visible panel is a fixed child. Hence the popup/newsletter id+class
 // markers, and hence the close-control-visibility test below (the ROOT may
 // be 0x0 even while the interstitial is showing).
-// The pop-ups of outside services say neither: by the service's own classes. Only those we know for sure; a bar such a service puts at the edge is not among them.
-const SERVICE_POPUPS = { Unbounce: '.ub-emb-iframe-wrapper', HubSpot: '.leadinModal', Mailchimp: '.mc-modal' };
+// The pop-ups of outside services say neither: by the service's own classes. Only one that was seen; a bar such a service puts at the edge is not among them.
+const SERVICE_POPUPS = { Unbounce: '.ub-emb-iframe-wrapper' };
+const SERVICE_CLOSE = '.ub-emb-close';
 const MODAL_ROOTS = ['[role="dialog"], [aria-modal="true"], .modal, [id*="popup" i], [class*="popup" i], [id*="newsletter" i], [class*="newsletter" i]', ...Object.values(SERVICE_POPUPS)].join(', ');
 const MODAL_CLOSE_CANDIDATES = [
   '[aria-label*="close" i]',
@@ -2130,7 +2136,7 @@ const MODAL_CLOSE_CANDIDATES = [
   'button:has-text("Close")',
   'button:has-text("No thanks")',
   'button:has-text("No, thanks")',
-  '.ub-emb-close', '.leadinModal-close', '.mc-closeModal',
+  SERVICE_CLOSE,
 ];
 /** What a frame answers, '' when it does not within `ms`: a frame whose page never comes must not hold up the capture. */
 const inTime = (p, ms) => { let t; return Promise.race([p.catch(() => ''), new Promise((ok) => { t = setTimeout(ok, ms, ''); })]).finally(() => clearTimeout(t)); };
@@ -2140,6 +2146,11 @@ async function servicePopup(btn) {
   const box = (await btn.evaluateHandle((e, css) => e.closest(css), SERVICE_POPUPS[service]).catch(() => null))?.asElement(); const frames = box ? await box.$$('iframe').catch(() => []) : [];
   for (const f of frames) { const frame = await f.contentFrame().catch(() => null); if (frame) says += ` ${await inTime(frame.evaluate(() => (document.body ? document.body.innerText : '')), 2000)}`; }
   return { service, says: says.replace(/\s+/g, ' ').trim().slice(0, 600) };
+}
+/** The pop-up of an outside service that lies over the page now: { service, says, at: where its close control is, gone() }. null = none. It presses nothing: for a tool that has its own way to press. */
+export async function servicePopupShown(page) {
+  const btn = await page.locator(Object.values(SERVICE_POPUPS).join(', ')).locator(SERVICE_CLOSE).locator('visible=true').first().elementHandle({ timeout: 300 }).catch(() => null); const b = btn && await btn.boundingBox().catch(() => null); if (!b) return null;
+  return { ...await servicePopup(btn), at: [b.x + b.width / 2, b.y + b.height / 2], gone: async () => !(await btn.isVisible().catch(() => false)) };
 }
 
 /** Runs IN THE PAGE: how many close controls show in what may be a pop-up. Cheap: the full look is worth it only when this number moves. */

@@ -104,7 +104,7 @@ function feedbackSeen(pages) {
   const all = existsSync(GATES) ? readdirSync(GATES) : []; const wide = all.filter((d) => /^all-\d+$/.test(d));
   return pages.map((p) => {
     const dirs = [...wide.map((d) => join(GATES, d, p.slug)), ...wide.map((d) => join(GATES, `${p.slug}-${d.slice(4)}`))]; const services = [...new Set(dirs.flatMap((d) => readJson(join(d, 'baseline.json'), {}).feedback || []))];
-    const walk = (l) => (l || []).flatMap((c) => [c, ...walk(c.inside)]); const dead = services.length ? [...new Set(dirs.flatMap((d) => walk(readJson(join(d, 'actions/record.json'), {}).controls)).filter((c) => c.did && c.did.none && FEEDBACK_WORDS.test(`${c.text || ''} ${c.says || ''}`)).map((c) => (c.text || c.says).slice(0, 60)))] : []; return { path: new URL(p.url).pathname, services, dead, popups: dirs.flatMap((d) => readJson(join(d, 'baseline.json'), {}).popups || []) };
+    const walk = (l) => (l || []).flatMap((c) => [c, ...walk(c.inside)]); const dead = services.length ? [...new Set(dirs.flatMap((d) => walk(readJson(join(d, 'actions/record.json'), {}).controls)).filter((c) => c.did && c.did.none && FEEDBACK_WORDS.test(`${c.text || ''} ${c.says || ''}`)).map((c) => (c.text || c.says).slice(0, 60)))] : []; return { path: new URL(p.url).pathname, services, dead, popups: dirs.flatMap((d) => ['baseline.json', 'actions/record.json'].flatMap((f) => readJson(join(d, f), {}).popups || [])) };
   });
 }
 /** What the run's browser opened of the live site, from live-session.mjs: the site's visitor figures can hold it, and the owner may want to take it out. rows = [{ at, url }]. → a sentence or null. Pure. */
