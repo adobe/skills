@@ -13,7 +13,8 @@ import { siteFixture } from './lib/check-fixture.mjs';
 const at = Object.values(networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal);
 if (!at) { console.log('skip  check-once-consent (this machine has no address on a network)'); process.exit(0); }
 const slugs = ['index', 'blog', 'shop', 'team'];
-const JS = `if (!localStorage.getItem('answer')) { const d = document.createElement('div'); d.id = 'cookies'; d.innerHTML = '<button>Accept</button>'; document.body.append(d);
+// team has an "Accept" of its own and no banner: pressed first, it would leave the banner in the live picture, and ours, where another page's answer is stored, has none
+const JS = `if (!localStorage.getItem('answer') && location.pathname !== '/team') { const d = document.createElement('div'); d.id = 'cookies'; d.innerHTML = '<button>Accept</button>'; document.body.append(d);
 d.firstChild.addEventListener('click', () => { localStorage.setItem('answer', 'yes'); d.remove(); }); }
 const m = document.querySelector('main button'); m.addEventListener('click', () => { m.nextElementSibling.hidden = !m.nextElementSibling.hidden; });\n`;
 const f = await siteFixture('check-once-consent', { slugs, width: 1440, buildHost: at.address, code: { 'scripts/scripts.js': JS }, css: 'body{margin:0;font:16px/24px sans-serif} #cookies{position:fixed;bottom:0;left:0;right:0;height:80px;background:#fd0}',
