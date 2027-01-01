@@ -12,7 +12,7 @@
  * and the same pictures are sent again: a list is written once the server names the ref. One process sends at a time; the others go on.
  */
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, brotliDecompress, constants } from 'node:zlib';
@@ -20,7 +20,8 @@ import { brotliCompress, brotliDecompress, constants } from 'node:zlib';
 const GATES = 'stardust/replica/gates'; export const LISTS = 'stardust/replica/pictures'; const WORK = 'stardust/.work/replica';
 export const PER = 25; const MAX_BYTES = 100e6; // of a group: pages, bytes
 const OLD_MS = 10 * 60000; const LOOK_MS = 2 * 60000; const PUSH_MS = 10 * 60000; const LOCK_MS = 45 * 60000; const TRIES = 3;
-const REFS = 'refs/stardust/pictures/'; const OWN = 'group.json.br'; const DESIGNS = '/check/designs';
+const REFS = 'refs/stardust/pictures/'; const OWN = 'group.json.br'; const REMOTE = 'pictures'; // the server's name in a git folder of our own: no address among the arguments, which every process can read
+const DESIGNS = '/check/designs';
 export const LOW = 6e9; // bytes free: below it, pictures that were sent leave this disk
 const names = (dir) => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const json = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
@@ -29,9 +30,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 const freeHere = () => { try { const f = statfsSync('.'); return Number(process.env.STARDUST_FREE_BYTES) || Number(f.bavail) * Number(f.bsize); } catch { return null; } };
 
 const env = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
-/** git → its output; `input` = what it reads. Throws what it said. */
+/** An address can hold the sign-in (https://name:token@host/…): what stands between // and @ is in no text that leaves here. */
+const clean = (text) => text.replace(/\/\/[^\s'"]*@/g, '//');
+/** git → its output; `input` = what it reads. Throws what it said, without a sign-in. */
 const git = (args, { input, ms = 60000, bytes = false } = {}) => new Promise((ok, no) => {
-  const p = execFile('git', args, { env: env(), timeout: ms, killSignal: 'SIGKILL', maxBuffer: 1 << 28, encoding: bytes ? 'buffer' : 'utf8' }, (e, out, err) => (e ? no(new Error(e.killed ? `git ${args.find((a) => /^[a-z]/.test(a))} was ended after ${ms / 1000} s` : String(err || e.message).split('\n').map((l) => l.trim()).filter((l) => l && !/^hint:/.test(l)).slice(-4).join(' / ').slice(0, 300))) : ok(out)));
+  const p = execFile('git', args, { env: env(), timeout: ms, killSignal: 'SIGKILL', maxBuffer: 1 << 28, encoding: bytes ? 'buffer' : 'utf8' }, (e, out, err) => (e ? no(new Error(e.killed ? `git ${args.find((a) => /^[a-z]/.test(a))} was ended after ${ms / 1000} s` : clean(String(err || e.message)).split('\n').map((l) => l.trim()).filter((l) => l && !/^hint:/.test(l)).slice(-4).join(' / ').slice(0, 300))) : ok(out)));
   p.stdin.on('error', () => {}); p.stdin.end(input ?? '');
 });
 
@@ -73,7 +76,7 @@ async function alone(name, fn, wait = false) {
 async function ownGit(fn, address = null) {
   const server = address || (await git(['remote', 'get-url', '--push', 'origin'])).trim(); const config = address ? null : resolve((await git(['rev-parse', '--git-path', 'config'])).trim()); mkdirSync(WORK, { recursive: true });
   const dir = resolve(WORK, `pictures-${process.pid}-${Math.random().toString(36).slice(2, 8)}.git`); const at = [`--git-dir=${dir}`];
-  try { await git(['init', '-q', '--bare', dir]); writeFileSync(join(dir, 'config'), `${config ? `[include]\n\tpath = ${JSON.stringify(config)}\n` : ''}[remote "pictures"]\n\turl = ${JSON.stringify(server)}\n[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tcompression = 0\n\tworktree =\n[gc]\n\tauto = 0\n`); return await fn(at, server, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { await git(['init', '-q', '--bare', dir]); writeFileSync(join(dir, 'config'), `${config ? `[include]\n\tpath = ${JSON.stringify(config)}\n` : ''}[remote "${REMOTE}"]\n\turl = ${JSON.stringify(server)}\n[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tcompression = 0\n\tworktree =\n[gc]\n\tauto = 0\n`); chmodSync(join(dir, 'config'), 0o600); return await fn(at); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, text); renameSync(tmp, file); };
 const writeList = (id, ref, commit, files) => write(join(LISTS, `${id}.json`), `${JSON.stringify({ writtenBy: 'skills/replica/scripts/picture-store.mjs', ref, commit, files }, null, 1)}\n`);
@@ -86,13 +89,13 @@ const dataOf = (files) => {
 };
 /** One group → the server, and then its list. */
 async function sendGroup(files) {
-  return ownGit(async (at, server) => {
+  return ownGit(async (at) => {
     const ids = (await git([...at, 'hash-object', '-w', '--no-filters', '--stdin-paths'], { input: files.map((f) => `${resolve(f)}\n`).join(''), ms: PUSH_MS })).trim().split('\n'); if (ids.length !== files.length) throw new Error('not every picture could be read');
     const own = await promisify(brotliCompress)(JSON.stringify({ files, data: dataOf(files) }), { params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_LGWIN]: 24 } }); ids.push((await git([...at, 'hash-object', '-w', '--stdin'], { input: own })).trim());
     await git([...at, 'update-index', '-z', '--index-info'], { input: [...files, OWN].map((f, i) => `100644 ${ids[i]}\t${f}\0`).join('') }); const tree = (await git([...at, 'write-tree'])).trim();
     const commit = (await git([...at, '-c', 'user.name=stardust', '-c', 'user.email=stardust@localhost', 'commit-tree', tree, '-m', 'stardust: pictures of the live pages'])).trim(); const id = commit.slice(0, 12); const ref = `${REFS}${id}`;
     for (let n = 1; ; n += 1) {
-      try { await git([...at, 'push', '-q', server, `${commit}:${ref}`], { ms: PUSH_MS }); const told = await git([...at, 'ls-remote', server, ref]); if (!told.startsWith(commit)) throw new Error(`the server does not name ${ref}`); break; } catch (e) { if (n === TRIES) throw e; await sleep(Number(process.env.STARDUST_PUSH_PAUSE_MS) || 5000); }
+      try { await git([...at, 'push', '-q', REMOTE, `${commit}:${ref}`], { ms: PUSH_MS }); const told = await git([...at, 'ls-remote', REMOTE, ref]); if (!told.startsWith(commit)) throw new Error(`the server does not name ${ref}`); break; } catch (e) { if (n === TRIES) throw e; await sleep(Number(process.env.STARDUST_PUSH_PAUSE_MS) || 5000); }
     }
     writeList(id, ref, commit, files); return id;
   });
@@ -130,7 +133,7 @@ export async function fetch(files, wanted = () => true, address = null) {
   for (const g of groups.values()) {
     await alone(`pictures-${g.id}`, async () => {
       const first = new Set(g.files); const list = ((json(join(LISTS, `${g.id}.json`)) || {}).files || []).filter((f) => !existsSync(f) && (first.has(f) || wanted(f))); if (!g.files.some((f) => !existsSync(f))) return; // another process has brought it
-      await ownGit(async (at, server) => { await git([...at, 'fetch', '-q', '--depth', '1', server, `${g.ref}`], { ms: PUSH_MS }); for (const f of list) await bring(at, g.commit, f); }, address);
+      await ownGit(async (at) => { await git([...at, 'fetch', '-q', '--depth', '1', REMOTE, g.ref], { ms: PUSH_MS }); for (const f of list) await bring(at, g.commit, f); }, address);
     }, true);
   }
 }
@@ -140,9 +143,9 @@ export async function fetch(files, wanted = () => true, address = null) {
  */
 export async function recover({ address = null, say = () => {} } = {}) {
   const from = address || (await git(['remote', 'get-url', '--push', 'origin']).catch(() => '')).trim(); if (!from) return 0;
-  const has = new Set(names(LISTS).map((e) => e.name.replace(/\.json$/, ''))); const all = (await ownGit((at, server) => git([...at, 'ls-remote', server, `${REFS}*`]), address)).split('\n').filter(Boolean).map((l) => l.split('\t')).map(([commit, ref]) => ({ commit, ref, id: ref.slice(REFS.length) })).filter((x) => /^[0-9a-f]{12}$/.test(x.id) && !has.has(x.id)); if (!all.length) return 0;
+  const has = new Set(names(LISTS).map((e) => e.name.replace(/\.json$/, ''))); const all = (await ownGit((at) => git([...at, 'ls-remote', REMOTE, `${REFS}*`]), address)).split('\n').filter(Boolean).map((l) => l.split('\t')).map(([commit, ref]) => ({ commit, ref, id: ref.slice(REFS.length) })).filter((x) => /^[0-9a-f]{12}$/.test(x.id) && !has.has(x.id)); if (!all.length) return 0;
   const groups = []; await ownGit(async (at) => { // names and data only, where the server can leave the pictures out
-    await git([...at, 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'pictures', ...all.map((x) => x.ref)], { ms: PUSH_MS });
+    await git([...at, 'fetch', '-q', '--depth', '1', '--filter=blob:none', REMOTE, ...all.map((x) => x.ref)], { ms: PUSH_MS });
     for (const x of all) { try { const own = JSON.parse(await promisify(brotliDecompress)(await git([...at, 'cat-file', 'blob', `${x.commit}:${OWN}`], { ms: PUSH_MS, bytes: true }))); groups.push({ ...x, ...own, at: Number((await git([...at, 'show', '-s', '--format=%ct', x.commit])).trim()) }); } catch (e) { say(`${x.ref} could not be read: ${e.message}`); } }
   }, address);
   const empty = (f) => names(dirname(f)).every((e) => !e.name.endsWith('.json')); const ours = (f) => /^stardust\/replica\/gates\/(?!.*\.\.)/.test(f);
