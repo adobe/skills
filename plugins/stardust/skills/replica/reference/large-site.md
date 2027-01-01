@@ -44,6 +44,10 @@ minutes or longer, takes it out of `state.json` and `content/`, writes the redir
 names it, and publish the new rows with the `redirects` sheet. `close-run.mjs` prints the line for the report and counts these
 pages by themselves: they have not passed. A page the live site has added since is not yours to take on: say so in the report.
 
+A page that the live site refuses while it gives others (members only, for example) is not gone: leave it in `state.json`, build
+nothing for it, and do not load it another way, also when a list names it. `freeze` names these pages and `close-run.mjs` puts
+them on the owner's list, with a count of their own.
+
 ## When somebody says that pages are not published
 
 A list such as `pages_not_live` comes from asking every page quickly, and the host refuses too many questions at once. Ask
