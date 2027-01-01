@@ -335,13 +335,20 @@ export function installActions() {
   };
   /** Links that show now and lead to a place of the page that is not there. A closing cross that comes only with a card is met here, also where no time is left to go through the page again. */
   S.nowhere = () => (fresh(), all().some((e) => { const k = e.localName === 'a' && chapter(e); return k && !named(k) && shown(e); }) ? S.controls(null).filter((c) => c.to && c.there === null && !c.foreign).map(({ text: t, says, to, x, y }) => ({ text: t, says, to, x, y })) : []);
-  /** The header with everything in it, hidden panels too: on two pages with the same one its menus need to be used once. */
+  // the trail back up (breadcrumb), another one on every page. Only one that is nothing but links: with any control in it, it is part of the header like the rest
+  const TRAIL = ['[aria-label*="breadcrumb" i]', '[aria-labelledby*="breadcrumb" i]', '[itemtype*="BreadcrumbList" i]', ...['nav', 'ol', 'ul'].map((t) => `${t}[class*="breadcrumb" i]`)].join();
+  const trails = (h) => {
+    const own = h.closest(TRAIL); const l = [...(own ? [own] : []), ...h.querySelectorAll(TRAIL)]; if (!l.length) return new Set(); fresh(); // what is remembered of the page's styles is of this moment alone, before and after
+    const only = l.filter((t) => ![...t.querySelectorAll('*')].some(kindOf)).flatMap((t) => [...t.querySelectorAll('a[href]')]); fresh(); return new Set(only);
+  };
+  /** The header with everything in it, hidden panels too: on two pages with the same one its menus need to be used once. A trail is left out: nothing in it is used, and its links are compared as links on every page. */
   S.header = () => {
     const heads = [...document.querySelectorAll('header,[role=banner],nav')].filter((e) => !e.closest('main,article,footer') && !e.closest(FOREIGN)); const out = new Set();
-    heads.forEach((h) => h.querySelectorAll('a[href],button,summary,input,[aria-expanded]').forEach((e) => {
+    heads.forEach((h) => { const trail = trails(h); h.querySelectorAll('a[href],button,summary,input,[aria-expanded]').forEach((e) => {
+      if (trail.has(e)) return;
       const b = e.getBoundingClientRect(); let to = ''; try { to = goes(e.closest('a[href]')) ? new URL(e.href).host + new URL(e.href).pathname : ''; } catch { /* no address */ } // "#" is another address on every page
       out.add(`${e.tagName}|${clean(e.textContent).slice(0, 80)}|${e.getAttribute('aria-label') || ''}|${to}|${Math.round(b.left / 4)},${Math.round(b.width / 4)}`);
-    }));
+    }); });
     return [...out].sort().join('\n');
   };
 
