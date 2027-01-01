@@ -59,6 +59,7 @@ import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './dr
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
 import { readPng } from './png-fast.mjs';
 import { hasPicture, keepPacks, loose, packed, picture, roomLine } from './live-pictures.mjs';
+import { recover, send } from './picture-store.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, savedLists, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
@@ -2280,7 +2281,7 @@ function liveWidths(o, slug) {
   return [...new Set([...WIDTHS, ...o.widths].map(Number))].map((x) => referenceOf(o, slug, x)).filter(Boolean).map(({ dir }) => { const s = readJson(join(dir, 'live-snapshot.json')); return s && s.elements && { pictures: livePictures(s, savedLists(slug)), png: () => { try { const b = readFileSync(picture(join(dir, 'baseline.png'))); return readPng(b) || createRequire(import.meta.url)('pngjs').PNG.sync.read(b); } catch { return null; } } }; }).filter(Boolean);
 }
 /**
- * The pictures of a large site's live pages lie in the repository, small (live-pictures.mjs): written once a page has all its widths, and again when a check has changed a reference. The PNGs are there while the
+ * The pictures of a large site's live pages lie on the git server, small (live-pictures.mjs, picture-store.mjs): written once a page has all its widths, and again when a check has changed a reference. The PNGs are there while the
  * page is checked and as long as it fails. The home page keeps them, whose menus the others share, and so does a page with an archetype folder of its own.
  */
 const PICTURES = join(HERE, 'live-pictures.mjs'); const OPEN_MAX = 100; // failing pages whose PNGs stay; the page that was judged longest ago goes first
@@ -2294,10 +2295,19 @@ async function keepSmall(o, slug, drop = true) {
   if (!isLarge(o)) return; const what = picturesOf(o, slug).filter(loose); if (!what.length) return;
   if (!packs) { packs = true; keepPacks(); } const full = !room && roomLine(); if (full) { room = true; console.log(`NOW: ${full}`); }
   const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
-  const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
+  const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are on this machine alone: on another one these pages would be loaded again`); }
 }
-/** On a large site, whose live pictures lie in the repository: a line when many of them, or old ones, are on this machine alone (records-safe.mjs). */
-const tellUnsafe = async (o) => { if (isLarge(o)) await remind(); };
+/** On a large site: the small pictures go to the server, beside everything else (picture-store.mjs); `end` = the last call of this process: what is due goes now, and all of it when no page was named. */
+let sending = Promise.resolve(); let sentNot = false; function sendSmall(o, end = false) {
+  if (o.cmd === 'detail' || !isLarge(o)) return Promise.resolve(); const go = () => send({ due: end, all: end && !o.only }).then((r) => { if (r && r.why && !sentNot) { sentNot = true; console.log(`NOW: the small live pictures did not get to the git server: ${r.why}. They are on this disk and are sent again later; if this machine is lost before, their pages are loaded from the live site again`); } }, () => {});
+  sending = end ? sending.then(go) : go(); return sending;
+}
+/** On a new machine: the captures that the last one had sent and not committed are here again, before anything is loaded (recover). */
+async function fromServer(o) {
+  if (!isLarge(o)) return; const n = await recover({ say: console.log }).catch((e) => { console.log(`NOW: the git server could not be asked for live pictures of this site: ${e.message}`); return 0; }); if (n) console.log(`${n} group(s) of live pictures were on the git server and in no list here: their lists and records are written. Commit stardust/`);
+}
+/** And a line when the records of many pages, or old ones, are on this machine alone (records-safe.mjs). */
+const tellUnsafe = async (o) => { if (!isLarge(o)) return; sendSmall(o); await remind(); };
 /** Once: the pages that were here before this freeze, or before the site was known to be large, get their small copies now, not at the end of a day: till then they are on this machine alone. */
 let earlier = false; async function keepEarlier(o, order) {
   if (earlier || !isLarge(o)) return; earlier = true; for (const p of order) { const { running, held } = freezeSays(); if (!(running && held[p.slug])) await keepSmall(o, p.slug); } // eslint-disable-line no-await-in-loop
@@ -2489,7 +2499,8 @@ async function main() {
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => stop(s)); machineLog((line) => log(o, 'machine', line));
   log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null, stuck: (await import(pathToFileURL(join(HERE, 'reference.mjs')).href)).DEFAULTS.stuck }); // stuck: the seconds a capture may stand still
   if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
-  try { const c = await { check, freeze, recheck, detail }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
+  if (o.cmd === 'freeze' || o.cmd === 'check') await fromServer(o);
+  try { const c = await { check, freeze, recheck, detail }[o.cmd](o); await sendSmall(o, true); log(o, 'end', { exit: c }); return c; } catch (e) { await sendSmall(o, true); log(o, 'end', { error: last(e.message) }); throw e; }
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };

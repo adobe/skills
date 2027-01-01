@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /* eslint-disable max-len, no-restricted-syntax, no-await-in-loop, object-curly-newline */
 /**
- * skills/replica/scripts/live-pictures.mjs — the pictures of the live pages of a large site, small enough to be kept in the repository.
+ * skills/replica/scripts/live-pictures.mjs — the pictures of the live pages of a large site, small enough to be kept on the project's git server.
  *
  * A captured page is about 6 MB of PNG over five widths, which git does not keep. So a run that is started again on another machine loaded every page
  * once more. Above LARGE pages (stardust/scripts/lib/large.mjs) the freeze writes each of these pictures in a form of its own, a bit more than a third
  * as large and without loss, and takes the PNG away; whoever needs the picture gets the PNG back, pixel for pixel. Up to LARGE pages nothing of this
- * happens. It takes nothing but Node: the colours one after the other, each pixel as it is or as the difference to what its neighbours foretell, then
+ * happens. picture-store.mjs sends the copies to the server and takes them from this disk when it gets full; here a picture that was sent counts as
+ * there, and is brought back when it is opened. It takes nothing but Node: the colours one after the other, each pixel as it is or as the difference to what its neighbours foretell, then
  * Brotli. The file begins with SDPX1, the name of this form.
  *
  * name.png → name.<load>.px beside it. <load> names the load the picture is of (the time in the record beside it): a copy of an older load is none, nor is one
@@ -16,16 +17,20 @@
  * Usage (the scripts do this by themselves; `open` is for looking at a picture):
  *   node stardust/scripts/replica/live-pictures.mjs open <slug | folder | picture.png> …          the PNGs are there again
  *   node stardust/scripts/replica/live-pictures.mjs keep [--drop] <folder> …      write the copies; --drop: take the PNGs away
+ *   node stardust/scripts/replica/live-pictures.mjs fetch [<slug | folder> …]      bring the copies that were sent and are not on this disk; no name: all
+ *   node stardust/scripts/replica/live-pictures.mjs from <repository address> <folder> [<slug> …]      for a reader without the project: all pictures a run has sent, or those of these
+ *                                                                                pages, with their records, into a folder; `open` there makes PNGs of them
  * A folder is a page's at one width (stardust/replica/gates/all-<width>/<slug>), with its actions and its other states.
  * Exit 0; 1 = a picture could not be kept or opened (said in one line).
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
+import { fetch, recover, sent, sentIn } from './picture-store.mjs';
 
 export const ROWS = 2000; // of a picture are packed at once: less memory, hardly larger together
 const SELF = fileURLToPath(import.meta.url);
@@ -53,11 +58,15 @@ function copyOf(file, there = names(dirname(file))) {
   const stem = basename(file, '.png'); if (!there.some((n) => COPY.exec(n)?.[1] === stem)) return null;
   const name = `${stem}.${loadOf(file)}.px`; return there.includes(name) && whole(join(dirname(file), name)) ? join(dirname(file), name) : null;
 }
-/** Is the picture here, as a PNG or as its copy? */
-export const hasPicture = (file) => existsSync(file) || copyOf(file) !== null;
+/** The path of the picture's copy when it was sent to the server and is of the load in the record, else null. */
+const sentCopy = (file) => { const dir = dirname(file); const there = sentIn(dir); if (!there.length) return null; const name = `${basename(file, '.png')}.${loadOf(file)}.px`; return there.includes(name) ? join(dir, name) : null; };
+/** A path of a copy → is it of the load in the record beside it? */
+const current = (px) => { const m = COPY.exec(basename(px)); return m !== null && loadOf(join(dirname(px), `${m[1]}.png`)) === m[2]; };
+/** Is the picture here, as a PNG or as its copy, or on the server? */
+export const hasPicture = (file) => existsSync(file) || copyOf(file) !== null || sentCopy(file) !== null;
 /** The path of a picture, with the PNG there where it can be had. For whoever reads one picture at once; a page is opened as a whole before its check. */
 export function picture(file) {
-  if (!existsSync(file) && copyOf(file)) spawnSync(process.execPath, ['--expose-gc', SELF, 'open', file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  if (!existsSync(file) && (copyOf(file) || sentCopy(file))) spawnSync(process.execPath, ['--expose-gc', SELF, 'open', file], { stdio: ['ignore', 'ignore', 'inherit'] });
   return file;
 }
 
@@ -65,7 +74,7 @@ export function picture(file) {
 const foldersOf = (dir) => [dir, ...[...names(dir).filter((n) => /^actions(-2)?$/.test(n)).map((n) => join(dir, n))], ...names(join(dir, 'states')).filter((n) => /^\d+$/.test(n)).map((n) => join(dir, 'states', n))];
 /** The pictures of the live page in such a folder, as PNG paths, whether they are there as PNG or as a copy. Of the page's own folder only the page: what else lies there is ours. */
 function picturesIn(dir) {
-  const there = names(dir); const all = new Set(there.map((n) => (n.endsWith('.png') ? n : COPY.test(n) ? `${COPY.exec(n)[1]}.png` : null)).filter(Boolean));
+  const there = [...names(dir), ...sentIn(dir).filter((n) => current(join(dir, n)))]; const all = new Set(there.map((n) => (n.endsWith('.png') ? n : COPY.test(n) ? `${COPY.exec(n)[1]}.png` : null)).filter(Boolean));
   return [...all].filter((n) => /^actions/.test(basename(dir)) || n === 'baseline.png').map((n) => join(dir, n));
 }
 /** All pictures of a page: its folders, or one file, or the designs of a page (<folder>/<slug>.json). */
@@ -80,7 +89,7 @@ export const packed = (what) => allOf(what).some((f) => !existsSync(f));
 
 const free = () => { if (globalThis.gc) globalThis.gc(); }; // a page at 2560 px is 90 MB and more, several times over: not until the engine finds it is time (node --expose-gc)
 /**
- * The project's repository will hold some GB: git's own clean-up keeps its big packs instead of writing them all a second time beside the old ones.
+ * A large site's repository can hold some GB: git's own clean-up keeps its big packs instead of writing them all a second time beside the old ones.
  * In this repository only, and not where somebody has set it. → true when it was set now. No repository, no git: nothing, and no error.
  */
 export function keepPacks(cwd = process.cwd()) {
@@ -155,17 +164,27 @@ export async function keepPictures(what, { drop = false, packer = pack } = {}) {
 export async function openPictures(what) {
   const out = []; const { writePng } = await import('./png-fast.mjs');
   for (const file of what.flatMap(allOf).filter((f) => !existsSync(f))) {
-    const copy = copyOf(file); if (!copy) continue; // none, or of an older load: nobody counts it as there
-    try { const img = read(copy); if (!img) { rmSync(copy); throw new Error('its copy is damaged and was taken away. The page counts as not captured: start freeze again'); } const put = write(file, await writePng(need('pngjs')?.PNG, img)); utimesSync(`${file}.${process.pid}.tmp`, OPENED, OPENED); put(); } catch (e) { out.push({ file, why: String(e.message).split('\n')[0] }); } free();
+    const away = sentCopy(file); let copy = copyOf(file); if (!copy && !away) continue; // none, or of an older load: nobody counts it as there
+    try {
+      const bring = async () => { await fetch([away], current); copy = away; return read(away); }; let img = null;
+      if (copy) try { img = read(copy); } catch (e) { if (e.code !== 'ENOENT' || !away) throw e; } // it left the disk just now: it was sent
+      if (!img && away) { rmSync(away, { force: true }); img = await bring().catch((e) => { throw new Error(`it is on the server and did not come: ${String(e.message).split('\n')[0]}`); }); }
+      if (!img) { rmSync(copy); throw new Error('its copy is damaged and was taken away. The page counts as not captured: start freeze again'); } const put = write(file, await writePng(need('pngjs')?.PNG, img)); utimesSync(`${file}.${process.pid}.tmp`, OPENED, OPENED); put();
+    } catch (e) { out.push({ file, why: String(e.message).split('\n')[0] }); } free();
   }
   return out;
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 if (process.argv[1] && SELF === real(process.argv[1])) {
-  const [cmd, ...rest] = process.argv.slice(2); const what = rest.filter((a) => !a.startsWith('--'));
-  if (!['open', 'keep'].includes(cmd) || !what.length) { console.log(readFileSync(SELF, 'utf8').match(/\/\*\*[\s\S]*?\*\//)[0]); process.exit(rest.includes('--help') || cmd === '--help' ? 0 : 1); }
+  let [cmd, ...rest] = process.argv.slice(2); let what = rest.filter((a) => !a.startsWith('--')); let address = null; // eslint-disable-line prefer-const
+  if (cmd === 'from' && what.length > 1) { let to; [address, to, ...what] = what; mkdirSync(to, { recursive: true }); process.chdir(to); cmd = 'fetch'; await recover({ address, say: console.error }); }
+  if (!(cmd === 'fetch' || (['open', 'keep'].includes(cmd) && what.length))) { console.log(readFileSync(SELF, 'utf8').match(/\/\*\*[\s\S]*?\*\//)[0]); process.exit(rest.includes('--help') || cmd === '--help' ? 0 : 1); }
   const folders = what.flatMap((w) => (existsSync(w) || w.includes('/') ? [w] : names(GATES).map((n) => (n.startsWith('all-') ? join(GATES, n, w) : n.replace(/-\d+$/, '') === w ? join(GATES, n) : null)).filter((d) => d && existsSync(d))));
+  if (cmd === 'fetch') {
+    const dirs = what.length ? folders.flatMap(foldersOf) : [...sent().keys()]; const due = [...new Set(dirs.map((d) => relative(process.cwd(), resolve(d))))].flatMap((d) => sentIn(d).map((n) => join(d, n))).filter((f) => !existsSync(f) && current(f));
+    try { const named = new Set(due); await fetch(due, (f) => named.has(f), address); console.log(`live-pictures: ${due.length} picture(s) brought`); process.exit(0); } catch (e) { console.error(`live-pictures: not all of ${due.length} picture(s) came: ${String(e.message).split('\n')[0]}`); process.exit(1); }
+  }
   const bad = cmd === 'open' ? await openPictures(folders) : await keepPictures(folders, { drop: rest.includes('--drop') });
   if (bad.length) console.error(`live-pictures: ${bad.length} picture(s) could not be ${cmd === 'open' ? 'opened' : 'kept small and stay PNG'}: ${bad[0].file}: ${bad[0].why}`);
   process.exitCode = bad.length ? 1 : 0;

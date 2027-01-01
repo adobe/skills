@@ -267,7 +267,7 @@ await check('a copy without the master scripts stops with the copy instruction',
   const copy = mkdtempSync(join(tmpdir(), 'stitch-nomaster-'));
   try {
     copyFileSync(SCRIPT, join(copy, 'stitch-shot.mjs'));
-    for (const f of ['png-fast.mjs', 'live-pictures.mjs', 'live-sheets.mjs', 'capture-clock.mjs', 'capture-follow.mjs', 'capture-broken.mjs', 'capture-moves.mjs', 'photo-sums.mjs', 'served-from.mjs']) copyFileSync(join(HERE, '..', f), join(copy, f));
+    for (const f of ['png-fast.mjs', 'live-pictures.mjs', 'picture-store.mjs', 'live-sheets.mjs', 'capture-clock.mjs', 'capture-follow.mjs', 'capture-broken.mjs', 'capture-moves.mjs', 'photo-sums.mjs', 'served-from.mjs']) copyFileSync(join(HERE, '..', f), join(copy, f));
     const r = spawnSync(process.execPath, [join(copy, 'stitch-shot.mjs'), '--help'], { encoding: 'utf8', timeout: 15000 });
     assert.equal(r.status, 1, r.stderr);
     assert.ok(r.stderr.includes('browser.mjs not found') && r.stderr.includes('stardust/scripts/stardust/'), r.stderr);

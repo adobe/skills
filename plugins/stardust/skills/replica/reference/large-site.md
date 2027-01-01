@@ -36,14 +36,16 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
   that timeout stay with the default.
 - `stardust/rollout/progress.json` gets `counts` from `freeze` and the check: pages captured, judged and passed. Leave them
   in when you write your `units`.
-- The pictures of the live pages lie in the repository as `*.px`, a form of our own. To look at one:
-  `live-pictures.mjs open <slug>`. They belong in every commit, and nothing uploads them. Commit `stardust/` and push from the
-  first captures on, after every 25 pages: a page is about 3 MB, and a push may be cut off after two
-  minutes. `freeze` and the check say in a `NOW:` line when records are on this machine alone. When more
-  than 25 pages wait, make a commit for every 25 and push after each: one commit cannot be pushed in parts.
-- They make the repository some GB large. `freeze` sets `gc.bigPackThreshold` in it, so that git does not write them twice:
-  leave that, and start no `git gc` or `git repack` yourself. When `freeze` or a check says that the disk gets full, commit
-  and push, end browsers no longer used, and delete this run's own temporary files. Delete nothing under `stardust/`.
+- The pictures of the live pages are kept as `*.px`, a form of our own. `freeze` and the check send them to the project's git
+  server by themselves, in groups, to refs of their own (`refs/stardust/pictures/…`). They are not in the branch, and you commit,
+  push and fetch none of them. To look at one: `live-pictures.mjs open <slug>`; it is fetched if it is not on this disk.
+- The rest of the records is in the branch, with `stardust/replica/pictures/`, the lists of what was sent. Commit `stardust/` and
+  push from the first captures on, often: `freeze` and the check say in a `NOW:` line when records are on this machine alone.
+- When less than 6 GB are free, pictures that were sent leave this disk, the oldest first. When `freeze` or a check still says
+  that the disk gets full, end browsers no longer used and delete this run's own temporary files. These may go as well:
+  `stardust/.work/media/`, once every image in it is in the media ledger as uploaded, and `stardust/current/assets/screenshots/`,
+  once the importers have run over all pages and nobody looks at the crawl any more. Delete nothing else under `stardust/`, and
+  never `stardust/current/pages/`.
 
 ## Pages that leave the site
 

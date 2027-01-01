@@ -427,7 +427,8 @@ excluded folders tracked deletes that line or adds a negation below it.
 | `replica/inconsistency-register.md`, `progress.json`, `sizing.json`, `design-debt.json`, `motion/`, `capture/` | yes | replica | register, ledger, runtime CSS/DOM captures (2 MB) |
 | `replica/gates/**` except `*.png` | yes | replica | tables, verdicts, capture records: a resumed run reads them (#156) |
 | `**/gates/**/*.png` except `baseline.png` | **no** | replica | captures and diffs, re-taken when needed (`gate-all.mjs --help`) |
-| `**/gates/**/*.px` | yes | replica | above 150 pages: the live pictures in a form of our own, without loss, no image file; `live-pictures.mjs open <slug>` gives the PNGs back |
+| `**/gates/**/*.px` | **no** | replica | above 150 pages: the live pictures in a form of our own, without loss, no image file; `freeze` and the check send them to the git server, to refs of their own; `live-pictures.mjs open <slug>` gives the PNGs back |
+| `replica/pictures/<id>.json` | yes | replica | which of them were sent, and the ref each group is on |
 | `reskin/**` except `content-model/**/*.png`, `reports/*.png` | yes | reskin | tokens, model, renderers, pages, ledger; `curation-rules.json` is the authored Figma rules, the only non-mechanical `curate` input; `figma-checks/<slug>.json` the authored Figma checks (`figma-checks/` is ignored under `--confidential`); `deltas/<slug>.json` the page's declared source → preview differences, input of the deployed leg |
 | `migrated/**/*.html`, `_meta.json`, `robots.txt`, `sitemap.xml` | yes | migrate | the deliverable and its reasoning |
 | `migrated/assets/**` | **no** | migrate | byte copy of `current/assets/media` + favicon variants |
