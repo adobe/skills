@@ -34,5 +34,9 @@ if (s) {
     assert.equal(png('first'), false); assert.equal(png('second'), true); assert.equal(copies('second').length, 1);
   });
   await s.check('and when it is right, they go as well', async () => { broken = false; const r = await s.run('--only', 'second'); assert.equal(s.record('second').pass, true, r.out); assert.equal(png('second'), false); });
+  await s.check('what was captured before all loads of the site ended is kept as well', async () => {
+    rmSync(join(G, 'first'), { recursive: true }); assert.equal((await s.freeze(...only)).code, 0); execFileSync(process.execPath, [fileURLToPath(new URL('../live-pictures.mjs', import.meta.url)), 'open', 'first'], { cwd: s.cwd }); for (const f of copies('first')) rmSync(join(G, 'first', f));
+    s.put(`stardust/replica/live-stopped/${new URL(url).hostname}.json`, JSON.stringify({ at: 'now', url, marker: 'CAPTCHA page', final: true })); await s.freeze(...only); assert.equal(copies('first').length, 1); assert.equal(png('first'), false);
+  });
   await s.end();
 }

@@ -24,7 +24,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ROWS = 16000;
+export const ROWS = 2000; // small pieces: less memory at once, hardly larger together
 const SIDE = 16383;
 const SELF = fileURLToPath(import.meta.url);
 const OPENED = new Date('2001-01-01T00:00:00Z'); // the file time of a PNG that was made from its copy: it need not be written again
@@ -51,7 +51,7 @@ function piecesOf(file, there = names(dirname(file))) {
 export const hasPicture = (file) => existsSync(file) || piecesOf(file) !== null;
 /** The path of a picture, with the PNG there where it can be had. For whoever reads one picture at once; a page is opened as a whole before its check. */
 export function picture(file) {
-  if (!existsSync(file) && piecesOf(file)) spawnSync(process.execPath, [SELF, 'open', file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  if (!existsSync(file) && piecesOf(file)) spawnSync(process.execPath, ['--expose-gc', SELF, 'open', file], { stdio: ['ignore', 'ignore', 'inherit'] });
   return file;
 }
 
@@ -72,6 +72,7 @@ function allOf(what) {
 export const loose = (what) => allOf(what).some((f) => existsSync(f));
 export const packed = (what) => allOf(what).some((f) => !existsSync(f));
 
+const free = () => { if (globalThis.gc) globalThis.gc(); }; // a page at 2560 px is 90 MB and more, several times over: not until the engine finds it is time (node --expose-gc)
 const need = (name) => { try { return createRequire(import.meta.url)(name); } catch { return null; } };
 const write = (file, data) => { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, data); return () => renameSync(tmp, file); };
 async function readAny(file) { const { readPng } = await import('./png-fast.mjs'); const b = readFileSync(file); return readPng(b) || need('pngjs').PNG.sync.read(b); }
@@ -83,7 +84,7 @@ async function keepOne(file, sharp, rows) {
   const n = Math.ceil(height / rows); const stem = basename(file, '.png'); const done = [];
   for (let i = 0; i < n; i += 1) {
     const h = Math.min(rows, height - i * rows); const part = data.subarray(i * rows * width * 4, (i * rows + h) * width * 4);
-    const webp = await sharp(part, { raw: { width, height: h, channels: 4 } }).webp({ lossless: true, quality: 60, effort: 3, exact: true }).toBuffer();
+    if (i) free(); const webp = await sharp(part, { raw: { width, height: h, channels: 4 } }).webp({ lossless: true, quality: 60, effort: 3, exact: true }).toBuffer();
     const back = await sharp(webp).ensureAlpha().raw().toBuffer(); if (!back.equals(part)) { for (const d of done) rmSync(d.tmp, { force: true }); return 'its copy is not the same picture'; }
     const to = join(dirname(file), `${stem}.${load}.${i + 1}of${n}.webp`); const put = write(to, webp); done.push({ to, put, tmp: `${to}.${process.pid}.tmp` });
   }
@@ -97,7 +98,7 @@ export async function keepPictures(what, { drop = false, sharp = need('sharp'), 
   for (const file of what.flatMap(allOf).filter((f) => existsSync(f))) {
     const same = statSync(file).mtimeMs === OPENED.getTime() && piecesOf(file);
     const why = same ? null : !sharp ? 'the package sharp is not there (npm install sharp)' : await keepOne(file, sharp, rows).catch((e) => String(e.message).split('\n')[0]);
-    if (why) out.push({ file, why }); else if (drop) rmSync(file);
+    if (why) out.push({ file, why }); else if (drop) rmSync(file); if (!same) free();
   }
   return out;
 }
@@ -112,7 +113,7 @@ export async function openPictures(what, { sharp = need('sharp') } = {}) {
       const { width } = parts[0].info; const height = parts.reduce((n, p) => n + p.info.height, 0); const all = parts.length === 1 ? parts[0].data : Buffer.concat(parts.map((p) => p.data));
       const own = Buffer.allocUnsafeSlow(all.length); all.copy(own); // at an address the writer takes four bytes at once from
       const put = write(file, await writePng(need('pngjs')?.PNG, { width, height, data: own })); utimesSync(`${file}.${process.pid}.tmp`, OPENED, OPENED); put();
-    } catch (e) { out.push({ file, why: String(e.message).split('\n')[0] }); }
+    } catch (e) { out.push({ file, why: String(e.message).split('\n')[0] }); } free();
   }
   return out;
 }

@@ -379,8 +379,9 @@ export function snapshotPlan(o, deps) {
   const want = deps.snapshot.specFor({ main: o.main || 'main', chromeRegions: o.chromeRegions || [] });
   return { spec: same ? deps.snapshot.mergeSpec(prev.spec, want) : want, want };
 }
-// → { code, line, result[, hint] }.
-export function freeze(o, deps) {
+// Is what lies in <dir> the reference this call asks for? → { kept: the answer of a freeze that reuses it, or null; plan }.
+// check-once.mjs asks the same for hundreds of pages in its own process, with a baselineCheck that starts none.
+export function reuse(o, deps) {
   const have = deps.baselineCheck(o.dir, { url: o.url, width: o.width });
   const b = have.ok ? deps.readJson(join(o.dir, 'baseline.json')) || {} : null;
   const plan = snapshotPlan(o, deps);
@@ -391,10 +392,13 @@ export function freeze(o, deps) {
   // a freeze that asks for the timer hold never reuses a reference frozen without it (or with another threshold)
   const turned = holdOf(o) && !!b && !!b.timers && b.timers.chains > 0 && !b.timers.turns; // capture-clock.mjs untried: this file runs without its neighbours too
   if (turned) deps.note('reference: frozen again — a chain of timers ran once in it and nobody looked what it moved');
-  if (b && !o.force && !snapWhy && !turned && !(holdOf(o) && recordedHold(b) !== holdOf(o))) {
-    const kept = typeof b.hint === 'string' && b.hint && !holdOf(o) && !recordedHold(b) ? b.hint : null;
-    return { code: 0, line: verdictLine({ ...b, stable: b.stable !== false, forced: true }, 'reused'), result: b, reused: true, ...(kept ? { hint: kept } : {}) };
-  }
+  if (!b || o.force || snapWhy || turned || (holdOf(o) && recordedHold(b) !== holdOf(o))) return { kept: null, plan };
+  const hint = typeof b.hint === 'string' && b.hint && !holdOf(o) && !recordedHold(b) ? b.hint : null;
+  return { kept: { code: 0, line: verdictLine({ ...b, stable: b.stable !== false, forced: true }, 'reused'), result: b, reused: true, ...(hint ? { hint } : {}) }, plan };
+}
+// → { code, line, result[, hint] }.
+export function freeze(o, deps) {
+  const { kept, plan } = reuse(o, deps); if (kept) return kept;
   mkdirSync(o.dir, { recursive: true });
   for (const f of readdirSync(o.dir)) if (OURS.test(f)) rmSync(join(o.dir, f), { force: true });
   const names = [...(o.captures > 1 ? ['prime'] : []), ...Array.from({ length: o.captures }, (_, i) => `ref-${i + 1}`)].map((n) => join(o.dir, `${n}.png`));

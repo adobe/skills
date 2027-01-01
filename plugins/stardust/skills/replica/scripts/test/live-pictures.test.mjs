@@ -26,11 +26,11 @@ await check('without the package nothing is taken away, and it is said why', asy
 });
 const sharp = need('sharp');
 if (!sharp) console.log('skip  the copies themselves (sharp not importable from the scripts dir)'); else {
-  const tall = made(40, 2 * ROWS + 1234); const shot = made(30, 90); const glass = made(64, 300, 0); const state = made(20, 70);
+  const tall = made(40, 16383 + 2 * ROWS + 1); const shot = made(30, 90); const glass = made(64, 300, 0); const state = made(20, 70);
   await check('a page with its actions and its other state: copies, no PNG, and the same pixels again', async () => {
     await put(join(dir, 'baseline.png'), tall, 'baseline.json', '2027-01-01T01:00:00.000Z'); await put(join(dir, 'actions', '1-2.png'), shot, 'record.json', '2027-01-01T01:01:00.000Z'); await put(join(dir, 'actions', 'more1-3.png'), glass); await put(join(dir, 'states', '1', 'baseline.png'), state, 'baseline.json', '2027-01-01T01:02:00.000Z');
     writeFileSync(join(dir, 'ours-diff.png'), 'ours'); assert.deepEqual(await keepPictures([dir], { drop: true }), []);
-    assert.equal(readdirSync(dir).filter((f) => /^baseline\.[0-9a-f]{8}\.\dof3\.webp$/.test(f)).length, 3, readdirSync(dir).join()); assert.equal(existsSync(join(dir, 'baseline.png')), false); assert.equal(loose(dir), false); assert.equal(packed(dir), true); assert.equal(existsSync(join(dir, 'ours-diff.png')), true);
+    assert.equal(readdirSync(dir).filter((f) => /^baseline\.[0-9a-f]{8}\.\d+of\d+\.webp$/.test(f)).length, Math.ceil(tall.height / ROWS), readdirSync(dir).join()); assert.equal(existsSync(join(dir, 'baseline.png')), false); assert.equal(loose(dir), false); assert.equal(packed(dir), true); assert.equal(existsSync(join(dir, 'ours-diff.png')), true);
     for (const f of ['baseline.png', 'actions/1-2.png', 'actions/more1-3.png', 'states/1/baseline.png']) assert.ok(hasPicture(join(dir, f)), f);
     assert.deepEqual(await openPictures([dir]), []); same(join(dir, 'baseline.png'), tall); same(join(dir, 'actions/1-2.png'), shot); same(join(dir, 'actions/more1-3.png'), glass); same(join(dir, 'states/1/baseline.png'), state);
   });
@@ -44,7 +44,7 @@ if (!sharp) console.log('skip  the copies themselves (sharp not importable from 
     assert.equal(hasPicture(f), false); await openPictures([dir]); assert.equal(existsSync(f), false); writeFileSync(join(dir, 'baseline.json'), rec); assert.ok(hasPicture(f));
   });
   await check('a copy that lacks a piece is none', async () => {
-    await put(join(dir, 'baseline.png'), tall, 'baseline.json', '2027-01-01T06:00:00.000Z'); await keepPictures([dir], { drop: true }); const piece = join(dir, readdirSync(dir).find((f) => f.endsWith('.2of3.webp'))); renameSync(piece, `${piece}.away`); assert.equal(hasPicture(join(dir, 'baseline.png')), false); renameSync(`${piece}.away`, piece); assert.ok(hasPicture(join(dir, 'baseline.png')));
+    await put(join(dir, 'baseline.png'), tall, 'baseline.json', '2027-01-01T06:00:00.000Z'); await keepPictures([dir], { drop: true }); const piece = join(dir, readdirSync(dir).find((f) => f.endsWith(`.2of${Math.ceil(tall.height / ROWS)}.webp`))); renameSync(piece, `${piece}.away`); assert.equal(hasPicture(join(dir, 'baseline.png')), false); renameSync(`${piece}.away`, piece); assert.ok(hasPicture(join(dir, 'baseline.png')));
   });
   await check('a copy that is not the same picture is not kept, and the PNG stays', async () => {
     const other = (b, o) => { const s = sharp(b, o); return o ? { webp: () => ({ toBuffer: () => sharp(Buffer.alloc(b.length, 1), o).webp({ lossless: true }).toBuffer() }) } : s; }; other.concurrency = () => {}; other.cache = () => {};

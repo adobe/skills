@@ -16,7 +16,7 @@ import { createServer } from 'node:http';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, HELP, UsageError, WRITER, assess, captureArgs, captureSettings, decide, inheritSettings, inheritedArgs, holdHint, holdOf, recordedHold, fontsDiffer, fontsOfRecord, freeze, main, maskArg, mergeBands, parseArgs, settingsChanged, variableRegions, verdictLine } from '../reference.mjs';
+import { DEFAULTS, HELP, UsageError, WRITER, assess, captureArgs, captureSettings, decide, inheritSettings, inheritedArgs, holdHint, holdOf, recordedHold, fontsDiffer, fontsOfRecord, freeze, main, maskArg, mergeBands, parseArgs, reuse, settingsChanged, variableRegions, verdictLine } from '../reference.mjs';
 import { baselineStatus } from '../stitch-shot.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -211,7 +211,7 @@ await check('freeze: primes, discards the prime, freezes ref-1 with a mask; stit
     assert.equal(baselineStatus(dir, { url: 'https://x.test', width: 1440 }).ok, true, 'the existing reader accepts it');
     // idempotent: same URL and width → no capture, no compare
     const again = stubs({ heights: [], compares: {} });
-    const r2 = freeze(opts(dir), again);
+    const r2 = freeze(opts(dir), again); assert.equal(reuse(opts(dir), again).kept.line, r2.line); assert.equal(reuse(opts(dir, '--force'), again).kept, null);
     assert.equal(r2.code, 0); assert.equal(r2.reused, true); assert.deepEqual(again.log, []);
     assert.match(r2.line, /^reference: reused 1440×3000, primed, noise floor 2\.31% in 1 variable region/);
     // another width is not this baseline: it captures again

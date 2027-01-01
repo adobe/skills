@@ -874,7 +874,16 @@ async function freeze(o) {
   const readyNow = (p, wrong = false) => { if (!firsts.has(p.slug)) return; if (wrong) firsts.delete(p.slug); else firsts.set(p.slug, firsts.get(p.slug) - 1); if (!firsts.get(p.slug)) open -= 1;
     if (firsts.get(p.slug) === 0 && pathOf(p.url) === home && order.length > 1 && o.stage !== 'prototype' && !existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) console.log(homeFirst(p.slug)); if (!open && firsts.size) { open = -1; console.log(`NOW: the first page of every type has its live pictures. Check these as soon as they are built, the rest is captured meanwhile: --only ${[...firsts.keys()].join(',')}`); } };
   const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let forms = 0; const menus = []; tellChecks();
-  const take = (p, w, into, more = {}, known = false, missing = null) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug, ...(missing ? ['--missing', missing] : [])] : [])]), p.url).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
+  /** A picture that is here already is looked at in this process, by the rules of reference.mjs: a start of Node for each, and a place in the queue, cost minutes on a large site. → its line, or null */
+  let rules = null; const isHere = async (args) => {
+    try { rules ||= await Promise.all(['reference.mjs', 'stitch-shot.mjs'].map((f) => import(pathToFileURL(join(HERE, f)).href))); const [R, S] = rules; let last1 = []; const once = (f) => { if (last1[0] !== f) last1 = [f, R.realDeps.readJson(f)]; return last1[1]; };
+      return R.reuse(R.parseArgs(args), { ...R.realDeps, readJson: once, note: () => {}, baselineCheck: (dir, a) => S.baselineStatus(dir, a) }).kept?.line || null; } catch { return null; }
+  };
+  const take = async (p, w, into, more = {}, known = false, missing = null) => {
+    const args = ['freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug, ...(missing ? ['--missing', missing] : [])] : [])];
+    const line = known && await isHere(args); if (line) return { code: 0, out: `${line}\n`, err: '' };
+    const r = await browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), ...args]), p.url); for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r;
+  };
   const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
   const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = [...sites.gone]; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
@@ -976,6 +985,7 @@ async function freeze(o) {
     tellChecks(); if (halted(p, w)) { more = []; break; } const aside = join(dir, '../actions-only'); rmSync(aside, { recursive: true, force: true }); await take(p, w, aside, { missing: true }, false, join(dir, 'record.json')); if (halted(p, w)) break;
     const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; await keepSmall(o, p.slug); console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
+  for (const p of order) await keepSmall(o, p.slug); // also what was captured before the site refused, and a page that lacks a width
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);
   tellChecks(null, null, true); console.log(`freeze: ${here - bad} of ${here} references ready (${pages.length - went.out.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${went.out.length ? `; ${went.out.length} page(s) gone from the live site, out of the list` : ''}${turnedAway.length ? `; refused by the live site: ${some(turnedAway, 12, ', ')}` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
@@ -1208,7 +1218,7 @@ const otherVersion = (o, slug, w) => !liveActions(o, slug, w) && referenceDirs(o
 const ourActions = (o, slug, w) => join(tableDir(o, w), slug, 'actions-here');
 let eyes = null; // how two pictures of an open state are compared
 async function pictureEyes() {
-  if (!eyes) { const [{ PNG }, pm] = await Promise.all([import('pngjs'), import('pixelmatch')]); eyes = { match: pm.default || pm, read: (side, c) => { try { return PNG.sync.read(readFileSync(picture(join(c.dir, c.did.picture.f)))); } catch { return null; } } }; }
+  if (!eyes) { const [{ PNG }, pm] = await Promise.all([import('pngjs'), import('pixelmatch')]); eyes = { match: pm.default || pm, read: (side, c) => { const f = join(c.dir, c.did.picture.f); for (const again of [true, false]) try { return PNG.sync.read(readFileSync(picture(f))); } catch { if (!again || !hasPicture(f)) return null; } return null; } }; }
   return eyes;
 }
 /** The page whose menus stand for this header of ours, and its record: a page can have handed them on since. */
@@ -2260,18 +2270,18 @@ function liveWidths(o, slug) {
 }
 /**
  * The pictures of a large site's live pages lie in the repository, small (live-pictures.mjs): written once a page has all its widths, and again when a check has changed a reference. The PNGs are there while the
- * page is checked and as long as it fails. A page whose menus others share keeps them, and so does one with an archetype folder of its own.
+ * page is checked and as long as it fails. The home page keeps them, whose menus the others share, and so does a page with an archetype folder of its own.
  */
 const PICTURES = join(HERE, 'live-pictures.mjs'); const OPEN_MAX = 100; // failing pages whose PNGs stay; the page that was judged longest ago goes first
 let large = null; const isLarge = (o) => { if (large === null) large = o.stage !== 'prototype' && ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length > LARGE; return large; };
 const picturesOf = (o, slug) => [...o.widths.map((w) => (referenceOf(o, slug, w) || {}).dir).filter(Boolean), seenFile(outDir(o), slug)];
-let keptNot = false;
+let keptNot = false; let packing = Promise.resolve(); // one page at a time: it is work for the processor
 async function keepSmall(o, slug, drop = true) {
   if (!isLarge(o)) return; const what = picturesOf(o, slug).filter(loose); if (!what.length) return;
-  const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates') || o.widths.some((w) => { const r = (liveActions(o, slug, w) || {}).first; return r && !r.header.same; });
-  const r = await run('node', [PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
+  const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
+  const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
 }
-const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (d && packed(d)) await run('node', [PICTURES, 'open', d]); };
+const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (d && packed(d)) await run('node', ['--expose-gc', PICTURES, 'open', d]); };
 /** Before a check: the PNGs of pages that failed long ago go, so that the disk never holds those of all. */
 async function closeOld(o, mine) {
   if (!isLarge(o)) return; const open = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.slug && p.url && !mine.has(p.slug) && picturesOf(o, p.slug).some(loose)).map((p) => ({ slug: p.slug, at: (readJson(join(outDir(o), 'pages', `${p.slug}.json`)) || {}).at })).filter((x) => x.at).sort((a, b) => (a.at < b.at ? 1 : -1));
