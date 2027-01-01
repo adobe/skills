@@ -71,7 +71,9 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   Ship the source's own font files, a bought font too: the freeze keeps each one a page loads in
   `stardust/current/assets/fonts/`, and `fontFiles` in the page's `baseline.json` says which family and weight it is. No
   stand-in for a font whose file is there. A bought font brings its warning, in all three places, and a free one its
-  licence text: `deploy/reference/step-4-fonts.md`, principle 2.
+  licence text: `deploy/reference/step-4-fonts.md`, principle 2. The run goes on and publishes to the project's own
+  address; it never takes the licence for confirmed: the banner stays, and the report names it first of what the owner has
+  to do, before the domain moves: confirm the licence, or take the font out as described there.
 - **Content** is one document per page in DA, kept locally as `content/<path>.html`: a `<body>` with an empty
   `<header>`, a `<main>` whose direct `div`s are sections, and an empty `<footer>`. In a section, plain content is
   `h1`-`h6`, `p`, lists, `picture`/`img` and links; a block is `<div class="name variant">` holding one `div` per row
@@ -271,7 +273,7 @@ the part you need.
   replaced, every feature not rebuilt with its reason, for each rebuilt search, filter
   and list what it covers and how many of the live site's entries that is, as far as you know, each form whose service was
   not tried (`form-flow` says so), and what the owner has to do. The line `for the owner's list` that `close-run.mjs` prints goes there as it is: never tell the owner to move the domain without it. So does what becomes of each line `not in the
-  feature list`, analytics and advertising included, and each line `for the report`. A line on tags comes first of the owner's when they are switched off.
+  feature list`, analytics and advertising included, and each line `for the report`. A line on tags comes first of the owner's when they are switched off, a bought font's licence directly after it.
 
 **While the last check of all pages runs, do everything else.** Before you start it: every repair, also of what the check
 only lists and fails nothing by, the lists of pages, and the `redirects` sheet, written and published: a document or a line
