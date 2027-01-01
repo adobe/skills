@@ -78,10 +78,10 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { landedOn } from './lib/same-page.mjs';
-import { liveStopped, refuseStopped, stopLive, stoppedError } from './lib/live-stop.mjs';
+import { answeredLive, liveStopped, oneRetry, refuseStopped, refusedLive, stopLive, stoppedError } from './lib/live-stop.mjs';
 import { limitsInOrder } from './lib/shader-limits.mjs';
 
-export { liveStopped, stoppedLine } from './lib/live-stop.mjs';
+export { livePhase, liveStopped, stoppedLine } from './lib/live-stop.mjs';
 export { drawingUnsure, shadersOf } from './lib/shader-limits.mjs';
 
 // ---- shared throttle and browser state -----------------------------------------------------------------------------
@@ -1461,7 +1461,10 @@ export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle
 }
 
 // A page of ours is no live site: its host is never stopped.
-const endLoads = (url, marker, final) => (isLiveHttpUrl(url) && !isOurs(url) ? stopLive(url, marker, { final }) : null);
+const endLoads = (url, marker, final) => (!isLiveHttpUrl(url) || isOurs(url) ? null : !final && oneRetry() ? refusedLive(url, marker) : stopLive(url, marker, { final }));
+/** With the one retry (lib/live-stop.mjs) every refusal counts, also one that else ends its own load only: a bare 403 or 429, an edge's or a page's "access denied". */
+const REFUSALS = [403, 429];
+const refused = (url, marker) => { if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) refusedLive(url, marker); };
 
 /**
  * The Error every instrument recognises as a blocked live side (exit 3): name 'BotChallengeError', `.marker`,
@@ -1730,6 +1733,7 @@ export async function gotoLive(page, url, options = {}) {
     try {
       if (response.status() < 400) await recordLiveNavigationSuccess(url, options.throttle);
     } catch (error) { warnSharedThrottle(liveHost(url), error); }
+    if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) { if (REFUSALS.includes(response.status())) refusedLive(url, `HTTP ${response.status()}`); else if (response.status() < 500) answeredLive(url); } // measured all the same (httpError: 'measure')
     cutWhenStopped(page, url);
     return response;
   } catch (error) {
@@ -1737,6 +1741,9 @@ export async function gotoLive(page, url, options = {}) {
       try { await recordLiveBotSignal(url, options.throttle); }
       catch (bookkeepingError) { warnSharedThrottle(liveHost(url), bookkeepingError); }
     }
+    // a small page under an error heading may be the page itself ("not found"): only words that refuse count
+    if (error && error.name === 'BotChallengeError' && !error.stopped) { if (!/under (?:one|the) error/.test(error.marker) || /denied|forbidden|blocked|rejected|robot|human|security check|captcha/i.test(error.marker)) refused(url, error.marker); }
+    else if (error && error.name === 'LiveHTTPError' && REFUSALS.includes(error.status)) { refused(url, `HTTP ${error.status}`); if (oneRetry() && error.status === 403) await recordLiveBotSignal(url, options.throttle).catch(() => {}); } else if (error && (error.name === 'LiveHTTPError' ? error.status < 500 : error.name === 'LiveRedirectError') && oneRetry() && !isOurs(url)) answeredLive(url); // a page that is gone or moved is an answer
     throw error;
   }
 }

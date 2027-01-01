@@ -184,6 +184,7 @@ async function main(argv) {
   const live = await import(there('../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs').href); const clock = { waitForTimeout: (ms) => new Promise((r) => { setTimeout(r, ms); }) };
   /** One request in the queue of the live pages, counted with them; the answer looks to the queue like a page's. */
   const ask = async (address) => {
+    const until = Date.now() + 180000; while (['refused', 'retry'].includes(live.livePhase(address).phase)) { if (Date.now() > until) throw new Error('not asked: the live site refused a page'); await clock.waitForTimeout(500); } // the one retry decides, lib/live-stop.mjs
     let res; await live.runLiveNavigation(clock, address, async () => { live.logLiveNavigation(address); res = await fetch(address, { headers: { 'user-agent': UA, referer: `${new URL(source).origin}/`, accept: '*/*' }, redirect: 'follow', signal: AbortSignal.timeout(120000) }); return { status: () => res.status, headers: () => Object.fromEntries(res.headers), url: () => address }; }); return res;
   };
   const save = (r) => { mkdirSync(dirname(RECORD), { recursive: true }); writeFileSync(`${RECORD}.new`, `${JSON.stringify(r, null, 1)}\n`); renameSync(`${RECORD}.new`, RECORD); }; const { pages, texts } = read({ current: arg('current'), content: arg('content') });

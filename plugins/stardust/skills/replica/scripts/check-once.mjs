@@ -586,7 +586,7 @@ const sayPlaces = (o, v) => `  places ${v.slug}-${v.width}: ${v.steps.length} of
 async function detail(o) {
   const x = readJson(join(outDir(o), 'pages', `${o.slug}.json`)); if (!x || !x.build || !(x.widths || {})[o.width]) throw new Usage(`no check has judged ${o.slug} at ${o.width} px yet`);
   const { diffDir } = await siblings(); const live = liveSide(o, o.slug, o.width); const v = whereItDiffers(o, { slug: o.slug, width: o.width, build: x.build }); const file = detailFile(o, v); const tmp = `${file}.presence`; mkdirSync(dirname(file), { recursive: true }); rmSync(tmp, { force: true });
-  const r = await (live ? browse : browseLive)(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), x.url, x.build, '--width', String(o.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
+  const r = await (live ? browse : (a, b, fn) => browseLive(a, b, fn, x.url))(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), x.url, x.build, '--width', String(o.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
   const p = readJson(tmp); rmSync(tmp, { force: true }); if (!p) throw new Error(`content-presence exit ${r.code}: ${last(r.err)}`);
   const findings = p.findings || []; writeJson(file, { ...v, findings: findings.slice(0, 40), clipped: ((p.eds || {}).clip || {}).groups || [], totals: p.totals });
   console.log(sayPlaces(o, v)); for (const f of findings.slice(0, 20)) console.log(`  ${f.kind}: ${f.msg}`); console.log(`detail ${o.slug} at ${o.width} px: ${findings.length ? `${findings.length} finding(s)${findings.length > 20 ? ', the first 40 in the file' : ''}, missing ${p.totals.missing}, hidden ${p.totals.hidden}` : 'every heading, link, button and text has its place'}`);
@@ -639,12 +639,27 @@ const tableDir = (o, w) => join(GATES, `${o.stage === 'prototype' ? 'prototypes'
 /** One browser job: a place in the project's queue, and its time in the log. */
 const browse = (o, what, fn, takes = 1) => withBrowser(fn, { slots: o.browsers, takes, told: (t) => { if (what) log(o, what.step, { ...what, ...t }); } });
 /** One that loads the live site: at most LIVE_LOADS in the whole project, however many places there are. */
-const browseLive = (o, what, fn, over = null) => { // over() = it needs no place any more: nobody waits for one, and the place that comes is given back at once
-  const it = withBrowser(() => (over && over() ? { code: 1 } : browse(o, what, fn)), { slots: LIVE_LOADS, dir: `${QUEUE}-live` }); if (!over) return it;
+/** `url` = what it loads: when the site refuses a load, those beside it are cut and come again here, one of them as the one retry (lib/live-stop.mjs). From then on each has the live site for itself. */
+const browseLive = (o, what, fn, url, over = null) => { // over() = it needs no place any more: nobody waits for one, and the place that comes is given back at once
+  const turn = async () => {
+    for (;;) { // eslint-disable-line no-constant-condition
+      const alone = !!livePhase(url).phase; let again = false; let failed = null;
+      const r = await withBrowser(async () => { // eslint-disable-line no-await-in-loop
+        if (over && over()) return { code: 1 }; const { phase } = livePhase(url); if (phase === 'retry' || (phase && !alone)) { again = true; return null; }
+        const token = phase === 'refused' ? retryLive(url) : null; if (phase === 'refused' && !token) { again = true; return null; }
+        if (token) process.env.STARDUST_LIVE_RETRY = token;
+        try { return await browse(o, what && token ? { ...what, retry: true } : what, fn); } catch (e) { failed = e; return null; } finally { if (token) { delete process.env.STARDUST_LIVE_RETRY; retryOver(url); } }
+      }, { slots: LIVE_LOADS, takes: alone ? LIVE_LOADS : 1, dir: `${QUEUE}-live` });
+      const now = livePhase(url); const cut = !again && (failed || (r && r.code)) && now.phase === 'refused' && !now.pages.includes(url.split(/[?#]/)[0]);
+      if (again || cut) { await new Promise((ok) => { setTimeout(ok, again ? 300 : 0); }); continue; } // eslint-disable-line no-await-in-loop, no-continue
+      tellEnded(url); if (failed) throw failed; return r;
+    }
+  };
+  const it = turn(); if (!over) return it;
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
-const { DAY_SEC, LARGE, contentCandidates, deliveredUrl, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { DAY_SEC, LARGE, contentCandidates, deliveredUrl, findFile, liveEnded, livePhase, retryLive, retryOver, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
@@ -659,6 +674,12 @@ export function freezeOrder(pages, home = null) {
 }
 
 const freezeFile = () => join(GATES, 'check', 'freeze.json');
+/** The end of all loads of a site is said once by each process, with what is to be done: the next line of the run's record is what the runner reads. */
+const ends = new Set();
+function tellEnded(url) {
+  const s = liveEnded(url); if (!s || ends.has(s.host)) return s; ends.add(s.host); const first = (s.refusals || [s])[0];
+  console.log(`NOW: ${stoppedLine(s)}. Now commit what is there, then end the run: ledger.mjs replica source-fidelity-gate blocked --detail "bot_protection: ${first.url} answered ${String(first.marker).replace(/["`$\\]/g, '')}${s.phase === 'ended' ? ', and the one retry or a second page was refused as well' : ''}"`); return s;
+}
 /** What a freeze tells the checks: { running, failed: { '<slug> <width>': why } }. A stopped one is not running. */
 /** The freeze as these scripts want it started (own-job.mjs): the hint names the job, not a command that would refuse. */
 const FREEZE_JOB = 'the job "run-bg.mjs start --name freeze -- node … check-once.mjs freeze"';
@@ -745,7 +766,7 @@ async function sisterSites(o, state, pages, take) {
   const loadSaved = async ({ p, gone: from }) => {
     const tmp = join(GATES, 'check', 'saved-again'); rmSync(tmp, { recursive: true, force: true }); const crawl = ['../../extract/scripts/crawl.mjs', '../extract/crawl.mjs'].map((f) => new URL(f, import.meta.url)).find((u) => existsSync(u)); if (!crawl) return undefined;
     try {
-      await browseLive(o, { step: 'saved page again', slug: p.slug }, () => run('node', [fileURLToPath(crawl), '--url', p.url, '--pages', p.url, '--out', tmp, '--concurrency', '1'])); const name = (existsSync(join(tmp, 'pages')) ? readdirSync(join(tmp, 'pages')) : []).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)); const at = (k, f) => join(k, f); const was = readJson(join(files, `${p.slug}.json`));
+      await browseLive(o, { step: 'saved page again', slug: p.slug }, () => run('node', [fileURLToPath(crawl), '--url', p.url, '--pages', p.url, '--out', tmp, '--concurrency', '1']), p.url); const name = (existsSync(join(tmp, 'pages')) ? readdirSync(join(tmp, 'pages')) : []).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)); const at = (k, f) => join(k, f); const was = readJson(join(files, `${p.slug}.json`));
       const s = name.length === 1 ? own.savedPages(join(tmp, 'pages')).get(name[0]) : null; if (!s || (!was && !from)) return undefined; const far = sure() && own.otherHost(s, p.url); if (from && far) return far; if ([...loadsOf(p).values()].some((x) => own.differ(s, x)) || (sure() && own.otherHost(s, p.url))) return 'other words';
       const now = readJson(at(tmp, `pages/${name[0]}.json`)); const shot = `assets/screenshots/${p.slug}.png`; if (now.screenshot && existsSync(at(tmp, now.screenshot))) { mkdirSync(join(CURRENT, 'assets/screenshots'), { recursive: true }); copyFileSync(at(tmp, now.screenshot), at(CURRENT, shot)); now.screenshot = shot; } else now.screenshot = was ? was.screenshot : null;
       copyFileSync(at(tmp, `pages/${name[0]}.html`), join(files, `${p.slug}.html`)); writeJson(join(files, `${p.slug}.json`), { ...now, slug: p.slug, renderedHtml: `pages/${p.slug}.html` }); saved.set(p.slug, s); return null;
@@ -797,7 +818,7 @@ async function watchLive(o, p) {
           for (const x of now) console.log(`freeze ${p.slug}: several designs in one place, ${x.name}: ${x.after ? `the live page changes it by itself, seen after ${x.after} s. Build the change: ${x.shots.length} design(s) in ${dirname(file)}/${x.shots[0]}${x.shots.length > 1 ? ' and the next' : ''}` : x.lost ? 'NOT WATCHED, the live page ends before it now: look at it by hand' : `watched, ${STOOD_STILL}`}`);
         }
       } finally { await browser.close().catch(() => {}); }
-    });
+    }, p.url);
   } catch (e) { console.log(`freeze ${p.slug}: a place with several designs could not be watched: ${last(e.message.split('\n')[0])}`); }
 }
 
@@ -853,13 +874,15 @@ async function freeze(o) {
   const readyNow = (p, wrong = false) => { if (!firsts.has(p.slug)) return; if (wrong) firsts.delete(p.slug); else firsts.set(p.slug, firsts.get(p.slug) - 1); if (!firsts.get(p.slug)) open -= 1;
     if (firsts.get(p.slug) === 0 && pathOf(p.url) === home && order.length > 1 && o.stage !== 'prototype' && !existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) console.log(homeFirst(p.slug)); if (!open && firsts.size) { open = -1; console.log(`NOW: the first page of every type has its live pictures. Check these as soon as they are built, the rest is captured meanwhile: --only ${[...firsts.keys()].join(',')}`); } };
   const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let forms = 0; const menus = []; tellChecks();
-  const take = (p, w, into, more = {}, known = false, missing = null) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug, ...(missing ? ['--missing', missing] : [])] : [])])).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
+  const take = (p, w, into, more = {}, known = false, missing = null) => browseLive(o, known ? null : { step: 'capture', slug: p.slug, width: w, ...more }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, into, '--width', String(w), '--captures', '1', '--hold-timers', '--when-still', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass, ...(ACTION_WIDTHS.includes(w) ? ['--actions', '--menus', join(GATES, 'menus'), '--page', p.slug, ...(missing ? ['--missing', missing] : [])] : [])]), p.url).then((r) => { for (const l of new Set(r.err.match(/cookie step: .*/g))) console.log(`freeze ${p.slug} ${w}: ${l}`); return r; });
   const missing = new Map(order.map((p) => [p.slug, o.widths.length])); const stays = {}; if (o.stage !== 'prototype') for (const p of order) if (!existsSync(join(outDir(o), 'pages', `${p.slug}.json`))) hold(p.slug, true);
   const told = new Set(); const sites = await sisterSites(o, state, order, take); const again = [...sites.gone]; const asking = new Map(); // what is loaded again after all others, and how much of a page that is
   /** A capture that failed is said at once: `run-bg.mjs wait` returns at a NOW line, one per page. */
   const say = (p, w, what) => { console.log(`${told.has(p.slug) ? '' : 'NOW: '}freeze ${p.slug} ${w}: ${what}`); told.add(p.slug); };
   /** The site answered with a block page: said once, and nothing of it is loaded any more. What is not captured yet ends here. */
-  let ended = false; const halted = (p, w) => { const s = liveStopped(p.url); if (!s) return false; bad += 1; tellChecks(`${p.slug} ${w}`, stoppedLine(s)); if (!ended) { ended = true; console.log(`NOW: ${stoppedLine(s)}`); } return true; };
+  let ended = false; const halted = (p, w) => { const s = tellEnded(p.url); if (!s) return false; bad += 1; tellChecks(`${p.slug} ${w}`, stoppedLine(s)); ended = true; return true; };
+  /** One page that the site refuses while it gives others: left out at once at all its widths, asked for once more as the very last, and then named. It is not passed, and it is not gone. */
+  const refusedNow = (p) => { const { phase, pages: l } = livePhase(p.url); return phase !== null && phase !== 'ended' && l.includes(p.url.split(/[?#]/)[0]); }; const barred = new Map();
   /**
    * The live page can be used in another load than that of its picture (a restarted freeze), and a list can come in one and not in the other. Then what it does would be compared with nothing, and nobody would know. The page
    * is used once more, in one load more; not where the site has shown an error page. What is missing again stays in the record (`notCome`) and is said of the page: no fault of ours, and no pass in silence.
@@ -880,10 +903,10 @@ async function freeze(o) {
     if (!again && left.waits(p.slug)) return { gone: true };
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
     const dir = placeOf(p, w);
-    const had = existsSync(join(dir, 'baseline.json')); if (!had && halted(p, w)) return null; mkdirSync(dir, { recursive: true });
+    const had = existsSync(join(dir, 'baseline.json')); if (!had && halted(p, w)) return null; if (!had && !again && refusedNow(p)) return { refused: true }; mkdirSync(dir, { recursive: true });
     const acts = ACTION_WIDTHS.includes(w); const at = () => (readJson(join(dir, 'baseline.json')) || {}).capturedAt; const was = at();
     const capture = (into, known) => take(p, w, into, {}, known);
-    const r = await capture(dir, had); if (r.code !== 0 && halted(p, w)) return null; if (left.says(p, w, r)) return { gone: true }; if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
+    const r = await capture(dir, had); if (r.code !== 0 && halted(p, w)) return null; if (r.code !== 0 && refusedNow(p)) return { refused: true }; if (left.says(p, w, r)) return { gone: true }; if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
     if (host) { // another site's page: no reference. Its menus are nobody's either
       dropReference(dir); const m = join(GATES, 'menus'); if (acts && existsSync(m)) for (const f of readdirSync(m)) if (f.startsWith(`${w}-`) && (readJson(join(m, f)) || {}).page === p.slug) rmSync(join(m, f));
       log(o, 'other site', { slug: p.slug, width: w, host }); if (!again) say(p, w, `NOT captured yet: the live server answered with a page of ${host}. It is asked for again after the others; until then the page is not judged, do not wait for it`); return { host };
@@ -897,7 +920,7 @@ async function freeze(o) {
     }
     const noActions = r.code === 0 && acts && !actionRecord(join(dir, 'actions'));
     if (noActions && halted(p, w)) return null;
-    if (!again && (r.code === 124 || (noActions && /actions not recorded: STUCK/.test(said)))) {
+    if (!again && (r.code === 124 || (noActions && /actions not recorded: (STUCK|REFUSED)/.test(said)))) {
       log(o, 'capture stuck', { slug: p.slug, width: w, actions: !!noActions }); say(p, w, `NOT captured yet: ${noActions ? 'its pictures are there, its menus and actions are not' : 'the live page stopped advancing'}. It is taken once more by itself, alone${noActions ? '; its pictures can be judged' : '; until then the page is not judged, do not wait for it'}`); return noActions ? 'actions' : 'pictures';
     }
     if (r.code === 0 && acts && !noActions && o.stage !== 'prototype') await cameLate(p, w, dir, capture);
@@ -907,7 +930,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { if (liveStopped(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { if (liveEnded(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
@@ -915,16 +938,17 @@ async function freeze(o) {
   const counted = o.stage === 'prototype' ? () => {} : captures((state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf), o.widths, (slug, w) => !!referenceOf(o, slug, w));
   const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { left.back(p.slug); await review(p); counted(p.slug); } };
   const wrong = (j, { host }) => { again.push({ ...j, host, at: Date.now(), tries: [] }); sites.record.put(j.p.slug, j.w, { url: j.p.url, host, tries: [], open: true }); readyNow(j.p, true); };
+  const bar = (j) => { if (!barred.has(j.p.slug)) { barred.set(j.p.slug, []); say(j.p, j.w, 'NOT captured yet: the live site refused this page. It is asked for once more after all others; until then the page is not judged, do not wait for it'); } barred.get(j.p.slug).push(j); readyNow(j.p, true); };
   let files = null; for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
-    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.gone) { readyNow(j.p, true); return; } if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
-    for (const j of slow) { const x = await frozen(j, true); if (x && x.gone) readyNow(j.p, true); else if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
+    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.gone) { readyNow(j.p, true); return; } if (lacks && lacks.refused) { bar(j); return; } if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p, !referenceOf(o, j.p.slug, j.w)); } }); }); // two at once: the live site is visited slowly
+    for (const j of slow) { const x = await frozen(j, true); if (x && x.gone) readyNow(j.p, true); else if (x && x.refused) bar(j); else if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p, !referenceOf(o, j.p.slug, j.w)); } }
     if (!files && o.stage !== 'prototype' && !ended) files = takeFiles(state, pages[0]); // once there is something to check, beside the rest
   }
   if (ended) again.length = 0;
   if (again.length) console.log(`NOW: freeze: all other pages are captured, check them. ${again.length} that came from another site or said something else (${[...new Set(again.map((x) => x.p.slug))].join(', ')}) are asked for again meanwhile: ${sites.own.TRIES} times at most, ${Math.round(sites.own.BETWEEN_MS / 1000)} s apart, one at a time`);
   await sites.own.loadAgain(again, async (j) => {
-    if (!j.host) return sites.load(j); const was = bad; const x = await frozen(j, true); if (x) { if (x.host) j.host = x.host; return j.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;
+    if (!j.host) return sites.load(j); const was = bad; if (refusedNow(j.p)) return undefined; const x = await frozen(j, true); if (x && x.refused) return undefined; if (x) { if (x.host) j.host = x.host; return j.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;
   }, { beat: () => tellChecks(), done: async (x) => {
     const { p, w, host, tries } = x;
     if (x.gone) { if (sites.done(x)) bad += 1; return; }
@@ -932,10 +956,15 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
-  const back = async (p, w) => { const x = await frozen({ p, w }, true); if (x && x.gone) return 'gone'; if (x) { bad += 1; wrong({ p, w }, x); } else await taken(p); return null; };
+  const back = async (p, w) => { const x = await frozen({ p, w }, true); if (x && x.gone) return 'gone'; if (x && x.refused) { bar({ p, w }); return null; } if (x) { bad += 1; wrong({ p, w }, x); } else await taken(p); return null; };
   const went = await left.again({ take: back, left: async (p, had) => { for (const w of o.widths) if (w !== had && !referenceOf(o, p.slug, w)) await back(p, w); }, beat: () => tellChecks(), ended: () => ended });
   for (const slug of went.open) bad += o.widths.filter((w) => !referenceOf(o, slug, w)).length; for (const slug of [...went.open, ...went.out.map((x) => x.slug)]) hold(slug, false); for (const x of went.out) for (const w of o.widths) tellChecks(`${x.slug} ${w}`);
   const here = jobs.length - went.out.length * o.widths.length;
+  const turnedAway = []; for (const [slug, l] of barred) {
+    while (l.length && !ended) { const x = await frozen(l[0], true); if (ended) { l.shift(); break; } if (x || !referenceOf(o, slug, l[0].w)) break; const j = l.shift(); await taken(j.p); }
+    if (ended) for (const j of l) halted(j.p, j.w); if (!l.length || ended) continue; // eslint-disable-line no-continue
+    turnedAway.push(slug); bad += l.length; for (const { w } of l) tellChecks(`${slug} ${w}`, 'refused by the live site, which gave other pages before and after it'); hold(slug, false); say(l[0].p, l[0].w, 'NOT captured: refused by the live site, twice, while it gave other pages before and after. It is not passed and not gone: it stays on the list, for the owner');
+  }
   await Promise.all(watches);
   // what the time did not suffice for on the live page, or what came after a control had left it: after all first records, one load at a time, as long as a load brings something.
   // Only the check of such a page waits for it, never that of the home page or of a page that has none open
@@ -948,7 +977,7 @@ async function freeze(o) {
     const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; await keepSmall(o, p.slug); console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);
-  tellChecks(null, null, true); console.log(`freeze: ${here - bad} of ${here} references ready (${pages.length - went.out.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${went.out.length ? `; ${went.out.length} page(s) gone from the live site, out of the list` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
+  tellChecks(null, null, true); console.log(`freeze: ${here - bad} of ${here} references ready (${pages.length - went.out.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${went.out.length ? `; ${went.out.length} page(s) gone from the live site, out of the list` : ''}${turnedAway.length ? `; refused by the live site: ${some(turnedAway, 12, ', ')}` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }
@@ -2352,7 +2381,7 @@ async function recheck(o) {
       place = true; if ((over && over()) || elsewhere.has(o.slug)) { line.failed = 'not needed any more'; return { code: 1 }; } const got = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...(used ? ['--clock', used] : []), ...extra], { over }); // why a look gave nothing goes into the log, with the title of what came
       const host = hostIn(into); if (host && host !== before) is = host; const { title } = frozenSays(own, into) || {}; if (is) line.other = is; else if (got.code !== 0) line.failed = (last(got.err) || last(got.out) || 'ended').slice(0, 300); if ((is || got.code !== 0) && title) line.title = title.slice(0, 120); return got;
     };
-    const c = await browseLive(o, line, load, over && (() => !place && over())); if (over && over()) return false;
+    const c = await browseLive(o, line, load, base.url, over && (() => !place && over())); if (over && over()) return false;
     if (is) { const first = !elsewhere.has(o.slug); elsewhere.set(o.slug, is); drop(); throw new Error(first ? `${o.slug}: the live server answers ${base.url} with a page of ${is}: this says nothing about ours. Not looked at again in this check; the page stays failed` : ''); }
     if (c.code !== 0 && elsewhere.has(o.slug)) { drop(); throw new Error(''); }
     const why = used && (c.code !== 0 ? 'could not be captured' : poorer(dir, into)); if (why) { honest(why); return capture(into, extra, over); }
@@ -2412,7 +2441,7 @@ async function recheck(o) {
 }
 
 async function main() {
-  const o = parseArgs(process.argv.slice(2));
+  const o = parseArgs(process.argv.slice(2)); process.env.STARDUST_ONE_RETRY = '1'; // for all it starts: lib/live-stop.mjs
   if (o.help) { console.log(HELP); return 0; }
   if (o.hint) { // run-bg:deadline-hint
     const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
