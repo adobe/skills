@@ -1190,6 +1190,26 @@ await check('rows whose save failed are saved by the next one; rows saved before
   }
 });
 
+const many = (n, dead) => Array.from({ length: n }, (_, i) => `l${String(i).padStart(3, '0')}${i === dead ? '-dead' : ''}`);
+const puts = (from) => since(from).filter((q) => q.method === 'PUT').map((q) => q.url.slice(SRC.length, -5)).sort();
+await check('a forced batch of more than 150 pages goes on where it stopped; what changed or is not delivered is sent again; once it is whole, --force sends all again', async () => {
+  const names = many(151, 80); site('site-large', names); const args = ['--content', 'site-large', '--force', '--retries', '1'];
+  let from = requests.length; const r = await run(args); assert.equal(r.code, 3, r.err.slice(-600)); const first = puts(from).filter((p) => p !== '/l080-dead'); assert.ok(first.length > 70 && first.length < 90, String(first.length));
+  writeFileSync(join(proj, 'site-large', 'l003.html'), '<div><h1>new words</h1></div>\n'); const led = ledgerOf('site-large'); led['/l007'].ts = new Date(Date.now() - 90000000).toISOString(); writeFileSync(join(proj, 'site-large', '.deploy-ledger.json'), JSON.stringify(led));
+  putOk.delete('/l005'); from = requests.length; const r2 = await run(args, { token: FRESH_TOKEN }); assert.equal(r2.code, 0, r2.err.slice(-600)); assert.match(r2.err, new RegExp(`151 pages, 0 already live, ${first.length - 3} sent before this batch was stopped, ${154 - first.length} to drive`));
+  assert.deepEqual(puts(from), names.map((n) => `/${n}`).filter((p) => !first.includes(p) || ['/l003', '/l005', '/l007'].includes(p)).sort()); assert.ok(Object.values(ledgerOf('site-large')).every((x) => x.status === 'live' && !x.forced));
+  from = requests.length; assert.equal((await run(args, { token: FRESH_TOKEN })).code, 0); assert.equal(puts(from).length, 151, 'a new batch sends every page');
+});
+await check('up to 150 pages nothing of that: a forced batch that was stopped begins at the first page again', async () => {
+  const names = many(150, 80); site('site-150', names); const args = ['--content', 'site-150', '--force', '--retries', '1'];
+  assert.equal((await run(args)).code, 3); assert.ok(!Object.values(ledgerOf('site-150')).some((x) => x.forced)); const from = requests.length; const r = await run(args, { token: FRESH_TOKEN }); assert.equal(r.code, 0, r.err.slice(-600)); assert.equal(puts(from).length, 150); assert.doesNotMatch(r.err, /sent before/);
+});
+await check('--deadline-hint: 900 s up to 150 documents, 4 s for each above that, by --paths where it is given; nothing is sent and no token is needed', async () => {
+  const from = requests.length; const asked = async (...a) => { const r = await run(['--deadline-hint', ...a], { token: null }); assert.equal(r.code, 0, r.err); return Number(r.out); };
+  assert.equal(await asked('--content', 'site-150'), 900); writeFileSync(join(proj, 'list.txt'), `${Array.from({ length: 1470 }, (_, i) => `/p${i}`).join('\n')}\n`); assert.equal(await asked('--content', 'site-150', '--paths', 'list.txt'), 5880); assert.equal(await asked('--content', 'site-150', '--paths', 'list.txt', '--concurrency', '2'), 11760);
+  assert.equal(since(from).length, 0);
+});
+
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
   assert.ok(allOutput.length > 20);
   for (const s of allOutput) for (const secret of SECRETS) assert.ok(!s.includes(secret), `token leaked to output: ${s.slice(0, 200)}`);

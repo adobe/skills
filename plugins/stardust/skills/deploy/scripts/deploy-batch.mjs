@@ -88,6 +88,13 @@
  *             above); a page's row keeps its status until the page lands, and is
  *             not touched when the batch halts before the page starts. A damaged
  *             ledger is read as empty, with a warning.
+ *             A batch of more than 150 pages goes on where it stopped: a page it sent within the last
+ *             24 h, its file and the target unchanged, is checked on the delivery tree and not sent
+ *             again (`forced` in its row). Once the batch has ended without a failure, the next
+ *             --force sends every page again.
+ *
+ * Deadline: answers run-bg.mjs's question (run-bg:deadline-hint) with a limit by number of
+ * documents: 900 s up to 150, above that 4 s for each.
  *
  * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's
  * extend pass writes it, `extend-roster.mjs publish`), only the documents it lists (web
@@ -129,7 +136,7 @@ if (!CONTRACTS) {
   console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { documentPath, daTokenSource, readDaToken, jwtExpiry, edsFetcher, RATE_LIMITED } = await import(CONTRACTS.href);
+const { documentPath, daTokenSource, readDaToken, jwtExpiry, edsFetcher, RATE_LIMITED, LARGE, batchSeconds } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -185,6 +192,9 @@ function parseArgs(argv) {
 // How the messages name the token and say how to refresh it — the variable or the file, never the value.
 const tokenLabel = (a) => (a.tokenFile ? `the token in ${a.tokenFile}${a.tokenVia === 'ADOBE_IMS_TOKEN_FILE' ? ' (ADOBE_IMS_TOKEN_FILE)' : ''}` : a.tokenEnv);
 const refreshHint = (a) => (a.tokenFile ? `write a fresh token to ${a.tokenFile}` : `refresh ${a.tokenEnv}`);
+/** A page the same forced batch has sent: the same bytes, the same target, within a day. */
+const sentBefore = (rec, buf, args) => Boolean(rec && rec.forced) && ['live', 'previewed'].includes(rec.status) && !rec.sendPending
+  && Date.now() - Date.parse(rec.ts) < 86400000 && samePending(rec.forced, pendingFor(buf, args));
 // The exact command to re-run once the token is fresh: same script, same arguments (the token itself is
 // never on the command line — it comes from the environment variable, or from the --token-file path).
 // Same helpers as da-media-upload.
@@ -279,6 +289,7 @@ async function deployOne(page, args, ledger, logLine) {
   // a live row whose page is being sent again no longer vouches for it until the admin steps land: a halt on the way
   // (401, 429 elsewhere, a failed step) leaves it owed, and the re-run sends it instead of skipping it as live
   if (rec.status === 'live') rec.sendPending = true;
+  delete rec.forced; // it stood for the send before this one
   rec.ts = new Date().toISOString();
   const tokenHalt = async (step, r) => {
     // A 401 that survived every retry is the token, not this page: the status is kept (never *-fail),
@@ -345,6 +356,7 @@ async function deployOne(page, args, ledger, logLine) {
   rec.verify = v.ok ? 'ok' : v.why;
   rec.status = v.ok ? (publish ? 'live' : 'previewed') : 'verify-fail';
   if (!v.ok) rec.lastError = v.why;
+  else if (args.goesOn) rec.forced = pendingFor(buf, args); // a forced batch that is stopped goes on behind this page
   await logLine({ path: page.webPath, step: 'verify', ok: v.ok, why: v.why });
   return { rec, halt: null };
 }
@@ -357,7 +369,15 @@ async function pool(items, n, worker, stop = () => false) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
 }
 
+// run-bg.mjs asks how long this batch may take (run-bg:deadline-hint): by the number of its documents, nothing is sent
+async function hint() {
+  const arg = (n) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
+  const list = arg('--paths') ? readFileSync(arg('--paths'), 'utf8').split('\n').filter((l) => l.trim()) : await walkHtml(arg('--content') || 'content');
+  console.log(String(batchSeconds(list.length, +arg('--concurrency') || 4)));
+}
+
 async function main() {
+  if (process.argv.includes('--deadline-hint')) { await hint(); return; }
   const args = parseArgs(process.argv);
   // Preflight: an expired JWT never reaches the network — not even the already-live check below.
   // Anything that is not a JWT with an exp is simply tried.
@@ -382,6 +402,7 @@ async function main() {
     if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
     pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
+  args.goesOn = args.force && pages.length > LARGE;
   // --force reads the ledger only for its verifyPending records and the rows' status: a damaged one is empty.
   const disk = args.force
     ? readLedger(args.ledger, (e) => console.error(`[deploy-batch] ledger ${args.ledger} unreadable (${e.message}) — read as empty: every page is sent`))
@@ -398,6 +419,7 @@ async function main() {
   const todo = [];
   let skipped = 0;
   let resumed = 0;
+  let sent = 0; // by this forced batch, before it was stopped
   const refused = []; // pages answered 429 while the delivery host is not blocked: not checked, their rows kept
   const changed = new Set(); // the pages whose rows this run changed since its last save: any other row may be another batch's by now
   for (const p of pages) {
@@ -423,6 +445,15 @@ async function main() {
       changed.add(p.webPath);
       resumed += 1; continue;
     }
+    if (args.goesOn && disk[p.webPath] && disk[p.webPath].forced) {
+      const buf = await readFile(p.file).catch(() => null);
+      if (buf && sentBefore(disk[p.webPath], buf, args)) {
+        const v = await deliveredOk({ ...args, webPath: p.webPath, tld: args.publish ? 'aem.live' : 'aem.page' });
+        if (v.blocked) haltOn429(p.webPath, refused);
+        if (v.rateLimited) { refused.push(p.webPath); continue; }
+        if (v.ok) { sent += 1; continue; }
+      }
+    }
     const rec = ledger[p.webPath];
     if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: args.publish ? 'aem.live' : 'aem.page' });
@@ -446,7 +477,7 @@ async function main() {
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
 
   if (resumed) await persist();
-  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${resumed ? `${resumed} checked after a 429 halt, ` : ''}${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
+  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${resumed ? `${resumed} checked after a 429 halt, ` : ''}${sent ? `${sent} sent before this batch was stopped, ` : ''}${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
   let done = 0;
   // the first page of each kind of halt: a 401 that persisted through its retries (token), a 429 that did (rate)
   const halted = { token: null, rate: null };
@@ -502,6 +533,11 @@ async function main() {
   if (fails.length) {
     console.error('FAILS (re-run the same command to re-drive — succeeded pages are skipped):');
     for (const [p, r] of fails) console.error(`  ${p}  ${r.status}  ${r.lastError || ''}`);
+  }
+  if (args.goesOn && !fails.length && !refused.length) { // the batch is whole: the next --force is another one
+    const now = readLedger(args.ledger);
+    for (const { webPath } of pages) if (now[webPath] && now[webPath].forced) { ledger[webPath] = { ...now[webPath] }; delete ledger[webPath].forced; changed.add(webPath); }
+    await persist();
   }
   if (refused.length) { console.error(`[deploy-batch] Wait 10 minutes, then re-run: ${rerunPlain()}`); process.exit(RATE_EXIT); }
   if (fails.length) process.exit(1);
