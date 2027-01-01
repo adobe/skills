@@ -7,15 +7,17 @@
  * `final`: a CAPTCHA, which nothing here solves or passes. A vendor's denial page without one ends the headless loads: the
  * headed tier and the crawler's own ladder may still ask, as documented there.
  *
- * One retry (STARDUST_ONE_RETRY=1, set by check-once.mjs for its live loads): a refusal of any kind, also a bare 403 or 429 or
- * an "access denied", stops all loads at once. Then one single load is let through, nothing else (retryLive). Refused or
- * without an answer: the end. Answered: the loads go on, one at a time; a page that is refused again then is refused by
- * itself, a second page ends all loads for good. `phase` in the file says which: refused → retry → slow | ended.
- * A CAPTCHA has no retry.
+ * One retry (STARDUST_ONE_RETRY=1, set by check-once.mjs for its live loads): a refusal of any kind stops all loads at once.
+ * Then one single load is let through (retryLive): of a page that answered before in this run, or of the refused one when none
+ * did. Refused too, or no answer: the end. Answered: the loads go on, one at a time. What the refusal was decides the rest:
+ *   own     a plain 403 of one page (members only). It belongs to that page, which is not loaded again and is listed. It ends all
+ *           loads when the next page is refused as well, or with the OWN_MAX-th such page.
+ *   a wall  a 429, a challenge, a vendor's "access denied". A second one, at any later time, ends all loads.
+ * `phase` in the file: refused → retry → slow → … | ended. A CAPTCHA has no retry.
  * Consumers: live-session.mjs (writes it; gotoLive, runLiveNavigation, dismissOverlays), crawl.mjs, and the scripts that ask
  * a live site for something without a browser.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const LIVE_STOPPED = path.join('stardust', 'replica', 'live-stopped');
@@ -42,8 +44,8 @@ export function liveStopped(url) {
 }
 /** The stop that stays: null while the one retry is still to come or under way. */
 export function liveEnded(url) { const s = onFile(url); return s && (!s.phase || s.phase === 'ended') ? s : null; }
-/** Where the one retry stands: null (nothing refused), 'refused', 'retry', 'slow' or 'ended'; `pages` = the addresses refused so far that did not answer since. */
-export function livePhase(url) { const s = onFile(url); return { phase: s ? s.phase || 'ended' : null, pages: s ? (s.refusals || []).map((r) => r.url) : [] }; }
+/** Where the one retry stands: null (nothing refused), 'refused', 'retry', 'slow' or 'ended'; `pages` = the addresses refused so far that did not answer since, `own` = those by a plain 403. */
+export function livePhase(url) { const s = onFile(url); return { phase: s ? s.phase || 'ended' : null, pages: s ? (s.refusals || []).map((r) => r.url) : [], own: s ? (s.refusals || []).filter((r) => r.own).map((r) => r.url) : [] }; }
 export const refusedLine = (s) => `REFUSED: ${s.host} answered ${s.url} with ${s.marker}. All loads of that site are stopped; one more load asks whether it answers again`;
 
 /** The one line: which site, what it answered, and that nothing of it is loaded any more. */
@@ -59,23 +61,36 @@ export function stopLive(url, marker, { final = false } = {}) {
 }
 
 const samePage = (a, b) => bare(a) === bare(b);
+export const OWN_MAX = 6; // pages that are refused by themselves: with so many it is the site
 /** Is the one retry asked for here? */
 export const oneRetry = () => process.env.STARDUST_ONE_RETRY === '1' && inProject();
-/** The site refused this page. The first refusal stops all loads, one of the retry or of a second page ends them. → the state */
-export function refusedLive(url, marker) {
+/** The site refused this page; `own` = a plain 403. → the state */
+export function refusedLive(url, marker, { own = false } = {}) {
   const host = hostOf(url); if (!host) return null; const s = onFile(url) || { host, phase: 'none', refusals: [] }; if (!s.phase || s.phase === 'ended') return s;
-  const at = new Date().toISOString(); const known = (s.refusals || []).some((r) => samePage(r.url, url)); const refusals = known && s.phase !== 'retry' ? s.refusals : [...(s.refusals || []), { url: bare(url), marker, at }];
-  const phase = { none: 'refused', refused: 'refused', retry: 'ended', slow: known ? 'slow' : 'ended' }[s.phase]; const next = { host, at, url: bare(url), marker, final: phase !== 'slow', phase, refusals }; put(next); if (phase !== s.phase) console.error(stoppedLine(next)); return next;
+  const at = new Date().toISOString(); const had = s.refusals.find((r) => samePage(r.url, url)); const refusals = had && s.phase !== 'retry' ? s.refusals : [...s.refusals, { url: bare(url), marker, at, ...(own ? { own } : {}) }];
+  // what is refused while the loads are being stopped is the same event
+  const calm = ['none', 'slow'].includes(s.phase); const walls = (s.walls || 0) + Number(!own && (calm || !s.walls)); const ends = s.phase === 'retry' || (calm && (own ? !had && s.row : walls > 1)) || refusals.filter((r) => r.own).length >= OWN_MAX;
+  const next = { host, at, url: bare(url), marker, final: true, phase: ends ? 'ended' : 'refused', walls, row: own || !!s.row, refusals }; put(next); if (next.phase !== s.phase) console.error(stoppedLine(next)); return next;
+}
+const answerFile = (host) => path.join(path.dirname(LIVE_STOPPED), 'live-answered', `${encodeURIComponent(host)}.json`);
+/** A page of this site that answered in this run, or null. */
+export function answeredPage(url) { try { return JSON.parse(readFileSync(answerFile(hostOf(url)), 'utf8')).url; } catch { return null; } }
+/** The pages of all sites that were refused by themselves: another page answered afterwards → [{ url, marker, at }]. */
+export function barredPages() {
+  let files = []; try { files = readdirSync(LIVE_STOPPED).filter((f) => f.endsWith('.json')); } catch { /* none */ }
+  return files.flatMap((f) => { try { return JSON.parse(readFileSync(path.join(LIVE_STOPPED, f), 'utf8')).refusals || []; } catch { return []; } }).filter((r) => r.own && r.sure);
 }
 /** The one load that may ask again → its token for STARDUST_LIVE_RETRY, or null: another process has it, or there is none to give. */
 export function retryLive(url) {
   const s = onFile(url); if (!s || s.phase !== 'refused') return null; const token = `${process.pid}-${Date.now()}`; const mine = `${fileOf(s.host)}.retry`;
   try { writeFileSync(mine, token, { flag: 'wx' }); } catch { return null; } put({ ...s, phase: 'retry', retry: token }); rmSync(mine, { force: true }); return token;
 }
-/** The site gave this page: it is refused no longer, and after the retry the loads go on. */
+/** The site gave this page: the first one is remembered for the retry; after a retry the loads go on; a page that was refused by a wall is refused no longer. */
 export function answeredLive(url) {
-  const s = onFile(url); if (!s || !['retry', 'slow'].includes(s.phase)) return; const refusals = s.refusals.filter((r) => !samePage(r.url, url)); if (s.phase === 'slow' && refusals.length === s.refusals.length) return;
-  const { retry, ...rest } = s; put({ ...rest, phase: 'slow', final: false, refusals }); if (s.phase === 'retry') console.error(`[live-stop] ${s.host} answers again: one load at a time from now on`);
+  const host = hostOf(url); if (!host) return; const s = onFile(url);
+  if (!existsSync(answerFile(host))) { try { mkdirSync(path.dirname(answerFile(host)), { recursive: true }); writeFileSync(answerFile(host), `${JSON.stringify({ url: bare(url), at: new Date().toISOString() })}\n`); } catch { /* then the refused page is asked itself */ } }
+  if (!s || !['retry', 'slow'].includes(s.phase)) return; const asked = s.phase === 'retry'; const refusals = s.refusals.filter((r) => !samePage(r.url, url)); const again = refusals.length < s.refusals.length; if (!asked && !again && !s.row) return;
+  const { retry, ...rest } = s; put({ ...rest, phase: 'slow', final: false, row: asked && !again && !!s.row, refusals: asked ? refusals.map((r) => (r.own ? { ...r, sure: true } : r)) : refusals }); if (asked) console.error(`[live-stop] ${s.host} answers again: one load at a time from now on`);
 }
 /** The one retry is over. Without an answer, whatever the reason, it is the end. → the phase */
 export function retryOver(url) {

@@ -98,6 +98,9 @@ await check('records what is live and checked, and names what is left', async ()
     verdict([row('a', true), row('b', true)]); r = await run(); assert.deepEqual(status(), { a: 'verified', b: 'verified' }, r.out);
     assert.equal(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/optimize/scorecard.json'), 'utf8')).current.severity.P1, 0, r.out);
     assert.match(r.out, /note — the live host was not compared: no --preview/); assert.deepEqual(r.out.match(/^left — .*$/gm), ['left — no document: 1 — c'], r.out);
+    const barred = (slug) => put('stardust/replica/live-stopped/x.test.json', JSON.stringify({ phase: 'slow', refusals: [{ url: `https://x.test/${slug}`, marker: 'HTTP 403', at: '2027-01-01T03:00:00.000Z', own: true, sure: true }] })); // the live site gives it to nobody
+    barred('c'); r = await run(); assert.equal(r.code, 0, r.out); assert.equal(r.out.match(/^left — /gm), null, r.out); assert.match(r.out, /2 of 2 page\(s\) verified on \S+, 1 refused by the live site/); assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/left.json'), 'utf8')).refused, ['c']);
+    barred('a'); r = await run(); assert.match(r.out, /^left — no document: 1 — c$/m); assert.doesNotMatch(r.out, /refused by the live site/, 'captured and passed before it was refused'); rmSync(join(cwd, 'stardust/replica/live-stopped'), { recursive: true });
     // changed after the last check: named without another check. The records' own copies and lists, and a block no page has, are no change
     const since = async (f, t) => { const was = readFileSync(join(cwd, f), 'utf8'); put(f, t); const x = await run(); put(f, was); return (/changed since it was checked[^\n]*: (\d+ — .*)/.exec(x.out) || [])[1]; };
     assert.equal(await since('blocks/other/other.css', 'i{color:red}'), undefined); assert.equal(await since('styles/styles.css', 'body{margin:0}'), '2 — /a, /b');

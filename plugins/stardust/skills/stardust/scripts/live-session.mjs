@@ -1464,7 +1464,7 @@ export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle
 const endLoads = (url, marker, final) => (!isLiveHttpUrl(url) || isOurs(url) ? null : !final && oneRetry() ? refusedLive(url, marker) : stopLive(url, marker, { final }));
 /** With the one retry (lib/live-stop.mjs) every refusal counts, also one that else ends its own load only: a bare 403 or 429, an edge's or a page's "access denied". */
 const REFUSALS = [403, 429];
-const refused = (url, marker) => { if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) refusedLive(url, marker); };
+const refused = (url, marker, own) => { if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) refusedLive(url, marker, { own }); };
 
 /**
  * The Error every instrument recognises as a blocked live side (exit 3): name 'BotChallengeError', `.marker`,
@@ -1611,7 +1611,9 @@ async function gotoLiveNavigation(page, url, {
     signalRecorded = true;
   };
   // A CAPTCHA, under any status: before the solve window, which would load it again, and before the page is settled.
-  const noCaptcha = async () => { if (!isLiveHttpUrl(url) || typeof page.evaluate !== 'function') return; const d = await pageDenial(page); if (d.captcha) { await recordSignal(); throw Object.assign(botChallengeError(url, `HTTP ${resp.status()} ${d.marker}`, d), { liveSignalRecorded: signalRecorded }); } };
+  // `vendor`: the page under an error status is a vendor's own (or could not be read). A 403 with an edge's name in its headers alone may be the site's, for one page
+  let vendor = false; const ownRefusal = (m) => resp.status() === 403 && !vendor && !/^cf-mitigated|x-amzn-waf-action/.test(m || '');
+  const noCaptcha = async () => { if (!isLiveHttpUrl(url) || typeof page.evaluate !== 'function') return; const d = await pageDenial(page); vendor = !!d.skipped || (!!d.marker && !d.errorHeading); if (d.captcha) { await recordSignal(); throw Object.assign(botChallengeError(url, `HTTP ${resp.status()} ${d.marker}`, d), { liveSignalRecorded: signalRecorded }); } };
   let marker = challengeMarker(resp);
   if (marker || resp.status() >= 400) await noCaptcha();
   if (marker) await recordSignal(marker);
@@ -1635,7 +1637,7 @@ async function gotoLiveNavigation(page, url, {
     // these two headers say it for certain; a 403 of an edge may be about one address alone and ends that load only
     const asks = /x-amzn-waf-action: captcha/i.test(marker); if (!asks && /^cf-mitigated|x-amzn-waf-action/.test(marker)) endLoads(url, marker, false);
     const error = botChallengeError(url, marker, { captcha: asks });
-    error.liveSignalRecorded = signalRecorded;
+    error.liveSignalRecorded = signalRecorded; error.ownRefusal = ownRefusal(marker);
     throw error;
   }
   const status = resp.status();
@@ -1645,7 +1647,7 @@ async function gotoLiveNavigation(page, url, {
     } else {
       const err = new Error(`HTTP ${status} at ${url} — not a challenge marker, but not the page either; refusing to measure it`);
       err.name = 'LiveHTTPError';
-      Object.assign(err, { status, url, expected: expectUrl });
+      Object.assign(err, { status, url, expected: expectUrl, ownRefusal: ownRefusal() });
       throw err;
     }
   }
@@ -1733,7 +1735,7 @@ export async function gotoLive(page, url, options = {}) {
     try {
       if (response.status() < 400) await recordLiveNavigationSuccess(url, options.throttle);
     } catch (error) { warnSharedThrottle(liveHost(url), error); }
-    if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) { if (REFUSALS.includes(response.status())) refusedLive(url, `HTTP ${response.status()}`); else if (response.status() < 500) answeredLive(url); } // measured all the same (httpError: 'measure')
+    if (oneRetry() && isLiveHttpUrl(url) && !isOurs(url)) { if (REFUSALS.includes(response.status())) refused(url, `HTTP ${response.status()}`, response.status() === 403); else if (response.status() < 500) answeredLive(url); } // measured all the same (httpError: 'measure')
     cutWhenStopped(page, url);
     return response;
   } catch (error) {
@@ -1742,8 +1744,8 @@ export async function gotoLive(page, url, options = {}) {
       catch (bookkeepingError) { warnSharedThrottle(liveHost(url), bookkeepingError); }
     }
     // a small page under an error heading may be the page itself ("not found"): only words that refuse count
-    if (error && error.name === 'BotChallengeError' && !error.stopped) { if (!/under (?:one|the) error/.test(error.marker) || /denied|forbidden|blocked|rejected|robot|human|security check|captcha/i.test(error.marker)) refused(url, error.marker); }
-    else if (error && error.name === 'LiveHTTPError' && REFUSALS.includes(error.status)) { refused(url, `HTTP ${error.status}`); if (oneRetry() && error.status === 403) await recordLiveBotSignal(url, options.throttle).catch(() => {}); } else if (error && (error.name === 'LiveHTTPError' ? error.status < 500 : error.name === 'LiveRedirectError') && oneRetry() && !isOurs(url)) answeredLive(url); // a page that is gone or moved is an answer
+    if (error && error.name === 'BotChallengeError' && !error.stopped) { const soft = /under (?:one|the) error/.test(error.marker); if (!soft || /denied|forbidden|blocked|rejected|robot|human|security check|captcha/i.test(error.marker)) refused(url, error.marker, soft || !!error.ownRefusal); }
+    else if (error && error.name === 'LiveHTTPError' && REFUSALS.includes(error.status)) { refused(url, `HTTP ${error.status}`, error.ownRefusal); if (oneRetry() && error.status === 403) await recordLiveBotSignal(url, options.throttle).catch(() => {}); } else if (error && (error.name === 'LiveHTTPError' ? error.status < 500 : error.name === 'LiveRedirectError') && oneRetry() && !isOurs(url)) answeredLive(url); // a page that is gone or moved is an answer
     throw error;
   }
 }

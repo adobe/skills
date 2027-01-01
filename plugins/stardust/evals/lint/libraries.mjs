@@ -69,6 +69,7 @@ export const LIBRARIES = {
   'replica/scripts/served-from.mjs': 'library: the delivery point a live page was answered from, kept with its picture, imported by stitch-shot and check-once; no CLI',
   'replica/scripts/search-data.mjs': 'library: the kinds of JSON-LD on the live page and on ours, imported by check-once and close-run; no CLI',
   'replica/scripts/gone.mjs': 'library: a page the live site took away while it was brought over leaves the list, imported by check-once, close-run and record-delivery; no CLI',
+  'replica/scripts/refused.mjs': 'library: a page the live site refuses by itself is no open work and never counts as passed, imported by close-run and record-delivery; no CLI',
   'replica/scripts/true-counts.mjs': 'library: how many pages of a large site were taken and judged, for progress.json, imported by check-once; no CLI',
   'rollout/scripts/lib.mjs': 'library: shared IO + roll-up helpers for the rollout scripts; no CLI',
   'spec/scripts/lib.mjs': 'library: shared args, config, HTML tree reader and pool for the spec stages; no CLI',

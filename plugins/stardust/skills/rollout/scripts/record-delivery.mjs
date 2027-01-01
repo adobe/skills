@@ -185,13 +185,15 @@ async function main() {
   const o = run('optimize.mjs', ['--base', live, '--all'], [0, 1]);
   run('assemble.mjs', []);
   const p1 = ((readJson(join(OUT, 'optimize/scorecard.json')) || {}).current || {}).severity?.P1 ?? null;
-  const left = gaps({ pages: coverage(), checked: await checkedNow(), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
+  const checked = await checkedNow(); const barred = (await replica('refused.mjs')).refusedRows({ passed: new Set(((checked || {}).rows || []).filter((r) => r.pass).map((r) => r.slug)) }); // the live site gives them to nobody: no work of this run, and never counted as passed
+  const no = new Set([...barred].flatMap(([slug, r]) => [slug, r.path])); const ours = () => coverage().filter((p) => !barred.has(p.slug)); if (checked && checked.rows) checked.rows = checked.rows.filter((r) => !barred.has(r.slug));
+  const left = gaps({ pages: ours(), checked, p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter((x) => x && !no.has(x)) });
   const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
-  if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map(at) }); left.push(...same.gaps); notes = same.notes; }
-  const social = socialPictures(coverage(), { content: arg('content') || 'content' }); left.push(...social.gaps); notes = [...notes, ...social.notes];
+  if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: ours().map(at) }); left.push(...same.gaps); notes = same.notes; }
+  const social = socialPictures(ours(), { content: arg('content') || 'content' }); left.push(...social.gaps); notes = [...notes, ...social.notes];
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;
-  writeFileSync(join(OUT, 'left.json'), `${JSON.stringify({ writtenAt: new Date().toISOString(), live, verified: n, pages: coverage().length, left, notes }, null, 1)}\n`);
-  console.log(`record-delivery: ${n} of ${coverage().length} page(s) verified on ${live}`);
+  writeFileSync(join(OUT, 'left.json'), `${JSON.stringify({ writtenAt: new Date().toISOString(), live, verified: n, pages: coverage().length, ...(barred.size ? { refused: [...barred.keys()] } : {}), left, notes }, null, 1)}\n`);
+  console.log(`record-delivery: ${n} of ${coverage().length} page(s) verified on ${live}${barred.size ? `, ${barred.size} refused by the live site` : ''}`);
   for (const l of left) console.log(`left — ${l}`);
   for (const l of notes) console.log(`note — ${l}`);
   if (left.some((l) => l.startsWith('failed'))) console.log(v.split('\n').filter((l) => /fail|✗/i.test(l)).slice(0, 10).join('\n'));

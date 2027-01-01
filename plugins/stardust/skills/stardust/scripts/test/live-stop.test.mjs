@@ -83,5 +83,21 @@ if (browser) {
   await check('our own page is never stopped', async () => { const ctx = await browser.newContext(); await ctx.route('**/*', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: BLOCKED.picture })); const p = await ctx.newPage(); await S.gotoLive(p, 'https://main--site--org.aem.page/', { settleMs: 0 }).catch(() => {}); assert.equal(existsSync(join('stardust', 'replica', 'live-stopped', `${encodeURIComponent('main--site--org.aem.page')}.json`)), false); });
   await browser.close();
 }
+const L = await import('../lib/live-stop.mjs'); process.env.STARDUST_ONE_RETRY = '1';
+/** What a run does with a site that refuses: the one retry of a page that answered. → the phase after it */
+const retry = (at, gives = true) => { const token = L.retryLive(at); process.env.STARDUST_LIVE_RETRY = token; if (gives) L.answeredLive(`${at}home`); else L.refusedLive(`${at}home`, 'HTTP 403', { own: true }); delete process.env.STARDUST_LIVE_RETRY; return L.retryOver(at); };
+await check('a plain 403 belongs to its page once another page is given; the sixth such page ends all loads, however many others were given between them', () => {
+  const at = 'https://own.example/'; L.answeredLive(`${at}home`); assert.equal(L.answeredPage(`${at}x`), `${at}home`);
+  for (let i = 1; i < L.OWN_MAX; i += 1) { assert.equal(L.refusedLive(`${at}p${i}?a=1`, 'HTTP 403', { own: true }).phase, 'refused'); assert.equal(L.liveStopped(at).phase, 'refused', 'all loads stop'); assert.equal(L.barredPages().length, i - 1, 'not before another page was given'); assert.equal(retry(at), 'slow'); assert.equal(L.liveStopped(at), null); L.answeredLive(`${at}q${i}`); }
+  assert.deepEqual(L.barredPages().map((r) => r.url), [1, 2, 3, 4, 5].map((i) => `${at}p${i}`)); assert.equal(L.refusedLive(`${at}p6`, 'HTTP 403', { own: true }).phase, 'ended'); assert.equal(L.liveEnded(at).phase, 'ended'); assert.equal(L.retryLive(at), null);
+});
+await check('two different pages in a row end them; a page given between them does not count them as a row', () => {
+  const at = 'https://row.example/'; const no = (p) => L.refusedLive(at + p, 'HTTP 403', { own: true }).phase; assert.equal(no('a'), 'refused'); retry(at); L.answeredLive(`${at}b`); assert.equal(no('c'), 'refused'); retry(at); assert.equal(no('d'), 'ended');
+});
+await check('a wall once, and again at any later time: the end; refused at the retry: the end; what is refused while the loads are being stopped is one event', () => {
+  const at = 'https://wall.example/'; assert.equal(L.refusedLive(`${at}a`, 'HTTP 429').phase, 'refused'); assert.equal(L.refusedLive(`${at}b`, 'HTTP 429').phase, 'refused'); assert.equal(retry(at), 'slow'); for (const p of 'abcdef') L.answeredLive(at + p); assert.deepEqual(L.livePhase(at).pages, []); assert.equal(L.refusedLive(`${at}g`, 'HTTP 429').phase, 'ended');
+  const no = 'https://shut.example/'; L.refusedLive(`${no}a`, 'HTTP 403', { own: true }); assert.equal(retry(no, false), 'ended'); assert.equal(L.barredPages().some((r) => r.url.startsWith(no)), false);
+});
+delete process.env.STARDUST_ONE_RETRY;
 process.chdir(tmpdir()); rmSync(cwd, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);
