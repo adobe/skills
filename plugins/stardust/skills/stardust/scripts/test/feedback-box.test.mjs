@@ -54,8 +54,8 @@ for (const width of [1440, 360]) {
     }
   });
 }
-await check('on a page of ours as well: its box does not come, and the survey in its text does, with the words it loads', async () => {
-  const ours = async (b, o) => { const c = await newContext(b, o); await uncounted(c, at); return c; }; const v = await visit(ours, '/?late=0', 1440); assert.deepEqual(v.scripts, []); assert.doesNotMatch(v.text, /Did you find/); assert.match(v.frame, /A survey in the text/);
+await check('on a page of ours nothing reaches the service: no box, and the survey in its text stays an empty frame, for the customer\'s figures would count it', async () => {
+  const ours = async (b, o) => { const c = await newContext(b, o); await uncounted(c, at); return c; }; const v = await visit(ours, '/?late=0', 1440); assert.deepEqual(v.scripts, []); assert.doesNotMatch(v.text, /Did you find/); assert.equal(v.frame.trim(), ''); assert.deepEqual(hits, []); assert.deepEqual(v.wrong, []);
 });
 await browser.close();
 await check('dynamics-detect finds the service and nothing of its box; the site\'s own form it does find', async () => {

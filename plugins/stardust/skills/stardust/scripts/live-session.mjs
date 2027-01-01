@@ -1156,7 +1156,7 @@ const FEEDBACK_HOSTS = `hotjar.com hotjar.io siteintercept.qualtrics.com kampyle
 export function feedbackBox(address, type = 'script') {
   let u; try { u = new URL(address); } catch { return null; } return type === 'document' || !/^https?:$/.test(u.protocol) ? null : FEEDBACK_HOSTS.find((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) || null;
 }
-/** Is it a survey the page has put into its text: the frame's document, or what that document loads from the service? It stays, here and on ours. */
+/** Is it a survey the page has put into its text: the frame's document, or what that document loads from the service? It stays on the live page; on ours nothing reaches the service (keepIn). */
 function inItsFrame(q) {
   if (!feedbackBox(q.url())) return false; if (q.resourceType() === 'document') return true;
   try { const f = q.frame(); return !!f.parentFrame() && !!feedbackBox(f.url()); } catch { return false; /* a worker's request has no frame */ }
@@ -1184,7 +1184,7 @@ const kept = new WeakMap(); // context → Map(host → how often)
  */
 export async function keepIn(context, url) {
   if (!context || typeof context.route !== 'function' || kept.has(context)) return; const asked = new Map(); kept.set(context, asked); const own = new URL(url).origin;
-  await context.route((u) => u.origin !== own && (measures(u.href) || !!feedbackBox(u.href)), (route) => { if (inItsFrame(route.request())) return route.fallback(); const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
+  await context.route((u) => u.origin !== own && (measures(u.href) || !!feedbackBox(u.href)), (route) => { const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
 }
 /** The measuring services the pages of this context asked for, none of which got the request: { host: times }. */
 export const keptIn = (context) => Object.fromEntries([...(kept.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
