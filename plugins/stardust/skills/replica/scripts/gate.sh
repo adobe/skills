@@ -734,6 +734,11 @@ else
     echo "gate.sh: $DIR/live.png predates the fixed-layer capture (no fixedLayers in live.capture.json) — retaking it so both sides capture alike"
     rm -f "$DIR/live.png" "$DIR/live.json" "$DIR/live.capture.json"
   fi
+  # Nor one of a page under two windows high from before its first piece was kept: it can lack its header (capture-follow.mjs topLost).
+  if [ -f "$DIR/live.png" ] && node --input-type=module -e 'const { topLost } = await import(new URL(`file://${process.argv[1]}`).href); const { readFileSync } = await import("node:fs"); process.exit(topLost(JSON.parse(readFileSync(process.argv[2], "utf8"))) ? 0 : 1);' "$HERE/capture-follow.mjs" "$DIR/live.capture.json" 2>/dev/null; then
+    echo "gate.sh: $DIR/live.png is of a page under two windows high and can lack its header (no fixedLayers.top in live.capture.json) — retaking it so both sides capture alike"
+    rm -f "$DIR/live.png" "$DIR/live.json" "$DIR/live.capture.json"
+  fi
   # A live capture taken under another timer hold than this round's (none against one, or another threshold) would
   # be compared with a build captured this round's way: retake it.
   if [ -f "$DIR/live.png" ] && [ "$(record_hold "$DIR/live.capture.json")" != "$HOLD" ]; then

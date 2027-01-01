@@ -623,7 +623,8 @@ covered neither repeat it nor hide the content under it. The scan re-runs
 after every chunk's scroll: a header that turns fixed on a scroll class, or
 a widget injected later, is hidden from the chunk where it appears (a
 stderr WARNING names it), so its scrolled state does not reach the capture
-either.
+either. On a page under two windows high the second chunk reaches back into the
+first; there the first one's rows stay, header and bottom bar with them.
 
 What it does not cover:
 - a backdrop — a fixed layer with a negative z-index or covering ≥ 90 % of

@@ -81,7 +81,9 @@
  *   - FIXED / STICKY layers are captured ONCE: chunk 1 shows the page's top
  *     as a visitor sees it; from chunk 2 on, a fixed layer is made
  *     transparent (opacity, so layout never moves) and a sticky one too while
- *     it is stuck (displaced from its own place). A repeated header
+ *     it is stuck (displaced from its own place). Where a later chunk reaches
+ *     back into chunk 1 (a page under two windows high), chunk 1's rows stay
+ *     (stitchRows; fixedLayers.top: 'kept' on the record). A repeated header
  *     covered a band of content at every seam on both sides, and a defect
  *     under a seam scored 0 % (layerAction). The scan re-runs after every
  *     chunk's scroll, so a header a scroll class makes fixed, or a widget
@@ -198,7 +200,7 @@ import { spawn } from 'child_process';
 import { hasPicture } from './live-pictures.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
-import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
+import { FAR, OURS_FAR, followEnd, followStep, topLost } from './capture-follow.mjs';
 import { MOVE_WIDTHS, drawingsNow, emptyItems, endlessAtStart, inEveryScreen, inRows, isBig, lessArgs, lookOf, lower, measureDrawings, measureOurs, movesIn, otherwise, paste, placesNow, rowsOf, stripsOf, visit, withStill } from './capture-moves.mjs';
 import { brokenIn, brokenPictures, leavesOf, pictureAnswers } from './capture-broken.mjs';
 import { watchPhotos } from './photo-sums.mjs';
@@ -706,11 +708,13 @@ export function endEntrances() {
   });
 }
 // Copy each decoded chunk ({ y, img: { width, height, data } }) into one RGBA buffer of width × totalH;
-// rows past totalH and columns past width are dropped.
+// rows past totalH and columns past width are dropped. What the piece at the page's top has stays: it alone shows the
+// fixed layers. On a page under two windows high the second piece reaches back into it and wiped out the header.
 export function stitchRows(chunks, width, totalH) {
-  const out = Buffer.alloc(width * totalH * 4);
-  for (const { y: cy, img } of chunks) {
-    for (let row = 0; row < img.height; row += 1) {
+  const out = Buffer.alloc(width * totalH * 4); let top = 0;
+  for (const [i, { y: cy, img }] of chunks.entries()) {
+    const from = Math.max(0, Math.ceil(top - cy)); if (i === 0 && cy === 0) top = img.height;
+    for (let row = from; row < img.height; row += 1) {
       const destY = cy + row;
       if (destY >= totalH) break;
       img.data.copy(out, (destY * width) * 4, (row * img.width) * 4, (row * img.width + Math.min(img.width, width)) * 4);
@@ -821,6 +825,7 @@ export function baselineStatus(dir, { url = null, width = null } = {}) {
   // the one capture-method change that also makes a baseline stale: frozen before fixed/sticky layers were captured
   // once, it would be compared with a build captured the new way
   if (!provenance.fixedLayers) return { ok: false, why: `stale: ${json} was frozen before fixed/sticky layers were captured once (no fixedLayers) — re-freeze with --force` };
+  if (topLost(provenance)) return { ok: false, why: `stale: ${json} is of a page under two windows high and was frozen when its second piece was laid over the header (no fixedLayers.top) — re-freeze with --force` };
   if (provenance.drawn !== liveSession.DRAWN) return { ok: false, why: `stale: ${json} was drawn as this machine's own Chrome draws, photos look otherwise there than to a visitor (no "drawn": "${liveSession.DRAWN}") — re-freeze with --force` };
   if (liveSession.drawingUnsure(dir, provenance)) return { ok: false, why: `stale: ${json} was frozen when a drawing of the page could come out empty here though a visitor sees it (no "shaders") — re-freeze with --force` };
   return { ok: true, provenance };
@@ -1715,7 +1720,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
     else writeFileSync(out, pngBuf);
     const sums = photos ? await photos() : null; const servedFrom = points ? points() : null; if (points) keepPoints(servedFrom); const shaders = await liveSession.shadersOf(page);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves, empty, photos: sums }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers, top: 'kept' }, timers, embeds, films, entrances, shaders, clock, servedFrom, follow, broken, overlays: opts.noDismiss ? null : opts.came || [], waits: opts.waits, moves, empty, photos: sums }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --read: our side of the same, in the same state: the covers are off, the layers shown, the page is at its top
@@ -1738,7 +1743,7 @@ async function main(turns = null) { // turns = what the first load of a live pag
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures'); alive();
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), ...(Object.keys(liveSession.feedbackOf?.(ctx) || {}).length ? { feedback: Object.keys(liveSession.feedbackOf(ctx)) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(fontFiles?.length ? { fontFiles } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.popups?.length ? { popups: opts.popups } : {}), ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(sums ? { photos: sums } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, drawn: liveSession.DRAWN, shaders, ...(servedFrom ? { servedFrom } : {}), ...(opts.still ? { still: restless[0] || true, looks } : {}), ...(Object.keys(liveSession.keptIn(ctx)).length ? { keptIn: liveSession.keptIn(ctx) } : {}), ...(Object.keys(liveSession.feedbackOf?.(ctx) || {}).length ? { feedback: Object.keys(liveSession.feedbackOf(ctx)) } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers, top: 'kept' }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(sheets ? { sheets } : {}), ...(fontFiles?.length ? { fontFiles } : {}), ...(snapshot ? { snapshot } : {}), ...(opts.noDismiss ? {} : { closedNotes: opts.closed || [], ...(opts.popups?.length ? { popups: opts.popups } : {}), ...(opts.unclosed?.length ? { stuckNotes: opts.unclosed } : {}), overlays: opts.came || [] }), ...(opts.waits ? { waits: opts.waits } : {}), clock, ...(follow || {}), ...(broken ? { broken } : {}), ...(leaves ? { leaves } : {}), ...(moves ? { moves } : {}), ...(empty ? { empty } : {}), ...(sums ? { photos: sums } : {}), ...(drawings ? { drawings } : {}), ...(opts.lessMotion ? { look: opts.look } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

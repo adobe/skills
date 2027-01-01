@@ -41,7 +41,7 @@ import { judgeOurs, openToWatch, placesOf, seenFile, stillItems, stillReasons, u
 import { errorLines, errorTexts, errorWidths, waitFrom } from './error-page.mjs';
 import { driftHint, exactInPage, exactOf, exactOurs, heightLine, stepHint, stepsOff } from './drift.mjs';
 import { hardSpaces, spacesLine } from './hard-spaces.mjs';
-import { followRepairs, onlyOurs, stoodStill } from './capture-follow.mjs';
+import { followRepairs, onlyOurs, stoodStill, topLost } from './capture-follow.mjs';
 import { leftFiles, leftLine, readRecord as fileRecord, recordOrNone } from './site-files.mjs';
 import { cardRepairs, deadPictures, kindsPlaces, overFaults, overKinds, overLine, overLink, overRepairs, pressKinds, shortLayers } from './card-links.mjs';
 import { dayLines, dayRepairs, lookAllDay, readsHour } from './day-designs.mjs';
@@ -708,7 +708,7 @@ const languageOf = (o, slug, w) => { const i = o.pass.indexOf('--locale'); retur
 const turnsAt = (o, slug, w) => ((referenceOf(o, slug, w)?.base || {}).timers || {}).turns || [];
 /** Was the live record made by another version of these scripts? What it calls visible is something else then, or its photos (`drawn`) or its drawings (`shaders`) are drawn in another way. Its version stands in its first bytes; the whole file is large. */
 function olderRecord(dir) {
-  const base = readJson(join(dir, 'baseline.json')) || {}; if (untried(base.timers) || base.drawn !== DRAWN || drawingUnsure(dir, base)) return true;
+  const base = readJson(join(dir, 'baseline.json')) || {}; if (untried(base.timers) || base.drawn !== DRAWN || topLost(base) || drawingUnsure(dir, base)) return true;
   const f = join(dir, 'live-snapshot.json'); if (SNAPSHOT_SCHEMA === null || !existsSync(f)) return false; const b = Buffer.alloc(300); const d = openSync(f, 'r'); try { readSync(d, b, 0, 300, 0); } finally { closeSync(d); }
   const v = /"schema": ?(\d+)/.exec(b.toString('utf8')); return !!v && Number(v[1]) !== SNAPSHOT_SCHEMA;
 }

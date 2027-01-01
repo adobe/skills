@@ -13,6 +13,12 @@
 export const FAR = 1200; // px of scrolling it must last on the live page; half of that is enough on ours
 const STEP = 600;
 
+/**
+ * Was this picture put together when the second piece of a page under two windows high was still laid over the first (fixedLayers.top is not there)?
+ * It can lack what is fixed: it is not compared with one that has it. `record` = a baseline.json or a capture.json. Pure.
+ */
+export const topLost = (record) => { const vh = Number(record.vh) || 900; return !!record.fixedLayers && !record.fixedLayers.top && record.height > vh && record.height < 2 * vh; };
+
 /** Runs IN THE PAGE at every step of the scroll: how long has each sticky or fixed element been at the same place in the window? */
 export function followStep() {
   const S = window.__sdFollow || (window.__sdFollow = { of: new Map(), y: null }); const y = window.scrollY; if (S.y !== null && Math.abs(y - S.y) < 50) return; const far = S.y === null ? 0 : y - S.y; S.y = y;

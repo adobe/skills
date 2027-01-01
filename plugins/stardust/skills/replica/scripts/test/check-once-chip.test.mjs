@@ -23,4 +23,8 @@ await t.check('nor is one from before a drawing\'s shaders were put in order, of
   const { shaders, ...rest } = base(); assert.deepEqual(shaders, { changed: 0, refused: 0, left: 0 }); t.put(B, JSON.stringify(rest)); t.put('content/news.html', '<main><div>news, edited again</div></main>'); const r = await t.run(); assert.notEqual(r.code, 0, r.out); assert.match(r.out, /its live pictures were recorded by another version of these scripts: start [^\n]*freeze/);
   const f = await t.freeze(); assert.equal(f.code, 0, f.out); assert.deepEqual(base().shaders, shaders);
 });
+await t.check('nor is one of a page under two windows high from before its first piece was kept', async () => {
+  const { fixedLayers, ...rest } = base(); assert.equal(fixedLayers.top, 'kept'); const { top, ...before } = fixedLayers; t.put(B, JSON.stringify({ ...rest, height: 908, fixedLayers: before })); t.put('content/news.html', '<main><div>news, edited once more</div></main>'); const r = await t.run(); assert.notEqual(r.code, 0, r.out); assert.match(r.out, /its live pictures were recorded by another version of these scripts: start [^\n]*freeze/);
+  const f = await t.freeze(); assert.equal(f.code, 0, f.out); assert.deepEqual(base().fixedLayers, fixedLayers); assert.notEqual(base().height, 908);
+});
 await t.end();

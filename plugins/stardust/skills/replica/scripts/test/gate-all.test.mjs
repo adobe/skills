@@ -184,6 +184,10 @@ check('staleCapture: gate.sh\'s rule — a capture is reusable only when its cap
     assert.equal(staleCapture(origin), true, 'a record from before fixedLayers');
     writeFileSync(captureRecordOf(origin), '{ torn');
     assert.equal(staleCapture(origin), true, 'an unreadable record');
+    writeFileSync(captureRecordOf(origin), JSON.stringify({ height: 908, vh: 900, fixedLayers: { capture: 'once', count: 2, late: 0 } }));
+    assert.equal(staleCapture(origin), true, 'a page under two windows high whose header can be lost');
+    writeFileSync(captureRecordOf(origin), JSON.stringify({ height: 908, vh: 900, fixedLayers: { capture: 'once', count: 2, late: 0, top: 'kept' } }));
+    assert.equal(staleCapture(origin), false);
     writeFileSync(captureRecordOf(origin), JSON.stringify({ fixedLayers: { capture: 'once', count: 2, late: 0 } }));
     assert.equal(staleCapture(origin), false);
     const live = png('live.png');

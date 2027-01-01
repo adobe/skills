@@ -54,6 +54,7 @@ mkdirSync(diff, { recursive: true });
 cpSync(join(scripts, 'gate.sh'), join(replica, 'gate.sh'));
 chmodSync(join(replica, 'gate.sh'), 0o755);
 cpSync(join(scripts, 'run-capped.mjs'), join(replica, 'run-capped.mjs'));
+cpSync(join(scripts, 'capture-follow.mjs'), join(replica, 'capture-follow.mjs'));
 // The reference URL guard (gate.sh § Reference URL) is real in every section: without it a round does not run.
 cpSync(join(scripts, 'reference-url.mjs'), join(replica, 'reference-url.mjs'));
 cpSync(join(scripts, '../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: contracts.mjs
@@ -300,6 +301,11 @@ resetCount();
 writeFileSync(join(root, 'stardust/replica/gates/home-1440/live.capture.json'), JSON.stringify({ chunks: 6 }));
 r = await gate(['home', 'https://live.example/', buildUrl, '1440', 'relive'], { STUB_STITCH_COUNT: countFile });
 check('a cached live.png captured before fixed layers were captured once is re-taken, said on stdout', r.status === 0 && attempts().join(',') === 'LIVE,BUILD' && /live\.png predates the fixed-layer capture/.test(r.stdout), `status ${r.status} attempts ${attempts().join(',')} ${r.stdout.slice(0, 300)}`);
+for (const [top, tries] of [[{}, 'LIVE,BUILD'], [{ top: 'kept' }, 'BUILD']]) {
+  resetCount(); writeFileSync(join(root, 'stardust/replica/gates/home-1440/live.capture.json'), JSON.stringify({ chunks: 2, vh: 900, height: 908, timers: { hold: 2000, held: 0 }, fixedLayers: { capture: 'once', count: 1, late: 0, ...top } }));
+  r = await gate(['home', 'https://live.example/', buildUrl, '1440', `low${tries.length}`], { STUB_STITCH_COUNT: countFile });
+  check(`a cached live.png of a page under two windows high, ${top.top ? 'its first piece kept: used' : 'from before that: re-taken'}`, r.status === 0 && attempts().join(',') === tries && /under two windows high/.test(r.stdout) === !top.top, `status ${r.status} attempts ${attempts().join(',')} ${r.stdout.slice(0, 300)} ${r.stderr.slice(0, 200)}`);
+}
 resetCount();
 r = await gate(['home', 'https://live.example/', buildUrl, '1440', 'retry2'], { STUB_STITCH_RC_BUILD: '1', STUB_STITCH_COUNT: countFile });
 check('two exit-1 build captures end the round with exit 1 and say re-queue, never a FAIL', r.status === 1 && /build capture failed \(exit 1\) — not comparing \(twice: no verdict — re-queue the round\)/.test(r.stderr), `status ${r.status} ${r.stderr}`);

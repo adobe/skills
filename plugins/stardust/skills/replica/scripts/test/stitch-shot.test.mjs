@@ -109,6 +109,10 @@ await check('stitchRows: chunks land at their y, rows past totalH and columns pa
   assert.deepEqual([...out.subarray(16, 24)], Array(8).fill(2), 'row 2 from chunk 2, its third column dropped');
   const short = stitchRows([{ y: 0, img: px(2, 1, 7) }], 2, 3);
   assert.deepEqual([...short.subarray(8)], Array(16).fill(0), 'rows no chunk covers stay zero');
+  const rows = (chunks, h) => { const o = stitchRows(chunks, 1, h); return Array.from({ length: h }, (_, y) => o[y * 4]); };
+  assert.deepEqual(rows([{ y: 0, img: px(1, 4, 1) }, { y: 1, img: px(1, 4, 2) }], 5), [1, 1, 1, 1, 2], 'a page under two windows high: what the first piece has stays');
+  assert.deepEqual(rows([{ y: 0, img: px(1, 4, 1) }, { y: 4, img: px(1, 4, 2) }, { y: 6, img: px(1, 4, 3) }], 10), [1, 1, 1, 1, 2, 2, 3, 3, 3, 3], 'further down the later piece is laid over, as before');
+  assert.deepEqual(rows([{ y: 2, img: px(1, 4, 1) }, { y: 4, img: px(1, 4, 2) }], 8), [0, 0, 1, 1, 2, 2, 2, 2], 'only a piece taken at the top is kept');
 });
 
 await check('heightCap / heightNow: growth is followed to twice the starting height (four more viewports for a short page); an unreadable or blank measure keeps the height known so far', () => {
@@ -390,6 +394,9 @@ await check('baselineStatus names, in one line, why a baseline is unusable — m
     assert.match(baselineStatus(g).why, /baseline\.json is unreadable — re-freeze with --force$/);
     freeze(g, { fixedLayers: null });
     assert.match(baselineStatus(g).why, /^stale: .*baseline\.json was frozen before fixed\/sticky layers were captured once \(no fixedLayers\) — re-freeze with --force$/, 'frozen the old capture way');
+    const short = (height, more = {}) => { freeze(g, { height, fixedLayers: { capture: 'once', count: 1, late: 0, ...more } }); return baselineStatus(g); };
+    assert.match(short(908).why, /^stale: .*baseline\.json is of a page under two windows high .* \(no fixedLayers\.top\) — re-freeze with --force$/);
+    for (const [h, more] of [[900], [1800], [5000], [908, { top: 'kept' }]]) assert.equal(short(h, more).ok, true, `${h} px ${JSON.stringify(more || {})}`);
     freeze(g);
     assert.equal(baselineStatus(g).ok, true, 'no url / width asked: present and readable is enough');
     assert.equal(baselineStatus(g, { url: 'https://origin.example', width: 1440 }).ok, true, 'same origin without the trailing slash');
@@ -872,6 +879,10 @@ if (pwProbe.status !== 0) {
   pages['/smooth'] = html('Smooth', `<style>html{scroll-behavior:smooth}#t{height:200px;background:#0000ff}main{height:9000px}</style><div id="t"></div><main></main><script>const at = new Set(); addEventListener('scroll', () => { at.add(scrollY); if (scrollY === 0 && at.size > 5) document.getElementById('t').style.background = [...at].filter((y) => y && y % 300 === 0).length > 10 ? '#00ff00' : '#ff0000'; });</script>`);
   const asked = {};
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
+  // pages a little higher than the window: a red header that is fixed, one that is sticky, one in the flow; a fixed bar at the bottom
+  const low = (h, css) => html('Low', `<style>body{height:${h}px;position:relative;background:repeating-linear-gradient(#fff 0 20px,#ccd 20px 40px)}#hd{height:80px;background:#f00;${css}}</style><div id="hd"></div>`);
+  for (const h of [908, 956]) for (const [k, css] of [['fixed', 'position:fixed;top:0;left:0;right:0'], ['sticky', 'position:sticky;top:0'], ['flow', '']]) pages[`/low-${k}-${h}`] = low(h, css);
+  pages['/low-bar-1300'] = low(1300, 'position:fixed;bottom:0;left:0;right:0');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
     const body = pages[path]; asked[path] = (asked[path] || 0) + 1;
@@ -936,6 +947,12 @@ if (pwProbe.status !== 0) {
       assert.match(jacked.stderr, /stitch-shot error: scroll stall at chunk target 600px: window scroll is a no-op \(window\.scrollY stuck at 0px\) while the document reports 2400px/);
       assert.deepEqual([existsSync(jacked.out), existsSync(jacked.sidecar)], [false, false]);
     });
+    const lows = ['fixed-908', 'sticky-908', 'flow-908', 'fixed-956', 'sticky-956', 'flow-956', 'bar-1300']; const shots = []; for (let i = 0; i < lows.length; i += 3) shots.push(...await Promise.all(lows.slice(i, i + 3).map((k) => stitch(`/low-${k}`, `low-${k}`, ['--width', '1440', '--vh', '900'])))); // three browsers at a time
+    await check('e2e: a page a little higher than the window keeps its header, fixed or sticky, and is the same picture as with a header in the flow; a bar fixed at the bottom is there once, where the first window ends', async () => {
+      const { PNG } = await import('pngjs'); const png = (k) => { const r = shots[lows.indexOf(k)]; assert.equal(r.status, 0, r.stderr); return PNG.sync.read(readFileSync(r.out)); };
+      for (const h of [908, 956]) { const flow = png(`flow-${h}`); assert.equal(flow.height, h); for (const k of ['fixed', 'sticky']) assert.ok(png(`${k}-${h}`).data.equals(flow.data), `${k} at ${h} px`); }
+      const bar = png('bar-1300'); const red = Array.from({ length: bar.height }, (_, y) => y).filter((y) => { const i = (y * 1440 + 700) * 4; return bar.data[i] === 255 && bar.data[i + 1] === 0; }); assert.deepEqual([red[0], red[red.length - 1], red.length], [820, 899, 80]);
+    });
     // the timer hold. --wait 6200: the capture clears the page's timers at least 6.2 s after the load, so without the
     // flag the 5 s interval has ticked once or more and the 3 s chain twice or more — lower bounds that hold on a slow machine
     const [ivHeld, ivHeld2, ivFree, chHeld, chFree, lateHeld] = await Promise.all([stitch('/carousel-interval', 'iv-held', ['--hold-timers', '--wait', '6200']), stitch('/carousel-interval', 'iv-held2', ['--hold-timers', '--wait', '6200']), stitch('/carousel-interval', 'iv-free', ['--wait', '6200']),
@@ -994,7 +1011,7 @@ if (pwProbe.status !== 0) {
       assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'drawn', 'shaders', 'servedFrom', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'films', 'entrances', 'closedNotes', 'overlays', 'clock', 'photos', 'at']);
       assert.equal(ok.cap.freeze, 'applied');
       assert.deepEqual(ok.cap.fontsFailed, [], 'a page with no @font-face: every declared face loaded');
-      assert.deepEqual(ok.cap.fixedLayers, { capture: 'once', count: 0, late: 0 });
+      assert.deepEqual(ok.cap.fixedLayers, { capture: 'once', count: 0, late: 0, top: 'kept' });
       assert.deepEqual([ok.cap.writtenBy, ok.cap.url, ok.cap.width, ok.cap.vh, ok.cap.denialCheck], ['skills/replica/scripts/stitch-shot.mjs', `${base}/ok`, 800, 600, 'ok']);
       assert.ok(ok.cap.height >= 1200 && ok.cap.chunks >= 2 && !Number.isNaN(Date.parse(ok.cap.at)), JSON.stringify(ok.cap));
       assert.match(ok.stdout, /stitched .*ok\.png: 800x\d+ from \d+ chunks/);
@@ -1011,7 +1028,7 @@ if (pwProbe.status !== 0) {
     });
     await check('e2e: fixed layers are captured once — the header shows at the top only, the marker under its chunk-2 place is in the PNG, the sticky label in its own place stays; the undismissable cookie bar is a WARNING', async () => {
       assert.equal(fixed.status, 0, fixed.stderr + fixed.stdout);
-      assert.deepEqual(fixed.cap.fixedLayers, { capture: 'once', count: 3, late: 0 });
+      assert.deepEqual(fixed.cap.fixedLayers, { capture: 'once', count: 3, late: 0, top: 'kept' });
       assert.match(fixed.stderr, /stitch-shot WARNING: a fixed overlay is still showing after the dismissal sweeps \(800x90 at y 510: "We use cookies on this site\./);
       const { PNG } = await import('pngjs');
       const png = PNG.sync.read(readFileSync(fixed.out));
@@ -1022,7 +1039,7 @@ if (pwProbe.status !== 0) {
     });
     await check('e2e: a header a scroll class makes fixed is tagged where it turns fixed (a WARNING) and captured once; a fixed inset:0 z-index:-1 backdrop stays in every chunk', async () => {
       assert.equal(late.status, 0, late.stderr + late.stdout);
-      assert.deepEqual(late.cap.fixedLayers, { capture: 'once', count: 2, late: 1 });
+      assert.deepEqual(late.cap.fixedLayers, { capture: 'once', count: 2, late: 1, top: 'kept' });
       assert.match(late.stderr, /stitch-shot WARNING: fixed div#hd turned fixed \/ sticky after scroll 0 \(chunk 2, y 600:/);
       const { PNG } = await import('pngjs');
       const png = PNG.sync.read(readFileSync(late.out));

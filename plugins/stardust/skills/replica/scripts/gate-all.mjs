@@ -193,6 +193,7 @@ import { brokenIn, leaveArg } from './capture-broken.mjs';
 import { sayDrawings } from './drawings.mjs';
 import { hasPicture, picture } from './live-pictures.mjs';
 import { clockArg } from './capture-clock.mjs';
+import { topLost } from './capture-follow.mjs';
 import { endAll, familyOf } from './run-capped.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -890,7 +891,7 @@ export const readOf = (png) => `${png.replace(/\.png$/i, '')}.read.json`;
 // staleReason → null (reusable) | the words for the log line; staleCapture → true when the capture must be retaken.
 export function staleReason(png, hold = null) {
   const FIXED = 'predates the fixed-layer capture (no fixedLayers in its record)';
-  const why = (r) => (!r.fixedLayers ? FIXED : ((r.timers && r.timers.hold) || null) !== (hold || null) ? `was captured under another timer hold (${(r.timers && r.timers.hold) || 'none'}, this run ${hold || 'none'})` : null);
+  const why = (r) => (!r.fixedLayers ? FIXED : topLost(r) ? 'is of a page under two windows high and can lack its header (no fixedLayers.top in its record)' : ((r.timers && r.timers.hold) || null) !== (hold || null) ? `was captured under another timer hold (${(r.timers && r.timers.hold) || 'none'}, this run ${hold || 'none'})` : null);
   const rec = readJsonSafe(captureRecordOf(png));
   if (rec) return why(rec);
   const live = basename(png) === 'live.png' ? readJsonSafe(join(dirname(png), 'live.json')) : null;
@@ -1357,7 +1358,7 @@ async function main() {
   const fromReference = (refDir, out, how) => {
     const base = readJsonSafe(join(refDir, 'baseline.json')) || {};
     copyFileSync(picture(join(refDir, 'baseline.png')), out);
-    const src = { writtenBy: 'gate-all.mjs', copiedFrom: join(refDir, 'baseline.png'), fixedLayers: base.fixedLayers, ...(base.timers ? { timers: base.timers } : {}), ...('fontsFailed' in base ? { fontsFailed: base.fontsFailed, ...(base.fontCheck ? { fontCheck: base.fontCheck } : {}), ...(Array.isArray(base.deadFaces) ? { deadFaces: base.deadFaces } : {}) } : {}) };
+    const src = { writtenBy: 'gate-all.mjs', copiedFrom: join(refDir, 'baseline.png'), vh: base.vh, height: base.height, fixedLayers: base.fixedLayers, ...(base.timers ? { timers: base.timers } : {}), ...('fontsFailed' in base ? { fontsFailed: base.fontsFailed, ...(base.fontCheck ? { fontCheck: base.fontCheck } : {}), ...(Array.isArray(base.deadFaces) ? { deadFaces: base.deadFaces } : {}) } : {}) };
     writeFileSync(captureRecordOf(out), `${JSON.stringify(src, null, 2)}\n`);
     return { instrument: 'stitch-live', url: base.url, reference: referenceOf(base, refDir), note: `${how} ${join(refDir, 'baseline.png')} (the page's frozen reference — primed, not re-captured)`, ...shotFonts(src) };
   };
