@@ -30,7 +30,8 @@ if (s) {
     assert.equal(png('home'), false); const before = s.loads.live; const r = await s.freeze(...only); assert.equal(r.code, 0, r.out); assert.equal(s.loads.live, before, r.out); assert.match(r.out, /3 of 3 references ready \(3 pages × 1 widths, 3 already there/);
   });
   await s.check('its pages are checked against the same pictures; the PNGs of one that passed go, those of one that fails stay', async () => {
-    broken = true; const before = s.loads.live; const r = await s.run(...only); assert.equal(s.record('first').pass, true, r.out); assert.equal(s.record('first').pct, 0); assert.equal(s.record('first').actions.problems?.length || 0, 0, JSON.stringify(s.record('first').actions)); assert.equal(s.record('second').pass, false); assert.equal(s.loads.live, before);
+    broken = true; process.env.STARDUST_FREE_BYTES = '2400000000'; const before = s.loads.live; const r = await s.run(...only); delete process.env.STARDUST_FREE_BYTES;
+    assert.equal(r.out.match(/^NOW: only 2\.4 GB are free/gm)?.length, 1, r.out); assert.equal(git(s.cwd, 'config', '--local', '--get', 'gc.bigPackThreshold').trim(), '256m'); assert.equal(s.record('first').pass, true, r.out); assert.equal(s.record('first').pct, 0); assert.equal(s.record('first').actions.problems?.length || 0, 0, JSON.stringify(s.record('first').actions)); assert.equal(s.record('second').pass, false); assert.equal(s.loads.live, before);
     assert.equal(png('first'), false); assert.equal(png('second'), true); assert.equal(copies('second').length, 1);
   });
   await s.check('and when it is right, they go as well', async () => { broken = false; const r = await s.run('--only', 'second'); assert.equal(s.record('second').pass, true, r.out); assert.equal(png('second'), false); });

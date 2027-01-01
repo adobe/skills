@@ -57,7 +57,7 @@ import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
 import { readPng } from './png-fast.mjs';
-import { hasPicture, loose, packed, picture } from './live-pictures.mjs';
+import { hasPicture, keepPacks, loose, packed, picture, roomLine } from './live-pictures.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, savedLists, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
@@ -2286,8 +2286,10 @@ const PICTURES = join(HERE, 'live-pictures.mjs'); const OPEN_MAX = 100; // faili
 let large = null; const isLarge = (o) => { if (large === null) large = o.stage !== 'prototype' && ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length > LARGE; return large; };
 const picturesOf = (o, slug) => [...o.widths.map((w) => (referenceOf(o, slug, w) || {}).dir).filter(Boolean), seenFile(outDir(o), slug)];
 let keptNot = false; let packing = Promise.resolve(); // one page at a time: it is work for the processor
+let packs = false; let room = false; // once per process
 async function keepSmall(o, slug, drop = true) {
   if (!isLarge(o)) return; const what = picturesOf(o, slug).filter(loose); if (!what.length) return;
+  if (!packs) { packs = true; keepPacks(); } const full = !room && roomLine(); if (full) { room = true; console.log(`NOW: ${full}`); }
   const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
   const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
 }

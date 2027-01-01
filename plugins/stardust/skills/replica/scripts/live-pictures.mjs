@@ -19,7 +19,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,21 @@ export const loose = (what) => allOf(what).some((f) => existsSync(f));
 export const packed = (what) => allOf(what).some((f) => !existsSync(f));
 
 const free = () => { if (globalThis.gc) globalThis.gc(); }; // a page at 2560 px is 90 MB and more, several times over: not until the engine finds it is time (node --expose-gc)
+/**
+ * The project's repository will hold some GB: git's own clean-up keeps its big packs instead of writing them all a second time beside the old ones.
+ * In this repository only, and not where somebody has set it. → true when it was set now. No repository, no git: nothing, and no error.
+ */
+export function keepPacks(cwd = process.cwd()) {
+  const git = (...a) => spawnSync('git', a, { cwd, stdio: 'ignore' }).status; if (git('rev-parse', '--git-dir') !== 0 || git('config', '--get', 'gc.bigPackThreshold') !== 1) return false;
+  return git('config', '--local', 'gc.bigPackThreshold', '256m') === 0;
+}
+export const ROOM = 3e9; // bytes that should be free on a large site: open PNGs, our own pictures, a commit
+const freeHere = () => { try { const f = statfsSync('.'); return Number(process.env.STARDUST_FREE_BYTES) || Number(f.bavail) * Number(f.bsize); } catch { return null; } }; // the variable is for tests
+/** What to do when the disk gets full, or null: there is room, or nobody knows. It stops nothing. */
+export function roomLine(free = freeHere()) {
+  return free === null || free >= ROOM ? null : `only ${(free / 1e9).toFixed(1)} GB are free on this disk. Commit and push what is there, end browsers that are still open and no longer used, and delete what this run itself has put into the temporary folder. The captures and the checks go on`;
+}
+
 const need = (name) => { try { return createRequire(import.meta.url)(name); } catch { return null; } };
 const write = (file, data) => { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, data); return () => renameSync(tmp, file); };
 async function readAny(file) { const { readPng } = await import('./png-fast.mjs'); const b = readFileSync(file); return readPng(b) || need('pngjs').PNG.sync.read(b); }

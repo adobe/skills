@@ -35,6 +35,9 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
   that timeout stay with the default.
 - `stardust/rollout/progress.json` gets `counts` from `freeze` and the check: pages captured, judged and passed. Leave them
   in when you write your `units`.
+- The live pictures make the repository some GB large. `freeze` sets `gc.bigPackThreshold` in it, so that git does not write them
+  twice: leave it, and start no `git gc` or `git repack` yourself. When `freeze` or a check says that the disk gets full, commit and
+  push, end browsers no longer used, and delete this run's own temporary files. Delete nothing under `stardust/`.
 
 ## Pages that leave the site
 

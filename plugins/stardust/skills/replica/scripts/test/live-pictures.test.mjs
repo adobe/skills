@@ -1,6 +1,6 @@
 // The small copies of the live pictures (live-pictures.mjs): the same pixels after reading back, also of a picture higher than WebP allows
 // and of one with see-through pixels; a copy of an older load is none; one that lacks a piece is none; a PNG that is there counts.
-// Without the package sharp nothing is taken away. Run: node plugins/stardust/skills/replica/scripts/test/live-pictures.test.mjs
+// Without the package sharp nothing is taken away. The repository keeps its big packs, and a disk that gets full is said. Run: node plugins/stardust/skills/replica/scripts/test/live-pictures.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPng, writePng } from '../png-fast.mjs';
-import { ROWS, hasPicture, keepPictures, loose, openPictures, packed, picture } from '../live-pictures.mjs';
+import { ROOM, ROWS, hasPicture, keepPacks, keepPictures, loose, openPictures, packed, picture, roomLine } from '../live-pictures.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 900)}`); } };
 const need = (n) => { try { return createRequire(import.meta.url)(n); } catch { return null; } };
@@ -23,6 +23,15 @@ const read = (f) => { const b = readFileSync(f); return readPng(b) || PNG.sync.r
 await check('without the package nothing is taken away, and it is said why', async () => {
   const img = made(20, 50); await put(join(dir, 'baseline.png'), img, 'baseline.json', '2027-01-01T01:00:00.000Z'); const bad = await keepPictures([dir], { drop: true, sharp: null });
   assert.match(bad[0].why, /sharp is not there/); same(join(dir, 'baseline.png'), img); assert.equal(packed(dir), false);
+});
+await check('the repository of the project keeps its big packs: set once, left alone where somebody has set it, and nothing where there is no repository', () => {
+  const was = process.env.GIT_CONFIG_GLOBAL; const all = join(cwd, 'of-all'); writeFileSync(all, ''); process.env.GIT_CONFIG_GLOBAL = all; const repo = (n) => { const d = join(cwd, n); mkdirSync(d); execFileSync('git', ['init', '-q'], { cwd: d }); return d; }; const value = (d) => execFileSync('git', ['config', '--local', '--get', 'gc.bigPackThreshold'], { cwd: d, encoding: 'utf8' }).trim();
+  const a = repo('repo-a'); assert.equal(keepPacks(a), true); assert.equal(value(a), '256m'); assert.equal(keepPacks(a), false); assert.equal(readFileSync(all, 'utf8'), '', 'this repository only');
+  const b = repo('repo-b'); execFileSync('git', ['config', 'gc.bigPackThreshold', '1g'], { cwd: b }); assert.equal(keepPacks(b), false); assert.equal(value(b), '1g');
+  const none = join(cwd, 'none'); mkdirSync(none); assert.equal(keepPacks(none), false); assert.deepEqual(readdirSync(none), []); assert.equal(readFileSync(all, 'utf8'), ''); if (was === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = was;
+});
+await check('a disk that gets full: a line with the free space and what to do; none while there is room, or where nobody knows', () => {
+  assert.match(roomLine(2.84e9), /^only 2\.8 GB are free.*Commit and push.*browsers.*temporary folder/); assert.equal(roomLine(ROOM), null); assert.equal(roomLine(null), null);
 });
 const sharp = need('sharp');
 if (!sharp) console.log('skip  the copies themselves (sharp not importable from the scripts dir)'); else {
