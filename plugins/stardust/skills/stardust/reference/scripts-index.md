@@ -5,18 +5,18 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
-- `deploy/da-media-upload.mjs` — rehost images/mp4/pdf: `--org --repo --scope <under media/> --dir|--manifest`; 3 = token
+- `deploy/da-media-upload.mjs` — images/mp4/pdf: `--org --repo --scope <under media/> --dir|--manifest`; 3 = token
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
 - `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-file <f>]`; 3 = token, 4 = 429
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run]`; exit 1 = invalid
-- `deploy/qa-gate.mjs` — decoration asserts + width cap: `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
+- `deploy/qa-gate.mjs` — decoration, width cap: `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
 - `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
 - `deploy/style-fingerprint.mjs` — variation groups: `file:///abs/<proto>.html`
-- `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional]`; exit 2 errors, 6 capped
+- `diff/chrome-compare.mjs` — header vs contract: `<contract> <build> [--profile replica|functional]`; exit 2 errors, 6 capped
 - `diff/chrome-explore.mjs` — header states, motion: `<url> <out.json> [--width 1440,390 --max-requests 600]`
 - `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped
 - `diff/content-diff.mjs` — structure, attributes, icons: `<protoURL> <edsURL> [--main <sel> --profile generic --json]`
@@ -60,6 +60,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `replica/gate.sh` — gate round: `<slug> <live> <build> <width> [iter --full --main <sel>]`
 - `replica/html-slice.mjs` — one captured element: `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view: `<f.json> [--path <p> --keys --match k=re --fields a,b]`
+- `replica/live-pictures.mjs` — live PNGs back: `open <slug>`
 - `replica/measure.mjs` — rects, computed values: `<url> --selectors "a,b" [--against <url> --width 1440,360]`
 - `replica/motion-compare.mjs` — live vs build motion: `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion: `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
@@ -76,7 +77,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `replica/section.mjs` — md section: `<doc.md> --list | "<heading re>" [--all --max-lines]`
 - `replica/sibling-variance.mjs` — siblings: `<archetypeURL> <siblingURL>… --probe name=<sel>`
 - `replica/site-files.mjs` — files behind links: `[--again <a>]`
-- `replica/source-spec.mjs` — box/font spec: `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build>`; `view <spec>`
+- `replica/source-spec.mjs` — box/font: `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build>`; `view <spec>`
 - `replica/stitch-shot.mjs` — stitched shot: `<url> <out.png> [--width --vh --settle --consent --[no-]dismiss --hide]`
 - `reskin/canon-from-reskin.mjs` — migrate bridge: `<s> [--force]`
 - `reskin/capture-content.mjs` — content model: `--url <u> --out <d>`
@@ -102,7 +103,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `content/ | --file <html> [--path </da/path> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
-- `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
+- `rollout/findings.mjs` — findings: `record --source --layer --check --severity`; `resolve <id> --status`
 - `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--site-url <u>]`
 - `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
 - `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
@@ -114,7 +115,7 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `rollout/verify.mjs` — full-site verify: `[--base <u>|--root <dir> --all]`
 - `spec/spec-capture.mjs` — S6/S8 page + block crops: `[--urls <f> --from-cache]`
 - `spec/spec-fetch.mjs` — S2 resumable fetch: `[--urls <f> --headed|--archive <date>]`; exit 3 = blocked
-- `spec/spec-inventory.mjs` — S1 robots + sitemaps, else crawl: `[--max <n> --headed|--archive <date>]`; exit 3 = blocked
+- `spec/spec-inventory.mjs` — sitemaps, else crawl: `[--max <n> --headed|--archive <date>]`; exit 3 = blocked
 - `spec/spec-links.mjs` — S4 link check: `[--max 20000]`
 - `spec/spec-knowledge.mjs` — S10 → knowledge/
 - `spec/spec-map.mjs` — S7 mapping → page blocks: `[--rules <json>]`
@@ -129,5 +130,5 @@ Run the copies in `stardust/scripts/<skill>/`. Read before `--help`. Full calls:
 - `stardust/design-seed.mjs` — seed `design/`: `current` | `blocks` (code)
 - `stardust/design-tokens.mjs` — tokens → CSS, copies: `css|front-matter|sidecar|check`; `sync-root <f…>`; `from-css <css…>`
 - `stardust/impeccable-version-check.mjs` — newer?: `[--offline --json]`; `--where`
-- `stardust/ledger.mjs` — status.jsonl writer: `<skill> <phase> start|end|blocked [--detail --track --strict]`; `tail|last`
+- `stardust/ledger.mjs` — status.jsonl: `<skill> <phase> start|end|blocked [--detail --track --strict]`; `tail|last`
 - `stardust/state.mjs` — page status writer: `advance <slug…> --to <status> [--by]`; `summary [--slugs]`

@@ -12,6 +12,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasPicture, picture } from './live-pictures.mjs';
 import { stacksOf } from './page-file.mjs';
 
 export const KEPT = 2; export const FILES = ['baseline.png', 'baseline.json', 'live-snapshot.json'];
@@ -19,7 +20,7 @@ const json = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch 
 const home = (dir) => join(dir, 'states');
 
 /** The loads kept beside a reference. → [dir] */
-export const statesOf = (dir) => (existsSync(home(dir)) ? readdirSync(home(dir)).filter((n) => /^\d+$/.test(n)).sort().map((n) => join(home(dir), n)).filter((d) => FILES.every((f) => existsSync(join(d, f)))) : []);
+export const statesOf = (dir) => (existsSync(home(dir)) ? readdirSync(home(dir)).filter((n) => /^\d+$/.test(n)).sort().map((n) => join(home(dir), n)).filter((d) => FILES.every((f) => hasPicture(join(d, f)))) : []);
 
 /** Rows that lie together as one. bands = [{ y, h, pct }] or [{ y0, y1, pct }] → [[from, to]]. Pure. */
 export function rowsThatDiffer(bands, gap = 40) {
@@ -47,7 +48,7 @@ function sameTurns(dir) {
 }
 /** What is different between two loads. compare = reference.mjs's. → { rows, words: [only in a], gone: [only in b], height } or null when nothing is. */
 export function between(a, b, compare, out) {
-  const c = compare(join(a, 'baseline.png'), join(b, 'baseline.png'), { band: 20, out }); const [x, y] = [texts(a), texts(b)]; const only = (p, q) => [...p].filter((t) => !q.has(t)).slice(0, 5);
+  const c = compare(picture(join(a, 'baseline.png')), picture(join(b, 'baseline.png')), { band: 20, out }); const [x, y] = [texts(a), texts(b)]; const only = (p, q) => [...p].filter((t) => !q.has(t)).slice(0, 5);
   const d = { rows: rowsThatDiffer(c.bands).slice(0, 8), words: only(x, y), gone: only(y, x), height: c.heightDelta || 0 };
   return c.pct > 0 || d.rows.length || d.words.length || d.gone.length || d.height ? d : null;
 }

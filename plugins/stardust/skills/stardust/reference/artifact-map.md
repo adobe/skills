@@ -426,6 +426,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 | `replica/inconsistency-register.md`, `progress.json`, `sizing.json`, `design-debt.json`, `motion/`, `capture/` | yes | replica | register, ledger, runtime CSS/DOM captures (2 MB) |
 | `replica/gates/**` except `*.png` | yes | replica | tables, verdicts, capture records: a resumed run reads them (#156) |
 | `**/gates/**/*.png` except `baseline.png` | **no** | replica | captures and diffs, re-taken when needed (`gate-all.mjs --help`) |
+| `**/gates/**/*.webp` | yes | replica | above 150 pages: the live pictures, without loss; `live-pictures.mjs open <slug>` gives the PNGs back |
 | `reskin/**` except `content-model/**/*.png`, `reports/*.png` | yes | reskin | tokens, model, renderers, pages, ledger; `curation-rules.json` is the authored Figma rules, the only non-mechanical `curate` input; `figma-checks/<slug>.json` the authored Figma checks (`figma-checks/` is ignored under `--confidential`); `deltas/<slug>.json` the page's declared source → preview differences, input of the deployed leg |
 | `migrated/**/*.html`, `_meta.json`, `robots.txt`, `sitemap.xml` | yes | migrate | the deliverable and its reasoning |
 | `migrated/assets/**` | **no** | migrate | byte copy of `current/assets/media` + favicon variants |

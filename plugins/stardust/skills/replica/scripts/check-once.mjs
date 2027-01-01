@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 import { endAll, familyOf } from './run-capped.mjs';
@@ -57,6 +57,7 @@ import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
 import { readPng } from './png-fast.mjs';
+import { hasPicture, loose, packed, picture } from './live-pictures.mjs';
 import { copyHint, heightHint, heights, livePictures, pictureRepairs, picturesInPage, savedLists, tooFewPixels, wideRepairs } from './picture-size.mjs';
 import { liveMarks, markRepairs, marksInPage } from './menu-mark.mjs';
 import { FIRST_WIDTHS, firstInPage, firstRepairs } from './first-picture.mjs';
@@ -692,7 +693,7 @@ const againFile = () => join(GATES, 'check', 'frozen-again.json');
 /** One line for people: which references were taken again, and which stay different. */
 export const againText = (all) => [...[['taken again, the live page shows this on some loads only', all.filter((x) => x.elements && x.taken)], ['unlike the other widths, also after a new load', all.filter((x) => x.elements && !x.taken)]].filter(([, x]) => x.length).map(([t, x]) => `live pictures ${t}: ${x.map((y) => `${y.slug} ${y.width} (${y.elements.map((e) => `${e.name} ${e.show === y.taken ? 'there' : 'missing'}`).join(', ')}${y.other ? '; something else had changed too' : ''})`).join('; ')}`), ...errorLines(all)];
 /** A new load is the reference of a page × width now. */
-const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(join(from, n), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
+const adopt = (from, dir, w) => { for (const n of ['baseline.png', 'live-snapshot.json', 'baseline.json']) copyFileSync(picture(join(from, n)), join(dir, n)); if (ACTION_WIDTHS.includes(w)) { rmSync(join(dir, 'actions'), { recursive: true, force: true }); renameSync(join(from, 'actions'), join(dir, 'actions')); } };
 const OWN_PAGE = ['../../stardust/scripts/own-page.mjs', '../stardust/own-page.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 const OWN_JOB = ['../../stardust/scripts/own-job.mjs', '../stardust/own-job.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); // older copies of the scripts lack it: then nothing is refused
 const ownPage = () => { if (!OWN_PAGE) throw new Error('own-page.mjs not found: the stardust scripts beside these are older. Copy them again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup)'); return import(OWN_PAGE.href); };
@@ -906,7 +907,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { if (liveStopped(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { if (liveStopped(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
@@ -944,7 +945,7 @@ async function freeze(o) {
   let more = due(); if (more.length) console.log(`NOW: freeze: every page has its record. ${more.length} of them (${some([...new Set(more.map((x) => x.p.slug))], 6, ', ')}) had no time for all their controls: the live page is loaded again for those alone, one at a time, as long as a load brings something. Go on meanwhile; only the check of these pages waits for it`); wait(more);
   for (; more.length; more = due(), wait(more)) for (const { p, w, dir } of more) {
     tellChecks(); if (halted(p, w)) { more = []; break; } const aside = join(dir, '../actions-only'); rmSync(aside, { recursive: true, force: true }); await take(p, w, aside, { missing: true }, false, join(dir, 'record.json')); if (halted(p, w)) break;
-    const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
+    const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; await keepSmall(o, p.slug); console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);
   tellChecks(null, null, true); console.log(`freeze: ${here - bad} of ${here} references ready (${pages.length - went.out.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${went.out.length ? `; ${went.out.length} page(s) gone from the live site, out of the list` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
@@ -1178,7 +1179,7 @@ const otherVersion = (o, slug, w) => !liveActions(o, slug, w) && referenceDirs(o
 const ourActions = (o, slug, w) => join(tableDir(o, w), slug, 'actions-here');
 let eyes = null; // how two pictures of an open state are compared
 async function pictureEyes() {
-  if (!eyes) { const [{ PNG }, pm] = await Promise.all([import('pngjs'), import('pixelmatch')]); eyes = { match: pm.default || pm, read: (side, c) => { try { return PNG.sync.read(readFileSync(join(c.dir, c.did.picture.f))); } catch { return null; } } }; }
+  if (!eyes) { const [{ PNG }, pm] = await Promise.all([import('pngjs'), import('pixelmatch')]); eyes = { match: pm.default || pm, read: (side, c) => { try { return PNG.sync.read(readFileSync(picture(join(c.dir, c.did.picture.f)))); } catch { return null; } } }; }
   return eyes;
 }
 /** The page whose menus stand for this header of ours, and its record: a page can have handed them on since. */
@@ -1259,9 +1260,9 @@ export function stillFailing(rows, reads, ending = false) { // before a final ch
 /** The prototype gate reads the page's archetype dir only: a reference `freeze` put in the all-pages table is copied there, so the live page is not visited twice. */
 export function seedReference(slug, w, gates = GATES) {
   const to = join(gates, `${slug}-${w}`); const from = join(gates, `all-${w}`, slug);
-  if (existsSync(join(to, 'baseline.json')) || !['baseline.json', 'baseline.png'].every((f) => existsSync(join(from, f)))) return false;
+  if (existsSync(join(to, 'baseline.json')) || !['baseline.json', 'baseline.png'].every((f) => hasPicture(join(from, f)))) return false;
   mkdirSync(to, { recursive: true });
-  for (const f of ['live-snapshot.json', 'baseline.png', 'baseline.json']) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(to, f));
+  for (const f of ['live-snapshot.json', 'baseline.png', 'baseline.json']) if (existsSync(picture(join(from, f)))) copyFileSync(join(from, f), join(to, f));
   return true;
 }
 /** gate-all falls back to the crawl's screenshot (one width, another instrument) when the live capture fails: never a verdict here. */
@@ -1537,7 +1538,7 @@ async function checkNow(o) {
   /** Where the live page changes between several designs, does ours? Our page is left alone in one load at each such width, side by side; what is not so is a reason (`designs`). */
   const watchOurs = async (slug, build, seen) => {
     const { open } = severalDesigns(o, slug); const { newPage, goto } = front; const due = Object.keys(open).filter((w) => seen[w] && seen[w].read && !seen[w].read.error && !(seen[w].reused && seen[w].read.designs)); if (!due.length) return;
-    const { PNG } = await import('pngjs'); const pics = new Map(); const designsOf = (p) => { if (!pics.has(p.key)) pics.set(p.key, (p.seen.shots || []).map((f) => PNG.sync.read(readFileSync(join(dirname(seenFile(outDir(o), slug)), f))))); return pics.get(p.key); };
+    const { PNG } = await import('pngjs'); const pics = new Map(); const designsOf = (p) => { if (!pics.has(p.key)) pics.set(p.key, (p.seen.shots || []).map((f) => PNG.sync.read(readFileSync(picture(join(dirname(seenFile(outDir(o), slug)), f)))))); return pics.get(p.key); };
     const say = (w, said) => { seen[w].read.designs = stillReasons(open[w], said); }; const known = (w) => open[w].filter((p) => p.seen && !p.seen.lost); const go = due.filter((w) => known(w).length); for (const w of due) if (!go.includes(w)) say(w, []); if (!go.length) return;
     await browse(o, { step: 'watch ours', slug, widths: go.map(Number) }, async () => {
       const b = await front.openBrowser({ mode: 'chrome' });
@@ -1948,7 +1949,7 @@ async function checkNow(o) {
     const shoot = (ws, takes = 1) => Promise.all(ws.map((w) => shots(async () => { let row; await lane(async () => {
       // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
       // before the fix (a passed page keeps only its record, which is its reuse key)
-      const d = join(tableDir(o, w), slug);
+      const d = join(tableDir(o, w), slug); await openSmall(o, slug, w);
       if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'eds.read.json', 'diff.png']) rmSync(join(d, f), { force: true });
       const what = { step: 'picture', slug, width: w, ...(takes > 1 ? { alone: true } : {}) }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); await new Promise((free) => { row = pictures(w, [slug], free).finally(free); });
         if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }, takes); // a recorded pass that still holds takes no picture
@@ -1974,7 +1975,7 @@ async function checkNow(o) {
     if (over()) { pages.push(pageRow({ ...file(), pending: String(wait[0]), why: 'not judged here: a newer check of it has begun, that one says how it is' })); console.log(`[${pages.length}/${chosen.size}] ${slug}: a newer check of it has begun, that one says how it is`); log(o, 'looks ended', { slug }); return; }
     await shoot(moved); await judge(slug, { prev, got, again: true });
   };
-  await Promise.all(order.map((slug) => judgeAll(slug).finally(() => { seenOnce.get(slug).done(); for (const w of o.widths) ended(slug, w); })));
+  await closeOld(o, chosen); await Promise.all(order.map((slug) => judgeAll(slug).then(() => keepSmall(o, slug, !!pageRow(readJson(pageFile(slug)) || {}).pass)).finally(() => { seenOnce.get(slug).done(); for (const w of o.widths) ended(slug, w); })));
   if (looked.length) console.log(`looked again at the live page where a page still failed: ${looked.length} page × width, it had changed on ${looked.filter(Boolean).length}`);
   log(o, 'pictures');
 
@@ -2226,11 +2227,30 @@ export function badReference(base) {
 }
 /** The live page's pictures at every width, for photoProblems. */
 function liveWidths(o, slug) {
-  return [...new Set([...WIDTHS, ...o.widths].map(Number))].map((x) => referenceOf(o, slug, x)).filter(Boolean).map(({ dir }) => { const s = readJson(join(dir, 'live-snapshot.json')); return s && s.elements && { pictures: livePictures(s, savedLists(slug)), png: () => { try { const b = readFileSync(join(dir, 'baseline.png')); return readPng(b) || createRequire(import.meta.url)('pngjs').PNG.sync.read(b); } catch { return null; } } }; }).filter(Boolean);
+  return [...new Set([...WIDTHS, ...o.widths].map(Number))].map((x) => referenceOf(o, slug, x)).filter(Boolean).map(({ dir }) => { const s = readJson(join(dir, 'live-snapshot.json')); return s && s.elements && { pictures: livePictures(s, savedLists(slug)), png: () => { try { const b = readFileSync(picture(join(dir, 'baseline.png'))); return readPng(b) || createRequire(import.meta.url)('pngjs').PNG.sync.read(b); } catch { return null; } } }; }).filter(Boolean);
+}
+/**
+ * The pictures of a large site's live pages lie in the repository, small (live-pictures.mjs): written once a page has all its widths, and again when a check has changed a reference. The PNGs are there while the
+ * page is checked and as long as it fails. A page whose menus others share keeps them, and so does one with an archetype folder of its own.
+ */
+const PICTURES = join(HERE, 'live-pictures.mjs'); const OPEN_MAX = 100; // failing pages whose PNGs stay; the page that was judged longest ago goes first
+let large = null; const isLarge = (o) => { if (large === null) large = o.stage !== 'prototype' && ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length > LARGE; return large; };
+const picturesOf = (o, slug) => [...o.widths.map((w) => (referenceOf(o, slug, w) || {}).dir).filter(Boolean), seenFile(outDir(o), slug)];
+let keptNot = false;
+async function keepSmall(o, slug, drop = true) {
+  if (!isLarge(o)) return; const what = picturesOf(o, slug).filter(loose); if (!what.length) return;
+  const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates') || o.widths.some((w) => { const r = (liveActions(o, slug, w) || {}).first; return r && !r.header.same; });
+  const r = await run('node', [PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
+}
+const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (d && packed(d)) await run('node', [PICTURES, 'open', d]); };
+/** Before a check: the PNGs of pages that failed long ago go, so that the disk never holds those of all. */
+async function closeOld(o, mine) {
+  if (!isLarge(o)) return; const open = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.slug && p.url && !mine.has(p.slug) && picturesOf(o, p.slug).some(loose)).map((p) => ({ slug: p.slug, at: (readJson(join(outDir(o), 'pages', `${p.slug}.json`)) || {}).at })).filter((x) => x.at).sort((a, b) => (a.at < b.at ? 1 : -1));
+  for (const { slug } of open.slice(OPEN_MAX)) await keepSmall(o, slug); // eslint-disable-line no-await-in-loop
 }
 /** The page's reference at one width: { dir, base, pending, picturesOnly } — pending = one capture, never looked at again; picturesOnly = looked at again, its actions not. */
 function referenceOf(o, slug, w) {
-  const dir = referenceDirs(o, slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
+  const dir = referenceDirs(o, slug, w).find((d) => existsSync(join(d, 'baseline.json')) && hasPicture(join(d, 'baseline.png')));
   const base = dir && readJson(join(dir, 'baseline.json'));
   const all = dir && readJson(join(dir, 'rechecks.json')); const looks = all && all.filter((x) => !x.kept); const last1 = looks && looks[looks.length - 1]; // a kept load is no look
   return base ? { dir, base, pending: base.captures === 1 && !(looks && looks.length), picturesOnly: !!looks && looks.length > 0 && looks.every((x) => x.actions === false),
@@ -2294,7 +2314,7 @@ function notAsked(r, base, snap) {
 async function rightAgainst(o, r, base, state) {
   const w = o.width; const ours = join(tableDir(o, w), o.slug, 'eds.png'); const snap = readJson(join(state, 'live-snapshot.json')); if (!existsSync(ours) || !snap || (readJson(join(state, 'baseline.json')) || {}).stable === false) return false;
   const asked = [...(r.missing || []), ...(r.content || []).filter((p) => !p.noLook && p.kind !== 'photo')]; if (notAsked(r, base, snap).length < asked.length) return false; // noLook: no load of the live page says anything about it
-  const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href); const { COMPARES, room, withBrowser: place } = await import('./run-queue.mjs'); const { realDeps } = await import(pathToFileURL(join(HERE, 'reference.mjs')).href); const need = gateAll.compareBytes([join(state, 'baseline.png'), ours].map(realDeps.size)); const out = join(state, 'ours-diff.png'); let px = null;
+  const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href); const { COMPARES, room, withBrowser: place } = await import('./run-queue.mjs'); const { realDeps } = await import(pathToFileURL(join(HERE, 'reference.mjs')).href); const need = gateAll.compareBytes([picture(join(state, 'baseline.png')), ours].map(realDeps.size)); const out = join(state, 'ours-diff.png'); let px = null;
   await place(async () => { const c = await run('node', [join(HERE, 'pixel-compare.mjs'), join(state, 'baseline.png'), ours, '--out', out, '--threshold', String(o.threshold), '--offset-max', 'published', '--json', '--timeout', '300', '--tint', String(TINT), '--spots', '--no-pass-picture', ...(existsSync(gateAll.readOf(ours)) ? ['--drawings', join(state, 'live-snapshot.json'), gateAll.readOf(ours)] : [])]); try { px = JSON.parse(c.out); } catch { px = null; } }, { dir: COMPARES, slots: 2, takes: need > gateAll.COMPARE_LARGE ? 2 : 1, fits: () => { const free = room(); return free === null || free > need; } });
   rmSync(out, { force: true }); return !!px && !px.error && gateAll.verdict({ pixel: px }, { threshold: o.threshold, heightTol: HEIGHT_TOL, clipOn: false, contentOn: false }).pixelOnlyPass && !photoProblems(px.recoloured || [], liveWidths(o, o.slug)).length;
 }
@@ -2339,7 +2359,7 @@ async function recheck(o) {
     if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
     return true;
   };
-  const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
+  const compare = (x, y) => R.assess([picture(join(x, 'baseline.png')), picture(join(y, 'baseline.png'))], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
   await capture(now, acts ? useAll : []);
   keep(now);
   const a = compare(dir, now);

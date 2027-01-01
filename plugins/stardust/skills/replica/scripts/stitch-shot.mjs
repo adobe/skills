@@ -195,6 +195,7 @@ import { writeFileSync, mkdirSync, existsSync, readFileSync, realpathSync, renam
 import { basename, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
+import { hasPicture } from './live-pictures.mjs';
 import { readPng, writePng } from './png-fast.mjs';
 import { clockNow, clockOf, clockScript, clockZone } from './capture-clock.mjs';
 import { FAR, OURS_FAR, followEnd, followStep } from './capture-follow.mjs';
@@ -750,7 +751,7 @@ export function baselineTargets(out, { freezeBaseline = false, checkBaseline = f
 
 // Both files must exist — a lone baseline.png (an interrupted freeze) is not a baseline.
 export function baselineExists(dir) {
-  return Boolean(dir) && existsSync(join(dir, BASELINE_PNG)) && existsSync(join(dir, BASELINE_JSON));
+  return Boolean(dir) && hasPicture(join(dir, BASELINE_PNG)) && existsSync(join(dir, BASELINE_JSON));
 }
 export function readBaselineProvenance(dir) {
   try { const p = JSON.parse(readFileSync(join(dir, BASELINE_JSON), 'utf8')); return p && typeof p === 'object' ? p : null; } catch { return null; }
@@ -809,7 +810,7 @@ const sameUrl = (a, b) => { try { return new URL(a).href === new URL(b).href; } 
 // "stale" is only ever "not this page at this width".
 export function baselineStatus(dir, { url = null, width = null } = {}) {
   const png = join(dir, BASELINE_PNG); const json = join(dir, BASELINE_JSON);
-  const hasPng = existsSync(png); const hasJson = existsSync(json);
+  const hasPng = hasPicture(png); const hasJson = existsSync(json);
   if (!hasPng && !hasJson) return { ok: false, why: `no frozen baseline in ${dir} (${BASELINE_PNG} + ${BASELINE_JSON})` };
   if (!hasJson) return { ok: false, why: `${png} has no ${BASELINE_JSON} beside it (an interrupted freeze) — re-freeze with --force` };
   if (!hasPng) return { ok: false, why: `${json} has no ${BASELINE_PNG} beside it — re-freeze with --force` };

@@ -1,0 +1,38 @@
+// A site of more than 150 pages: the live pictures lie in the repository as small copies, the PNGs go once a page has all its widths.
+// A fresh clone loads nothing of the live site again and checks a page against the same pictures; those of a page that passed go again,
+// those of a page that fails stay to be looked at. The same site with fewer pages has its PNGs and no copies, as before.
+// Run: node plugins/stardust/skills/replica/scripts/test/check-once-many.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { siteFixture } from './lib/check-fixture.mjs';
+
+try { createRequire(import.meta.url).resolve('sharp'); } catch { console.log('skip  check-once-many (sharp not importable from the scripts dir)'); process.exit(0); }
+const text = (p) => `<header><button aria-expanded="false" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Menu</button><nav hidden><a href="/home">Home</a></nav></header><main><h1>${p}</h1><p>${'A page of the site with its own words. '.repeat(12)}</p></main>`;
+let broken = false; const s = await siteFixture('check-once-many', { slugs: ['home', 'first', 'second'], css: 'body{margin:0;font:16px/1.5 Arial}main{padding:20px}[hidden]{display:none}', body: (p, side) => (broken && p === 'second' && side === 'build' ? text(p).replace('<h1>', '<h1 style="background:#c00;height:200px">') : text(p)) });
+if (s) {
+  const G = join(s.cwd, 'stardust/replica/gates/all-360'); const files = (p) => readdirSync(join(G, p)); const copies = (d) => readdirSync(join(G, d)).filter((f) => f.endsWith('.webp')); const only = ['--only', 'home,first,second']; const png = (p) => existsSync(join(G, p, 'baseline.png')); const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8' });
+  const small = s.get('stardust/state.json');
+  await s.check('up to 150 pages: PNGs, no copies', async () => { const r = await s.freeze(...only); assert.equal(r.code, 0, r.out); assert.ok(png('first') && png('second')); assert.deepEqual(copies('first'), []); });
+  const state = JSON.parse(small); const { url } = state.pages[0]; s.put('stardust/state.json', JSON.stringify({ ...state, pages: [...state.pages, ...Array.from({ length: 150 }, (_, i) => ({ slug: `more-${i}`, url: url.replace(/home$/, `more-${i}`), title: 'x', type: 'more', status: 'extracted' }))] }));
+  await s.check('above it: copies, and the PNGs are gone; not those of the home page, whose menus the others share', async () => {
+    const before = s.loads.live; const r = await s.freeze(...only); assert.equal(r.code, 0, r.out); assert.equal(s.loads.live, before); assert.doesNotMatch(r.out, /stay PNG/);
+    for (const p of ['home', 'first', 'second']) { assert.equal(copies(p).length, 1, `${p}: ${files(p)}`); assert.equal(copies(join(p, 'actions')).length, readdirSync(join(G, 'home', 'actions')).filter((f) => f.endsWith('.png')).length ? copies(join(p, 'actions')).length : 0); }
+    assert.equal(png('first') || png('second'), false); assert.equal(png('home'), true); assert.equal(readdirSync(join(G, 'first', 'actions')).some((f) => f.endsWith('.png')), false); assert.ok(copies('home/actions').length > 0);
+  });
+  await s.check('a fresh clone loads nothing of the live site again', async () => {
+    copyFileSync(fileURLToPath(new URL('../../../stardust/reference/stardust.gitignore', import.meta.url)), join(s.cwd, 'stardust/.gitignore')); git(s.cwd, 'init', '-q'); git(s.cwd, 'add', '-A', 'stardust/replica', 'stardust/.gitignore'); git(s.cwd, 'commit', '-qm', 'x');
+    const away = mkdtempSync(join(tmpdir(), 'many-clone-')); git(away, 'clone', '-q', '--depth', '1', `file://${s.cwd}`, 'c'); rmSync(join(s.cwd, 'stardust/replica'), { recursive: true }); renameSync(join(away, 'c/stardust/replica'), join(s.cwd, 'stardust/replica')); rmSync(away, { recursive: true });
+    assert.equal(png('home'), false); const before = s.loads.live; const r = await s.freeze(...only); assert.equal(r.code, 0, r.out); assert.equal(s.loads.live, before, r.out); assert.match(r.out, /3 of 3 references ready \(3 pages × 1 widths, 3 already there/);
+  });
+  await s.check('its pages are checked against the same pictures; the PNGs of one that passed go, those of one that fails stay', async () => {
+    broken = true; const before = s.loads.live; const r = await s.run(...only); assert.equal(s.record('first').pass, true, r.out); assert.equal(s.record('first').pct, 0); assert.equal(s.record('first').actions.problems?.length || 0, 0, JSON.stringify(s.record('first').actions)); assert.equal(s.record('second').pass, false); assert.equal(s.loads.live, before);
+    assert.equal(png('first'), false); assert.equal(png('second'), true); assert.equal(copies('second').length, 1);
+  });
+  await s.check('and when it is right, they go as well', async () => { broken = false; const r = await s.run('--only', 'second'); assert.equal(s.record('second').pass, true, r.out); assert.equal(png('second'), false); });
+  await s.end();
+}

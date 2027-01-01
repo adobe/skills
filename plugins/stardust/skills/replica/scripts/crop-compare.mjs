@@ -96,6 +96,8 @@ if (!fileA || !fileB || (!box && !(h > 0))) {
   process.exit(1);
 }
 
+/** A picture of the live page that only its small copy is there of (live-pictures.mjs, large sites) is there again. */
+const livePicture = async (f) => (fs.existsSync(f) ? f : (await import('./live-pictures.mjs')).picture(f));
 /** The picture file as the page would show it: at the area's size. */
 async function drawn(file, [, , bw, bh]) {
   const { newContext, openBrowser } = await import(['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => fs.existsSync(u)).href);
@@ -122,7 +124,7 @@ let A;
 let B;
 let C = null;
 try {
-  A = PNG.sync.read(fs.readFileSync(fileA));
+  A = PNG.sync.read(fs.readFileSync(await livePicture(fileA)));
   if (box) { B = await drawn(fileB, box); A = nearest(A, B, box); } else B = PNG.sync.read(fs.readFileSync(fileB));
   if (strip && fileC) C = PNG.sync.read(fs.readFileSync(fileC));
 } catch (e) {

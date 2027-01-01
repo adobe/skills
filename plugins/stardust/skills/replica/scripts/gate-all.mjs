@@ -191,6 +191,7 @@ import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { brokenIn, leaveArg } from './capture-broken.mjs';
 import { sayDrawings } from './drawings.mjs';
+import { hasPicture, picture } from './live-pictures.mjs';
 import { clockArg } from './capture-clock.mjs';
 import { endAll, familyOf } from './run-capped.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
@@ -1352,10 +1353,10 @@ async function main() {
   // The page's frozen reference (header § ORIGIN). usable(dir): stitch-shot's `baseline <dir>` — the one definition
   // of a usable frozen baseline, no browser. fromReference: origin.png = its copy, the capture record from baseline.json
   // (fixedLayers, fontsFailed — the copy has no record of its own), the meta carries `reference`.
-  const usable = async (refDir, p) => existsSync(join(refDir, 'baseline.png')) && existsSync(join(refDir, 'baseline.json')) && (await run('node', [STITCH, 'baseline', refDir, '--url', p.url, '--width', String(opts.width)])).code === 0;
+  const usable = async (refDir, p) => hasPicture(join(refDir, 'baseline.png')) && existsSync(join(refDir, 'baseline.json')) && (await run('node', [STITCH, 'baseline', refDir, '--url', p.url, '--width', String(opts.width)])).code === 0;
   const fromReference = (refDir, out, how) => {
     const base = readJsonSafe(join(refDir, 'baseline.json')) || {};
-    copyFileSync(join(refDir, 'baseline.png'), out);
+    copyFileSync(picture(join(refDir, 'baseline.png')), out);
     const src = { writtenBy: 'gate-all.mjs', copiedFrom: join(refDir, 'baseline.png'), fixedLayers: base.fixedLayers, ...(base.timers ? { timers: base.timers } : {}), ...('fontsFailed' in base ? { fontsFailed: base.fontsFailed, ...(base.fontCheck ? { fontCheck: base.fontCheck } : {}), ...(Array.isArray(base.deadFaces) ? { deadFaces: base.deadFaces } : {}) } : {}) };
     writeFileSync(captureRecordOf(out), `${JSON.stringify(src, null, 2)}\n`);
     return { instrument: 'stitch-live', url: base.url, reference: referenceOf(base, refDir), note: `${how} ${join(refDir, 'baseline.png')} (the page's frozen reference — primed, not re-captured)`, ...shotFonts(src) };
@@ -1615,7 +1616,7 @@ async function main() {
     const gateDir = join('stardust/replica/gates', `${p.slug}-${opts.width}`);
     return passKey({ build: edsUrl(p), source: p.url, masks: MASKS[p.slug], presence: PRESENCE[p.slug], clipAllow: CLIP_ALLOW[p.slug], override: OVERRIDES[p.slug], units: unitsOf(p),
       options: { stage: opts.stage, width: opts.width, wide: opts.wide, threshold: opts.threshold, ...(opts.tint ? { tint: opts.tint } : {}), ...(opts.spots ? { spots: true } : {}), ...(opts.still ? { still: true } : {}), heightTol: opts.heightTol, clipMax: opts.clipMax, unitTol: opts.unitTol, offsetMax: opts.offsetMax, clip: opts.clip, content: opts.content, liveOrigin: opts.liveOrigin, warmup: opts.warmup, vh: opts.vh, blocked: !!(opts.blocked && opts.blocked.test(p.url) && !opts.tryBlocked), flags: passThrough('stitch-shot', o) },
-      reference: ref && ref.dir ? { dir: ref.dir, baseline: fileDigest(join(ref.dir, 'baseline.json')), png: existsSync(join(ref.dir, 'baseline.png')) } : null,
+      reference: ref && ref.dir ? { dir: ref.dir, baseline: fileDigest(join(ref.dir, 'baseline.json')), png: hasPicture(join(ref.dir, 'baseline.png')) } : null,
       archetype: ['baseline.json', ...(opts.stage === 'prototype' ? ['live.json', 'live.capture.json'] : [])].map((f) => fileDigest(join(gateDir, f))),
       captures: [fileDigest(join(d, 'origin.json')), fileDigest(join(d, 'eds.json'))], instruments: INSTRUMENTS, inputs: inputsFor(p),
       ...(opts.stage === 'prototype' ? { prototype: p.prototypePath ? fileDigest(p.prototypePath) : null } : {}) });
