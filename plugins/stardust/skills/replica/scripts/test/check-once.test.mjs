@@ -339,9 +339,9 @@ check('a page that fails again: final before its looks is only what no look of t
   const link = { kind: 'link', text: 'Shop', build: '/a', live: '/b' }; const act = '360 px: the menu does not open'; r = finalNow(Object.fromEntries([360, 768, 1440].map((w) => [w, row([], { content: [link, { kind: 'smoothing', text: 'type is smoothed' }], reasons: [act, 'type is smoothed'] })])), [360, 768, 1440]); assert.deepEqual(what(r.now), ['360+768+1440 link "Shop" goes to /a, on the live page to /b', '360+768+1440 type is smoothed']); assert.deepEqual(what(r.again), [`360+768+1440 ${act}`]);
   assert.match(finalLine('a', r), /^NOW: a fails again\. Repair now, no look changes it: 360, 768, 1440: link "Shop".*Not judged yet, no round is used$/);
 });
-check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more); the summary lists failures first', () => {
-  assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(5000, 4, 3), 21600); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
-  assert.equal(freezeHintSeconds(1, 5, 1), 1500); assert.equal(freezeHintSeconds(1, 5, 1, 1800), 3300); assert.equal(freezeHintSeconds(5000, 5, 3), 21600);
+check('hintSeconds: a safety net of half an hour to 6 hours, over 150 pages a day at most (run-bg refuses more); the summary lists failures first', () => {
+  assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(150, 5, 1), 21600); assert.equal(hintSeconds(151, 5, 3), 46200); assert.equal(hintSeconds(5000, 4, 3), 86400); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
+  assert.equal(freezeHintSeconds(1, 5, 1), 1500); assert.equal(freezeHintSeconds(1, 5, 1, 1800), 3300); assert.equal(freezeHintSeconds(150, 5, 3), 21600); assert.equal(freezeHintSeconds(151, 5, 3), 46200); assert.equal(freezeHintSeconds(5000, 5, 3), 86400);
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));

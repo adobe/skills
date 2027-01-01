@@ -589,10 +589,12 @@ async function detail(o) {
   console.log(sayPlaces(o, v)); for (const f of findings.slice(0, 20)) console.log(`  ${f.kind}: ${f.msg}`); console.log(`detail ${o.slug} at ${o.width} px: ${findings.length ? `${findings.length} finding(s)${findings.length > 20 ? ', the first 40 in the file' : ''}, missing ${p.totals.missing}, hidden ${p.totals.hidden}` : 'every heading, link, button and text has its place'}`);
   return 0;
 }
+/** The most a job asks for: 6 hours, on a site of more than 150 pages a day. Stopped after six hours, such a freeze or check is started again and again by somebody who has to notice it. */
+const mostFor = (pages) => (pages > LARGE ? DAY_SEC : 21600);
 /** A safety net, not an estimate: other jobs may hold the queue, every picture has its own limit, and a stopped check keeps its results. */
-export function hintSeconds(pages, widths, browsers) { return Math.min(21600, Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
+export function hintSeconds(pages, widths, browsers) { return Math.min(mostFor(pages), Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
 /** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
-export function freezeHintSeconds(pages, widths, browsers, again = 0) { return Math.min(21600, 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
+export function freezeHintSeconds(pages, widths, browsers, again = 0) { return Math.min(mostFor(pages), 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
 /** How many controls of these pages nobody compared because the time was up on the live page, and which: one line, or ''. Those pages do not pass, for want of an answer. rows = [{ slug, widths }]. Pure. */
 export function noTimeLine(rows) {
   const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, names: ((x.actions || {}).problems || []).filter((y) => y.there).map((y) => `"${y.control.join(' › ')}"`) }))).map((x) => ({ ...x, n: x.names.length })).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
@@ -639,7 +641,7 @@ const browseLive = (o, what, fn, over = null) => { // over() = it needs no place
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
-const { contentCandidates, deliveredUrl, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { DAY_SEC, LARGE, contentCandidates, deliveredUrl, findFile, liveStopped, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {

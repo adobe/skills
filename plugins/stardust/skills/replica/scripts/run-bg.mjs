@@ -106,7 +106,7 @@
  *      prints one integer — the seconds this job may take — and exits 0 without
  *      doing any work. The marker is read, never guessed: a script that does not
  *      know the flag is never run a second time (it would start its work).
- *      An answer that is not one integer in 1–21600 (6 h), a non-zero exit, or
+ *      An answer that is not one integer in 1–86400 (24 h), a non-zero exit, or
  *      none within 5 s (RUN_BG_HINT_MS) is no hint, and one line says so.
  *   3. 900 s (source `default`).
  * Why a hint: a job's time follows its size and the flat 900 s does not — in 23
@@ -151,11 +151,11 @@ export const DEFAULT_TIMEOUT_SEC = 900;
 // that never comes (or, past 2^31 ms, a timer that fires at once) is not a deadline.
 export const MAX_TIMEOUT_SEC = 86400;
 // The deadline hint (header § Deadline): a script whose source carries the marker answers `--deadline-hint` with the
-// seconds its job may take. A hint is bounded (a wrong one must not let a hung job run for a day) and asked once, at
-// start, with a short wait: no usable answer leaves the default.
+// seconds its job may take, by the size of its work: a day at most, as --timeout (the freeze of 1,500 pages needs it). Asked
+// once, at start, with a short wait: no usable answer leaves the default.
 export const HINT_FLAG = '--deadline-hint';
 export const HINT_MARKER = 'run-bg:deadline-hint';
-export const HINT_MAX_SEC = 21600;
+export const HINT_MAX_SEC = MAX_TIMEOUT_SEC;
 export const HINT_WAIT_MS = 5000;
 // Each capture is a Chromium and a `gate.sh --full` round holds three at its peak, so the cap bounds the Chromiums at
 // three per slot — yet at 3 slots a recorded hands-off fan-out still queued 84 of 272 jobs for more than 10 s (90th
