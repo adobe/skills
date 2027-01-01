@@ -6,11 +6,13 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
 
 ## Capture in two parts
 
-1. The home page and about five pages of each part of the site: `crawl.mjs --url <url> --pages <a,b,…> --dynamics`. Write
+1. The home page and about five pages of each part of the site: `crawl.mjs --url <url> --pages <a,b,…> --site-list <list>
+   --dynamics`. The list has every page of the site, one address per line: where your instructions name a file with it, that
+   one. By its length all scripts know from the start that the site is large (`stardust/site-size.json`). Write
    `stardust/state.json`, group them, start `freeze`, and build.
 2. The rest meanwhile, as a job of `run-bg.mjs`: `crawl.mjs --url <url> --pages-file <list> --skip-captured
-   stardust/state.json --dynamics`. The list is a file with one address per line, never joined on the command line. Where
-   your instructions name a file with the list, take that; it may name the pages you have, they are not read again.
+   stardust/state.json --dynamics`. The same list, never joined on the command line; it may name the pages you have, they are
+   not read again.
 3. When it has ended: add its pages to `state.json` below those that are there, and run `page-groups.mjs` again. A type you
    have built keeps its name and gets its new pages. Start `freeze` again once the first one has ended: it takes what is
    missing.

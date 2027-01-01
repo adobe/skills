@@ -457,7 +457,8 @@ function waitsInOne(dir, asked) {
 /** The home page while it failed and waits for its next check; else, while check-once.mjs captures or checks, the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
 /** On a site of more than 150 pages most of a run is waiting: there a wait may last LOOP_SEC, when the call declares a longer timeout (reference/large-site.md). */
 const LARGE = Number(process.env.STARDUST_LARGE) || 150;
-const pagesListed = () => { try { return (JSON.parse(readFileSync('stardust/state.json', 'utf8')).pages || []).filter((p) => p && p.url && !p.duplicateOf).length; } catch { return 0; } };
+const readNow = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')) || {}; } catch { return {}; } };
+const pagesListed = () => Math.max((readNow('stardust/state.json').pages || []).filter((p) => p && p.url && !p.duplicateOf).length, Number(readNow('stardust/site-size.json').pages) || 0); // the second: lib/large.mjs siteSize
 const isCheck = (st) => [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x));
 const workBeside = (dir, pending) => openWork(process.cwd(), listJobs(dir).filter(isPending).map((st) => ({ args: [st.cmd, ...(st.args || [])], from: Date.parse(st.launchedAt || st.queuedAt) })), pending.some(isCheck));
 const openBeside = (dir, names, sat = 0) => { const open = workBeside(dir, names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };

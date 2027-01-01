@@ -595,9 +595,9 @@ async function detail(o) {
 /** The most a job asks for: 6 hours, on a site of more than 150 pages a day. Stopped after six hours, such a freeze or check is started again and again by somebody who has to notice it. */
 const mostFor = (pages) => (pages > LARGE ? DAY_SEC : 21600);
 /** A safety net, not an estimate: other jobs may hold the queue, every picture has its own limit, and a stopped check keeps its results. */
-export function hintSeconds(pages, widths, browsers) { return Math.min(mostFor(pages), Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
+export function hintSeconds(pages, widths, browsers, site = pages) { return Math.min(mostFor(Math.max(pages, site)), Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
 /** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
-export function freezeHintSeconds(pages, widths, browsers, again = 0) { return Math.min(mostFor(pages), 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
+export function freezeHintSeconds(pages, widths, browsers, again = 0, site = pages) { return Math.min(mostFor(Math.max(pages, site)), 900 + again + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
 /** How many controls of these pages nobody compared because the time was up on the live page, and which: one line, or ''. Those pages do not pass, for want of an answer. rows = [{ slug, widths }]. Pure. */
 export function noTimeLine(rows) {
   const l = rows.flatMap((r) => Object.entries(r.widths || {}).map(([w, x]) => ({ slug: r.slug, w, names: ((x.actions || {}).problems || []).filter((y) => y.there).map((y) => `"${y.control.join(' › ')}"`) }))).map((x) => ({ ...x, n: x.names.length })).filter((x) => x.n).sort((a, b) => b.n - a.n); if (!l.length) return '';
@@ -667,7 +667,7 @@ const browseLive = (o, what, fn, url, over = null) => { // over() = it needs no 
   let t = null; return Promise.race([it, new Promise((ok) => { t = setInterval(() => { if (over()) ok({ code: 1 }); }, 500); })]).finally(() => clearInterval(t));
 };
 
-const { DAY_SEC, LARGE, contentCandidates, deliveredUrl, findFile, answeredPage, liveEnded, livePhase, retryLive, retryOver, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+const { DAY_SEC, LARGE, siteSize, contentCandidates, deliveredUrl, findFile, answeredPage, liveEnded, livePhase, retryLive, retryOver, siblingPath, stoppedLine } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const { DRAWN, drawingUnsure } = await import((['../../stardust/scripts/live-session.mjs', '../stardust/live-session.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 const frontDoor = () => import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
 async function siblings() {
@@ -947,12 +947,12 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { if (liveEnded(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { if (liveEnded(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false)).then(() => keepEarlier(o, order))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
   };
-  const counted = o.stage === 'prototype' ? () => {} : captures((state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf), o.widths, (slug, w) => !!referenceOf(o, slug, w));
+  const counted = o.stage === 'prototype' ? () => {} : captures((state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf), o.widths, (slug, w) => !!referenceOf(o, slug, w), undefined, () => sizeOf(o));
   const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { left.back(p.slug); await review(p); counted(p.slug); } };
   const wrong = (j, { host }) => { again.push({ ...j, host, at: Date.now(), tries: [] }); sites.record.put(j.p.slug, j.w, { url: j.p.url, host, tries: [], open: true }); readyNow(j.p, true); };
   const bar = (j) => { if (!barred.has(j.p.slug)) { barred.set(j.p.slug, []); say(j.p, j.w, `NOT captured: the live site refused this page (${ownRefusal(j.p) ? 'HTTP 403). Where it gives other pages, this one is not loaded again in this run and is listed: do not build it' : 'a wall). Where it gives others again, this one is asked for once more after them'}; do not wait for it`); } barred.get(j.p.slug).push(j); readyNow(j.p, true); };
@@ -1825,7 +1825,7 @@ async function checkNow(o) {
   const older = new Set(); // pages that passed and that a check of all pages would judge again
   const fromWhere = (rows) => (o.stage === 'prototype' ? '' : placesLine(rows.flatMap((r) => o.widths.map((w) => (referenceOf(o, r.slug, w)?.base || {}).servedFrom)), pointsHere()));
   const summarize = () => {
-    const all = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter(Boolean); if (o.stage !== 'prototype' && judgedSome) verdicts(all.map((p) => ({ slug: p.slug, pending: !!p.pending, pass: pageRow(p).pass })), new Set(((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf).map((p) => p.slug)));
+    const all = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter(Boolean); if (o.stage !== 'prototype' && judgedSome) verdicts(all.map((p) => ({ slug: p.slug, pending: !!p.pending, pass: pageRow(p).pass })), new Set(((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf).map((p) => p.slug)), undefined, sizeOf(o));
     const rows = all.filter((p) => (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now(); const busy = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).some((f) => judgedNow(readJson(join(out, 'pages', f))));
     const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(fromWhere(rows) ? { fromWhere: fromWhere(rows) } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(features.repairs.length ? { featureRepairs: features.repairs } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed(), finalLeft: closed().filter((slug) => !(readJson(pageFile(slug)) || {}).final) } : {}), rows };
@@ -2283,7 +2283,9 @@ function liveWidths(o, slug) {
  * page is checked and as long as it fails. The home page keeps them, whose menus the others share, and so does a page with an archetype folder of its own.
  */
 const PICTURES = join(HERE, 'live-pictures.mjs'); const OPEN_MAX = 100; // failing pages whose PNGs stay; the page that was judged longest ago goes first
-let large = null; const isLarge = (o) => { if (large === null) large = o.stage !== 'prototype' && ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length > LARGE; return large; };
+/** How many pages the site has (lib/large.mjs): state.json may name only the first part of them yet. */
+const sizeOf = (o) => siteSize(((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length);
+let large = false; const isLarge = (o) => { large ||= o.stage !== 'prototype' && sizeOf(o) > LARGE; return large; }; // asked again while it is not: the list can become known while this process runs
 const picturesOf = (o, slug) => [...o.widths.map((w) => (referenceOf(o, slug, w) || {}).dir).filter(Boolean), seenFile(outDir(o), slug)];
 let keptNot = false; let packing = Promise.resolve(); // one page at a time: it is work for the processor
 let packs = false; let room = false; // once per process
@@ -2292,6 +2294,10 @@ async function keepSmall(o, slug, drop = true) {
   if (!packs) { packs = true; keepPacks(); } const full = !room && roomLine(); if (full) { room = true; console.log(`NOW: ${full}`); }
   const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
   const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
+}
+/** Once: the pages that were here before this freeze, or before the site was known to be large, get their small copies now, not at the end of a day: till then they are on this machine alone. */
+let earlier = false; async function keepEarlier(o, order) {
+  if (earlier || !isLarge(o)) return; earlier = true; for (const p of order) { const { running, held } = freezeSays(); if (!(running && held[p.slug])) await keepSmall(o, p.slug); } // eslint-disable-line no-await-in-loop
 }
 const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (!d || !packed(d)) return; const r = await run('node', ['--expose-gc', PICTURES, 'open', d]); if (r.code) console.log(`${slug} ${w}: ${last(r.err) || `live-pictures: exit ${r.code}`}`); };
 /** Before a check: the PNGs of pages that failed long ago go, so that the disk never holds those of all. */
@@ -2470,7 +2476,7 @@ async function main() {
     const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
     const state = readJson(o.state); if (!state) return 1;
     const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : pagesOf(o, gateAll).pages.length;
-    console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers, o.cmd === 'freeze' ? (await ownPage()).againSeconds() : 0))); return 0;
+    console.log(String(o.cmd !== 'check' ? freezeHintSeconds(n, o.widths.length, o.browsers, o.cmd === 'freeze' ? (await ownPage()).againSeconds() : 0, sizeOf(o)) : hintSeconds(n, o.widths.length, o.browsers, sizeOf(o)))); return 0;
   }
   const pagesHere = o.only ? o.only.length : ((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && !p.duplicateOf).length;
   if (OWN_JOB && (o.cmd === 'freeze' || (o.cmd === 'check' && pagesHere > 1) || (o.cmd === 'recheck' && !o.slug))) { const j = await import(OWN_JOB.href); if (j.notHere(o.cmd)) return j.NOT_STARTED_EXIT; }

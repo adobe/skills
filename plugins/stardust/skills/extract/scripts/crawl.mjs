@@ -85,6 +85,9 @@
  *     --pages-file <file>     the same list, one url per line, taken whole — a url may hold a comma
  *                             (`?tags=a,b`); a roster a script wrote replays exactly. Not with --pages
  *     --max <n>               discovery cap (default 25; 0 = no cap; listed --pages are never dropped)
+ *     --site-list <file>      every page of the site, one url per line, when this run takes only the first part of them: none
+ *                             is captured by it. Their number is written to stardust/site-size.json where they are more
+ *                             than 150 (--pages-file does that too): every script works as on a large site from then on
  *     --link-first            the user named the page count: entry page, then its own same-origin page
  *                             links in document order, then the other discovered pages, up to --max
  *     --out <dir>             output root (default stardust/current)
@@ -291,6 +294,10 @@ export function parseArgs(argv) {
       a.pagesFile = f;
       a.pages = text.split('\n').map((s) => s.trim()).filter(Boolean);
       if (!a.pages.length) throw new Error(`--pages-file: ${f} lists no url`);
+    }
+    else if (k === '--site-list') {
+      const f = argv[(i += 1)]; if (!f || !f.trim() || f.startsWith('--')) throw new Error('--site-list needs a file of urls, one per line');
+      try { a.siteList = { file: f, urls: readFileSync(f, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean) }; } catch (e) { throw new Error(`--site-list: cannot read ${f} (${e.code || e.message})`); }
     }
     else if (k === '--out') a.out = argv[(i += 1)];
     else if (k === '--max') a.max = maxPages(argv[(i += 1)]);
@@ -2142,6 +2149,13 @@ async function main() {
   }
   const job = OWN_JOB && existsSync(OWN_JOB) ? await import(OWN_JOB.href) : null;
   if (job && !args.selectOnly && (args.pages ? args.pages.length : args.max) > DIRECT_MAX && job.notHere('crawl')) { process.exitCode = job.NOT_STARTED_EXIT; return; }
+  // the size of the site, before the first page is read: what is captured beside this run already works by it
+  const noteSize = async (urls, from) => {
+    const lib = BROWSER && new URL('lib/large.mjs', BROWSER); const { putSiteSize } = lib && existsSync(lib) ? await import(lib.href) : {}; if (!putSiteSize || args.selectOnly) return;
+    const keys = new Set(urls.flatMap((u) => { try { return [captureKey(normalizeUrl(u, args.url))]; } catch { return []; } })); if (putSiteSize(keys.size, from, path.join(path.dirname(args.out), 'site-size.json'))) console.error(`[crawl] the site has ${keys.size} pages (${from}): a large one, and every script knows it now`);
+  };
+  if (args.siteList) await noteSize(args.siteList.urls, args.siteList.file);
+  else if (args.pages && args.pages.length > 1 && !args.pagesFile && !args.selectOnly && !['site-size.json', 'state.json'].some((f) => existsSync(path.join(path.dirname(args.out), f)))) console.error('[crawl] if the site has more than 150 pages, give its whole list with --site-list <file>: without it nothing for large sites is on'); // the first part only
   // --skip-captured: read before any browser starts, so a missing or broken state file fails fast
   if (args.skipCaptured) {
     let state;
@@ -2149,6 +2163,7 @@ async function main() {
       throw new Error(`--skip-captured: cannot read ${args.skipCaptured} as JSON (${e.code || e.message})`);
     }
     try { args.captured = capturedFromState(state); } catch (e) { throw new Error(`--skip-captured: ${args.skipCaptured} ${e.message}`); }
+    if (args.pagesFile) await noteSize([...args.pages, ...(state.pages || []).filter((p) => p && p.url && !p.duplicateOf).map((p) => p.url)], args.pagesFile);
     // records an interrupted run wrote before its state: captured too, their slugs taken
     const dir = path.join(args.out, 'pages');
     const records = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {

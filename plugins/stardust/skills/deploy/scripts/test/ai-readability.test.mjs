@@ -37,7 +37,7 @@ await checkAsync('attachOriginAuth adds the secret to the exact site origin only
   await attachOriginAuth({ route: async (pattern, fn) => { handler = fn; } }, 'https://site.test', SECRET);
   const sent = async (url) => {
     let out;
-    await handler({ request: () => ({ url: () => url, headers: () => ({ accept: '*/*' }) }), continue: (o = {}) => { out = o.headers?.authorization ?? null; } });
+    await handler({ request: () => ({ url: () => url, headers: () => ({ accept: '*/*' }) }), ...Object.fromEntries(['continue', 'fallback'].map((k) => [k, (o = {}) => { out = o.headers?.authorization ?? null; }])) });
     return out;
   };
   assert.equal(await sent('https://site.test/page'), SECRET);
