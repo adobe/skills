@@ -1,6 +1,7 @@
 /**
  * records-safe.mjs — are the live records of a large site in the repository and on its server, or on this machine alone? Above 150 pages the pictures of the live pages are kept there, small
  * (live-pictures.mjs), so that no page has to be loaded from the live site a second time. That holds only for what was committed and pushed, and a run works for an hour without doing either.
+ * One push of everything is no way out either: a page is about 3 MB, a push may be cut off after two minutes, and a single commit cannot be pushed in parts. So the line asks for groups.
  * So freeze and check say it, in one NOW line: from PAGES pages on, or once the oldest such record is OLD_MS old, and not again within AGAIN_MS, whichever of them says it. Nothing is
  * committed from here: that is the run's own, and two that commit at once get into each other's way.
  */
@@ -27,7 +28,7 @@ export async function unsafe(cwd = process.cwd()) {
 export function safeLine(u, now = Date.now()) {
   if (!u || !u.open.size) return null; const min = Math.floor((now - Math.min(...u.open.values())) / 60000); if (u.open.size < PAGES && min * 60000 < OLD_MS) return null;
   const what = [[u.here, 'not committed'], [u.unsent, 'committed and not pushed']].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(', ');
-  return `NOW: the live records of ${u.open.size} page(s) are on this machine alone (${what}; the oldest for ${min} min): commit stardust/ and push. If the machine is lost, these pages are loaded from the live site again. Many small pushes are safer than a large one`;
+  return `NOW: the live records of ${u.open.size} page(s) are on this machine alone (${what}; the oldest for ${min} min): ${u.open.size > PAGES ? `commit them in groups of ${PAGES} pages and push after each group` : 'commit stardust/ and push'}. If the machine is lost, these pages are loaded from the live site again. A page is about 3 MB, and a push may be cut off after two minutes`;
 }
 let looked = 0;
 /** Called after every page: looks every two minutes at most, prints the line or nothing. Never throws. */

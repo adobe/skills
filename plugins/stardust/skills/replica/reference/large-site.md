@@ -38,7 +38,9 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
   in when you write your `units`.
 - The pictures of the live pages lie in the repository as `*.px`, a form of our own. To look at one:
   `live-pictures.mjs open <slug>`. They belong in every commit, and nothing uploads them. Commit `stardust/` and push from the
-  first captures on, often: `freeze` and the check say in a `NOW:` line when records are on this machine alone.
+  first captures on, after every 25 pages: a page is about 3 MB, and a push may be cut off after two
+  minutes. `freeze` and the check say in a `NOW:` line when records are on this machine alone. When more
+  than 25 pages wait, make a commit for every 25 and push after each: one commit cannot be pushed in parts.
 - They make the repository some GB large. `freeze` sets `gc.bigPackThreshold` in it, so that git does not write them twice:
   leave that, and start no `git gc` or `git repack` yourself. When `freeze` or a check says that the disk gets full, commit
   and push, end browsers no longer used, and delete this run's own temporary files. Delete nothing under `stardust/`.
