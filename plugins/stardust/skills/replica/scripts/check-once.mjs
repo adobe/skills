@@ -2293,7 +2293,7 @@ async function keepSmall(o, slug, drop = true) {
   const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
   const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
 }
-const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (d && packed(d)) await run('node', ['--expose-gc', PICTURES, 'open', d]); };
+const openSmall = async (o, slug, w) => { const d = isLarge(o) && (referenceOf(o, slug, w) || {}).dir; if (!d || !packed(d)) return; const r = await run('node', ['--expose-gc', PICTURES, 'open', d]); if (r.code) console.log(`${slug} ${w}: ${last(r.err) || `live-pictures: exit ${r.code}`}`); };
 /** Before a check: the PNGs of pages that failed long ago go, so that the disk never holds those of all. */
 async function closeOld(o, mine) {
   if (!isLarge(o)) return; const open = ((readJson(o.state) || {}).pages || []).filter((p) => p && p.slug && p.url && !mine.has(p.slug) && picturesOf(o, p.slug).some(loose)).map((p) => ({ slug: p.slug, at: (readJson(join(outDir(o), 'pages', `${p.slug}.json`)) || {}).at })).filter((x) => x.at).sort((a, b) => (a.at < b.at ? 1 : -1));

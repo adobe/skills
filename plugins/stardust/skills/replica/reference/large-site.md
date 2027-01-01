@@ -10,8 +10,7 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
    `stardust/state.json`, group them, start `freeze`, and build.
 2. The rest meanwhile, as a job of `run-bg.mjs`: `crawl.mjs --url <url> --pages-file <list> --skip-captured
    stardust/state.json --dynamics`. The list is a file with one address per line, never joined on the command line. Where
-   the supervisor has written one (`stardust/.labs/site-plan.pages`), take that; it may name the pages you have, they are
-   not read again.
+   your instructions name a file with the list, take that; it may name the pages you have, they are not read again.
 3. When it has ended: add its pages to `state.json` below those that are there, and run `page-groups.mjs` again. A type you
    have built keeps its name and gets its new pages. Start `freeze` again once the first one has ended: it takes what is
    missing.
@@ -35,9 +34,11 @@ built, and no page is judged five times. Where this page and `SKILL.md` differ, 
   that timeout stay with the default.
 - `stardust/rollout/progress.json` gets `counts` from `freeze` and the check: pages captured, judged and passed. Leave them
   in when you write your `units`.
-- The live pictures make the repository some GB large. `freeze` sets `gc.bigPackThreshold` in it, so that git does not write them
-  twice: leave it, and start no `git gc` or `git repack` yourself. When `freeze` or a check says that the disk gets full, commit and
-  push, end browsers no longer used, and delete this run's own temporary files. Delete nothing under `stardust/`.
+- The pictures of the live pages lie in the repository as `*.px`, a form of our own. To look at one:
+  `live-pictures.mjs open <slug>`. They belong in every commit, and nothing uploads them.
+- They make the repository some GB large. `freeze` sets `gc.bigPackThreshold` in it, so that git does not write them twice:
+  leave that, and start no `git gc` or `git repack` yourself. When `freeze` or a check says that the disk gets full, commit
+  and push, end browsers no longer used, and delete this run's own temporary files. Delete nothing under `stardust/`.
 
 ## Pages that leave the site
 

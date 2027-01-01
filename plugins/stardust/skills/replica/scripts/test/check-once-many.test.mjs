@@ -4,18 +4,16 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/check-once-many.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { siteFixture } from './lib/check-fixture.mjs';
 
-try { createRequire(import.meta.url).resolve('sharp'); } catch { console.log('skip  check-once-many (sharp not importable from the scripts dir)'); process.exit(0); }
 const text = (p) => `<header><button aria-expanded="false" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Menu</button><nav hidden><a href="/home">Home</a></nav></header><main><h1>${p}</h1><p>${'A page of the site with its own words. '.repeat(12)}</p></main>`;
 let broken = false; const s = await siteFixture('check-once-many', { slugs: ['home', 'first', 'second'], css: 'body{margin:0;font:16px/1.5 Arial}main{padding:20px}[hidden]{display:none}', body: (p, side) => (broken && p === 'second' && side === 'build' ? text(p).replace('<h1>', '<h1 style="background:#c00;height:200px">') : text(p)) });
 if (s) {
-  const G = join(s.cwd, 'stardust/replica/gates/all-360'); const files = (p) => readdirSync(join(G, p)); const copies = (d) => readdirSync(join(G, d)).filter((f) => f.endsWith('.webp')); const only = ['--only', 'home,first,second']; const png = (p) => existsSync(join(G, p, 'baseline.png')); const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8' });
+  const G = join(s.cwd, 'stardust/replica/gates/all-360'); const files = (p) => readdirSync(join(G, p)); const copies = (d) => readdirSync(join(G, d)).filter((f) => f.endsWith('.px')); const only = ['--only', 'home,first,second']; const png = (p) => existsSync(join(G, p, 'baseline.png')); const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8' });
   const small = s.get('stardust/state.json');
   await s.check('up to 150 pages: PNGs, no copies', async () => { const r = await s.freeze(...only); assert.equal(r.code, 0, r.out); assert.ok(png('first') && png('second')); assert.deepEqual(copies('first'), []); });
   const state = JSON.parse(small); const { url } = state.pages[0]; s.put('stardust/state.json', JSON.stringify({ ...state, pages: [...state.pages, ...Array.from({ length: 150 }, (_, i) => ({ slug: `more-${i}`, url: url.replace(/home$/, `more-${i}`), title: 'x', type: 'more', status: 'extracted' }))] }));
@@ -35,6 +33,10 @@ if (s) {
     assert.equal(png('first'), false); assert.equal(png('second'), true); assert.equal(copies('second').length, 1);
   });
   await s.check('and when it is right, they go as well', async () => { broken = false; const r = await s.run('--only', 'second'); assert.equal(s.record('second').pass, true, r.out); assert.equal(png('second'), false); });
+  await s.check('a copy that is damaged: the page counts as not captured; the check says so, loads this page alone again, once, and judges it by the new picture', async () => {
+    const [name] = copies('first'); const f = join(G, 'first', name); const b = readFileSync(f); b[b.length - 3] ^= 255; writeFileSync(f, b); rmSync(join(s.cwd, 'stardust/replica/gates/check/pages/first.json')); const before = s.loads.live; const r = await s.run('--only', 'first,second'); // eslint-disable-line no-bitwise
+    assert.match(r.out, /^first 360: .*damaged and was taken away/m); assert.equal(s.loads.live, before + 1, r.out); assert.equal(s.record('first').pass, true, r.out); assert.equal(s.record('second').pass, true, r.out); assert.equal(copies('first').length, 1); assert.notEqual(copies('first')[0], name, 'a picture of the new load');
+  });
   await s.check('what was captured before all loads of the site ended is kept as well', async () => {
     rmSync(join(G, 'first'), { recursive: true }); assert.equal((await s.freeze(...only)).code, 0); execFileSync(process.execPath, [fileURLToPath(new URL('../live-pictures.mjs', import.meta.url)), 'open', 'first'], { cwd: s.cwd }); for (const f of copies('first')) rmSync(join(G, 'first', f));
     s.put(`stardust/replica/live-stopped/${new URL(url).hostname}.json`, JSON.stringify({ at: 'now', url, marker: 'CAPTCHA page', final: true })); await s.freeze(...only); assert.equal(copies('first').length, 1); assert.equal(png('first'), false);
