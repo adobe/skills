@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.1.0...plugin/adobe-cja/v1.1.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.4 ([#1132](https://github.com/adobe/skills/issues/1132)) ([5541972](https://github.com/adobe/skills/commit/5541972a3abb3d4397f7a43a48a6ca669264e666))
+
 # [1.1.0](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.5...plugin/adobe-cja/v1.1.0) (2026-12-18)
 
 
