@@ -6,7 +6,7 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/run-bg.test.mjs   (about 10 s)
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -155,6 +155,11 @@ await check(`--max above ${MAX_CEILING_SEC} s is clamped and says why`, () => {
   assert.equal(r111.code, 0); assert.match(r111.err, /--max 111 clamped to 110s/, 'the former 180 s ceiling outlived the shell tool\'s default timeout whenever the call declared none');
   const r110 = bg('wait', '--max', '110', 'z');
   assert.equal(r110.code, 0); assert.equal(r110.err, '', 'a --max at or under the ceiling is not clamped');
+});
+await check('a site of more than 150 pages: a wait may last four minutes; with 150 it is clamped as ever', () => {
+  const at = mkdtempSync(join(tmpdir(), 'run-bg-large-')); mkdirSync(join(at, 'stardust')); const pages = (n) => writeFileSync(join(at, 'stardust/state.json'), JSON.stringify({ pages: Array.from({ length: n }, (_, i) => ({ slug: `p${i}`, url: `https://x.test/${i}` })) }));
+  const waits = (max) => spawnSync(process.execPath, [SCRIPT, 'wait', '--dir', dir, '--max', max, 'z'], { encoding: 'utf8', env, cwd: at });
+  try { pages(150); assert.match(waits('240').stderr, /clamped to 110s/); pages(151); const r = waits('240'); assert.equal(r.status, 0); assert.equal(r.stderr, ''); } finally { rmSync(at, { recursive: true, force: true }); }
 });
 await check(`slots default to ${DEFAULT_SLOTS} — RUN_BG_SLOTS, else STARDUST_BROWSER_SLOTS, else ${DEFAULT_SLOTS}`, () => {
   assert.equal(DEFAULT_SLOTS, 3, 'each capture is a Chromium and a gate.sh --full round holds three, yet at 3 slots a recorded fan-out still queued 84 of 272 jobs for more than 10 s: 3 is the default, the env moves it');

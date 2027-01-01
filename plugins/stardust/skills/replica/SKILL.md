@@ -32,6 +32,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 
 ## Before you build
 
+- **More than 150 pages?** Read `reference/large-site.md` first: every page is judged the same way, the order of work is another.
 - **Which pages are alike.** After the capture, `page-groups.mjs` names the pages built alike, how they differ and which
   few show every difference. It is a proposal: split or join. Use it for each page's `type` in `state.json`, put the home
   page and then the pages to build first at the top there (the live captures follow that order), and build a type against all of its pages

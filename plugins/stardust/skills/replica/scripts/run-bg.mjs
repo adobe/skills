@@ -54,7 +54,8 @@
  *        110 s returns inside that default even when the agent forgets to declare
  *        one; a declared longer timeout is honoured — a recorded run completed
  *        waits of 179–181 s under a declared 200 s. 110 s also leaves node
- *        startup and the report their room, and still returns well inside the
+ *        startup and the report their room (a site of more than 150 pages in
+ *        stardust/state.json: 240, with a timeout of 300 s declared), and still returns well inside the
  *        context cache's five minutes from the start of the previous model
  *        request), then prints
  *        one line per job and, for ended jobs, its verdict lines: log lines
@@ -454,6 +455,9 @@ function waitsInOne(dir, asked) {
 }
 
 /** The home page while it failed and waits for its next check; else, while check-once.mjs captures or checks, the page types that can be built and have no page published (open-work.mjs). A wait does not sit while there is one that no wait has named yet. */
+/** On a site of more than 150 pages most of a run is waiting: there a wait may last LOOP_SEC, when the call declares a longer timeout (reference/large-site.md). */
+const LARGE = Number(process.env.STARDUST_LARGE) || 150;
+const pagesListed = () => { try { return (JSON.parse(readFileSync('stardust/state.json', 'utf8')).pages || []).filter((p) => p && p.url && !p.duplicateOf).length; } catch { return 0; } };
 const isCheck = (st) => [st.cmd, ...(st.args || [])].some((x) => /(^|\/)check-once\.mjs$/.test(x));
 const workBeside = (dir, pending) => openWork(process.cwd(), listJobs(dir).filter(isPending).map((st) => ({ args: [st.cmd, ...(st.args || [])], from: Date.parse(st.launchedAt || st.queuedAt) })), pending.some(isCheck));
 const openBeside = (dir, names, sat = 0) => { const open = workBeside(dir, names.map((n) => readState(dir, n)).filter((st) => st && isPending(st))); noteWait(process.cwd(), sat, open); tellOpen(dir, open); return open; };
@@ -461,7 +465,8 @@ const withWork = (text, open) => (open.length ? `${text.replace(' — run `wait`
 export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, grep, all = false, commit = false } = {}) {
   if (!Number.isFinite(maxSec) || maxSec < 0) throw new UsageError(`run-bg: --max must be a number of seconds\n${HELP}`);
   let ceilingSec = maxSec;
-  if (maxSec > MAX_CEILING_SEC) { ceilingSec = MAX_CEILING_SEC; console.error(`run-bg: --max ${maxSec} clamped to ${MAX_CEILING_SEC}s — the agent's shell tool's default timeout is about two minutes and applies to a call that declares none; ${MAX_CEILING_SEC} s returns inside it and leaves startup and the report their room (a declared longer timeout is honoured, but a step must still return before the context cache expires)`); }
+  const large = maxSec > MAX_CEILING_SEC && pagesListed() > LARGE; if (large) ceilingSec = Math.min(maxSec, LOOP_SEC);
+  else if (maxSec > MAX_CEILING_SEC) { ceilingSec = MAX_CEILING_SEC; console.error(`run-bg: --max ${maxSec} clamped to ${MAX_CEILING_SEC}s — the agent's shell tool's default timeout is about two minutes and applies to a call that declares none; ${MAX_CEILING_SEC} s returns inside it and leaves startup and the report their room (a declared longer timeout is honoured, but a step must still return before the context cache expires)`); }
   const { names, hidden } = pickNames(dir, requested, { all });
   const asked = JSON.stringify([requested, commit]); const loop = waitsInOne(dir, asked); ceilingSec = Math.max(0, Math.min(ceilingSec, LOOP_SEC - (Date.now() - loop.since) / 1000));
   const t0 = Date.now(); const first = tips(); let before = first; try { before = readFileSync(seenTips(dir), 'utf8').split('\n').filter(Boolean); } catch { /* the first wait */ } let arrived = false; let at = String(first);
