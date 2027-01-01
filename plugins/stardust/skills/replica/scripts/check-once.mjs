@@ -51,6 +51,7 @@ import { headRepairs, headsInPage, lostHeads } from './reader-heads.mjs';
 import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
+import { leavers } from './gone.mjs';
 import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
@@ -871,14 +872,16 @@ async function freeze(o) {
     writeJson(f, { ...readJson(f), notCome: l.slice(0, 60) });
   };
   const placeOf = (p, w) => { const archetype = join(GATES, `${p.slug}-${w}`); return o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug); };
+  const left = leavers({ listed: (state.pages || []).filter((p) => p && p.url && !p.duplicateOf).length, isHome: (p) => o.stage === 'prototype' || pathOf(p.url) === home, say, state: o.state, out: outDir(o) }); // pages the live site took away
   /** → 'pictures' or 'actions' when the page stopped advancing before it had them: it is taken once more, alone. `again` = that time. */
   const frozen = async ({ p, w }, again = false) => {
+    if (!again && left.waits(p.slug)) return { gone: true };
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
     const dir = placeOf(p, w);
     const had = existsSync(join(dir, 'baseline.json')); if (!had && halted(p, w)) return null; mkdirSync(dir, { recursive: true });
     const acts = ACTION_WIDTHS.includes(w); const at = () => (readJson(join(dir, 'baseline.json')) || {}).capturedAt; const was = at();
     const capture = (into, known) => take(p, w, into, {}, known);
-    const r = await capture(dir, had); if (r.code !== 0 && halted(p, w)) return null; if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
+    const r = await capture(dir, had); if (r.code !== 0 && halted(p, w)) return null; if (left.says(p, w, r)) return { gone: true }; if (had && was !== at()) forget(dir); let said = r.err; const host = r.code === 0 ? sites.foreign(p, w, dir) : null;
     if (host) { // another site's page: no reference. Its menus are nobody's either
       dropReference(dir); const m = join(GATES, 'menus'); if (acts && existsSync(m)) for (const f of readdirSync(m)) if (f.startsWith(`${w}-`) && (readJson(join(m, f)) || {}).page === p.slug) rmSync(join(m, f));
       log(o, 'other site', { slug: p.slug, width: w, host }); if (!again) say(p, w, `NOT captured yet: the live server answered with a page of ${host}. It is asked for again after the others; until then the page is not judged, do not wait for it`); return { host };
@@ -907,18 +910,18 @@ async function freeze(o) {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
   };
-  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) await review(p); };
+  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { left.back(p.slug); await review(p); } };
   const wrong = (j, { host }) => { again.push({ ...j, host, at: Date.now(), tries: [] }); sites.record.put(j.p.slug, j.w, { url: j.p.url, host, tries: [], open: true }); readyNow(j.p, true); };
   let files = null; for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
-    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
-    for (const j of slow) { const x = await frozen(j, true); if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
+    await pool(some, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(async (lacks) => { if (lacks && lacks.gone) { readyNow(j.p, true); return; } if (lacks && lacks.host) { wrong(j, lacks); return; } if (lacks) slow.push({ ...j, lacks }); if (lacks !== 'pictures') { await taken(j.p); readyNow(j.p); } }); }); // two at once: the live site is visited slowly
+    for (const j of slow) { const x = await frozen(j, true); if (x && x.gone) readyNow(j.p, true); else if (x) wrong(j, x); else if (j.lacks === 'pictures') { await taken(j.p); readyNow(j.p); } }
     if (!files && o.stage !== 'prototype' && !ended) files = takeFiles(state, pages[0]); // once there is something to check, beside the rest
   }
   if (ended) again.length = 0;
   if (again.length) console.log(`NOW: freeze: all other pages are captured, check them. ${again.length} that came from another site or said something else (${[...new Set(again.map((x) => x.p.slug))].join(', ')}) are asked for again meanwhile: ${sites.own.TRIES} times at most, ${Math.round(sites.own.BETWEEN_MS / 1000)} s apart, one at a time`);
   await sites.own.loadAgain(again, async (j) => {
-    if (!j.host) return sites.load(j); const was = bad; const x = await frozen(j, true); if (x) { j.host = x.host; return x.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;
+    if (!j.host) return sites.load(j); const was = bad; const x = await frozen(j, true); if (x) { if (x.host) j.host = x.host; return j.host; } if (!referenceOf(o, j.p.slug, j.w)) { bad = was; return undefined; } return null;
   }, { beat: () => tellChecks(), done: async (x) => {
     const { p, w, host, tries } = x;
     if (x.gone) { if (sites.done(x)) bad += 1; return; }
@@ -926,6 +929,10 @@ async function freeze(o) {
     if (x.own) console.log(`freeze ${p.slug} ${w}: the site's own page after ${tries.length + 1} more load(s)`); else { bad += 1; const why = `the live server answered with a page of ${host}, loaded again ${tries.length} times`; sites.record.put(p.slug, w, { url: p.url, host, tries, open: true }); tellChecks(`${p.slug} ${w}`, why); say(p, w, `NOT captured: ${why}`); }
     await taken(p);
   } });
+  const back = async (p, w) => { const x = await frozen({ p, w }, true); if (x && x.gone) return 'gone'; if (x) { bad += 1; wrong({ p, w }, x); } else await taken(p); return null; };
+  const went = await left.again({ take: back, left: async (p, had) => { for (const w of o.widths) if (w !== had && !referenceOf(o, p.slug, w)) await back(p, w); }, beat: () => tellChecks(), ended: () => ended });
+  for (const slug of went.open) bad += o.widths.filter((w) => !referenceOf(o, slug, w)).length; for (const slug of [...went.open, ...went.out.map((x) => x.slug)]) hold(slug, false); for (const x of went.out) for (const w of o.widths) tellChecks(`${x.slug} ${w}`);
+  const here = jobs.length - went.out.length * o.widths.length;
   await Promise.all(watches);
   // what the time did not suffice for on the live page, or what came after a control had left it: after all first records, one load at a time, as long as a load brings something.
   // Only the check of such a page waits for it, never that of the home page or of a page that has none open
@@ -938,7 +945,7 @@ async function freeze(o) {
     const x = joinRecord(dir, join(aside, 'actions')); rmSync(aside, { recursive: true, force: true }); log(o, 'used the rest', { slug: p.slug, width: w, ...x }); extra.loads += 1; extra.joined += x.joined; console.log(`freeze ${p.slug} ${w}: used once more for what there had been no time for: ${x.why ? `not joined, ${x.why}` : `${x.joined} control(s) more`}${x.left ? `, ${x.left} still open` : ''}`);
   }
   wait([]); const still = o.stage === 'prototype' ? [] : order.flatMap((p) => used.map((w) => [`${p.slug} ${w}`, missingOf(actionRecord(join(placeOf(p, w), 'actions'))?.controls || []).length])).filter(([, n]) => n);
-  tellChecks(null, null, true); console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
+  tellChecks(null, null, true); console.log(`freeze: ${here - bad} of ${here} references ready (${pages.length - went.out.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${extra.loads ? `; ${extra.loads} more load(s) for what there had been no time for: ${extra.joined} control(s) more` : ''}${still.length ? `; ${still.reduce((n, x) => n + x[1], 0)} control(s) of the live pages still not used: ${some(still.map(([k, n]) => `${k} (${n})`), 12, ', ')}` : ''}${went.out.length ? `; ${went.out.length} page(s) gone from the live site, out of the list` : ''}${forms ? `; ${forms} form(s) held back` : ''}${[[SHEETS_DIR, 'sheets'], [FONTS_DIR, 'fontFiles', 'font file']].map(([dir, key, what]) => sheetsKept(dir, pages.flatMap((p) => o.widths.map((w) => ((referenceOf(o, p.slug, w) || {}).base || {})[key])), what)).join('')}`);
   for (const l of againText(readJson(againFile(), []).filter((x) => order.some((p) => p.slug === x.slug)))) console.log(l);
   return bad ? 2 : 0;
 }

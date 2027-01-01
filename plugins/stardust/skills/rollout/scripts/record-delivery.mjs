@@ -40,7 +40,8 @@ const replica = (f) => import([`../../replica/scripts/${f}`, `../replica/${f}`].
 /** The check's table, each page marked that is not, now, what passed: whatever the last check itself said, for the change can be younger. */
 async function checkedNow() {
   const checked = readJson(CHECK); if (!checked || !checked.rows) return checked;
-  const [{ changedSince }, gateAll] = [await replica('check-once.mjs'), await replica('gate-all.mjs')];
+  const [{ changedSince }, gateAll, { goneSlugs }] = [await replica('check-once.mjs'), await replica('gate-all.mjs'), await replica('gone.mjs')];
+  const went = goneSlugs(); checked.rows = checked.rows.filter((r) => !went.has(r.slug)); // judged before the live site took them away
   const older = new Set(changedSince(checked.rows.filter((r) => r.pass), { gateAll, coverage: readJson(join(OUT, 'coverage/pages.json')) }));
   return { ...checked, rows: checked.rows.map((r) => ({ ...r, older: older.has(r.slug) })) };
 }

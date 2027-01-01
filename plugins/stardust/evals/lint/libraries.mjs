@@ -68,6 +68,7 @@ export const LIBRARIES = {
   'replica/scripts/menu-mark.mjs': 'library: whether the menu marks the entry of the page itself, on the live page and on ours, imported by check-once and close-run; no CLI',
   'replica/scripts/served-from.mjs': 'library: the delivery point a live page was answered from, kept with its picture, imported by stitch-shot and check-once; no CLI',
   'replica/scripts/search-data.mjs': 'library: the kinds of JSON-LD on the live page and on ours, imported by check-once and close-run; no CLI',
+  'replica/scripts/gone.mjs': 'library: a page the live site took away while it was brought over leaves the list, imported by check-once, close-run and record-delivery; no CLI',
   'rollout/scripts/lib.mjs': 'library: shared IO + roll-up helpers for the rollout scripts; no CLI',
   'spec/scripts/lib.mjs': 'library: shared args, config, HTML tree reader and pool for the spec stages; no CLI',
   'spec/scripts/rules.mjs': 'library: the rule format spec-knowledge evaluates for reach, impact and findings; no CLI',
