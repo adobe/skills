@@ -1,0 +1,10 @@
+{
+  "name": "@adobe/skills-stardust-browser",
+  "private": true,
+  "description": "Pinned Playwright and image comparison dependencies for stardust browser tests in CI. Kept out of the root package so browserless jobs do not install Playwright.",
+  "devDependencies": {
+    "pixelmatch": "8.0.0",
+    "playwright": "1.66.1",
+    "pngjs": "7.0.0"
+  }
+}
