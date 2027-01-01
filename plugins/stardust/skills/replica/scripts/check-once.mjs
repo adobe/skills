@@ -2417,7 +2417,8 @@ async function recheck(o) {
   const gone = notAsked(r, base, readJson(join(now, 'live-snapshot.json')));
   const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
   // a note that opened on this load only is closed on ours from now on as well
-  const closed = base.closedNotes && (readJson(join(now, 'baseline.json')) || {}).closedNotes; const more = (closed || []).filter((n) => !base.closedNotes.includes(n));
+  const later = readJson(join(now, 'baseline.json')) || {}; if (later.popups && !base.popups) base.popups = later.popups;
+  const closed = base.closedNotes && later.closedNotes; const more = (closed || []).filter((n) => !base.closedNotes.includes(n));
   if (more.length) base.closedNotes = [...base.closedNotes, ...more];
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
     const late = ACTION_WIDTHS.includes(w) && !acts; await capture(third, late ? useAll : []);

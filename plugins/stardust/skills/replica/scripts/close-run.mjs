@@ -89,13 +89,22 @@ export function feedbackLines(pages) {
   return { report: [`${on.length} live page(s) ask the feedback service ${names}. The survey boxes it lays over a page are no part of the page: they were kept away from the live pictures, texts and actions. How many pages would have shown one is not known${dead.length ? `. ${dead.length} control(s) that name feedback did nothing on the live page without it, so nobody compared what they open: ${dead.slice(0, 8).join('; ')}${dead.length > 8 ? `; and ${dead.length - 8} more` : ''}` : ''}`],
     owner: [`the surveys and feedback boxes of ${names} are not on the new site by themselves: they come back with the customer's own tag of that service`] };
 }
+/**
+ * The pop-ups of outside services that were closed on live pages (baseline.json popups): the customer's own offers, shown by a service, which nobody rebuilds. pages: [{ path, popups: [{ service, says }] }]
+ * → a line for the owner for each service and its words, with the pages. Pure.
+ */
+export function popupLines(pages) {
+  const by = new Map(); for (const p of pages) for (const x of p.popups) { const k = `${x.service}\n${x.says}`; by.set(k, new Set([...(by.get(k) || []), p.path])); }
+  for (const k of [...by.keys()]) { const [service, says] = k.split('\n'); const named = !says && [...by.keys()].find((n) => n !== k && n.startsWith(`${service}\n`) && [...by.get(k)].every((p) => by.get(n).has(p))); if (named) by.delete(k); } // its words came too late at one width
+  return [...by].map(([k, on]) => { const [service, says] = k.split('\n'); const at = [...on].sort(); return `the pop-up of ${service}${says ? ` "${says.slice(0, 80)}${says.length > 80 ? '…' : ''}"` : ''} on ${at.slice(0, 8).join(', ')}${at.length > 8 ? ` and ${at.length - 8} more` : ''} was closed before the live pictures were taken and is not rebuilt: it comes back with the customer's own tag of that service, or it has to be built as a part of the page`; });
+}
 const FEEDBACK_WORDS = /\b(feedback|survey|umfrage|enquête|encuesta|sondaggio|rückmeldung)\b/i;
 /** What the live records say of it, every width of every listed page. */
 function feedbackSeen(pages) {
   const all = existsSync(GATES) ? readdirSync(GATES) : []; const wide = all.filter((d) => /^all-\d+$/.test(d));
   return pages.map((p) => {
     const dirs = [...wide.map((d) => join(GATES, d, p.slug)), ...wide.map((d) => join(GATES, `${p.slug}-${d.slice(4)}`))]; const services = [...new Set(dirs.flatMap((d) => readJson(join(d, 'baseline.json'), {}).feedback || []))];
-    const walk = (l) => (l || []).flatMap((c) => [c, ...walk(c.inside)]); const dead = services.length ? [...new Set(dirs.flatMap((d) => walk(readJson(join(d, 'actions/record.json'), {}).controls)).filter((c) => c.did && c.did.none && FEEDBACK_WORDS.test(`${c.text || ''} ${c.says || ''}`)).map((c) => (c.text || c.says).slice(0, 60)))] : []; return { path: new URL(p.url).pathname, services, dead };
+    const walk = (l) => (l || []).flatMap((c) => [c, ...walk(c.inside)]); const dead = services.length ? [...new Set(dirs.flatMap((d) => walk(readJson(join(d, 'actions/record.json'), {}).controls)).filter((c) => c.did && c.did.none && FEEDBACK_WORDS.test(`${c.text || ''} ${c.says || ''}`)).map((c) => (c.text || c.says).slice(0, 60)))] : []; return { path: new URL(p.url).pathname, services, dead, popups: dirs.flatMap((d) => readJson(join(d, 'baseline.json'), {}).popups || []) };
   });
 }
 /** What the run's browser opened of the live site, from live-session.mjs: the site's visitor figures can hold it, and the owner may want to take it out. rows = [{ at, url }]. → a sentence or null. Pure. */
@@ -281,7 +290,7 @@ export async function closeRun(argv, tools = TOOLS) {
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   const inFonts = existsSync('fonts') ? readdirSync('fonts') : [];
   for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept), ...went.owner, ...moved.cdn.map(([from, to]) => `the old address of a page needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`), ...[fontsLine(inFonts, inFonts.filter((f) => /\.(md|txt)$|^[^.]+$/i.test(f)).map((f) => readTextOf(join('fonts', f))).join('\n'))].filter(Boolean)]) console.log(`for the owner's list — ${l}`);
-  const feedback = feedbackLines(feedbackSeen((listed || []).filter((p) => p && p.slug && p.url))); for (const l of feedback.owner) console.log(`for the owner's list — ${l}`);
+  const boxes = feedbackSeen((listed || []).filter((p) => p && p.slug && p.url)); const feedback = feedbackLines(boxes); for (const l of [...feedback.owner, ...popupLines(boxes)]) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
   for (const l of [...went.report, ...kept403.report, ...feedback.report, ...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(alike ? [alike] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);

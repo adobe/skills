@@ -2116,7 +2116,9 @@ export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { set
 // visible panel is a fixed child. Hence the popup/newsletter id+class
 // markers, and hence the close-control-visibility test below (the ROOT may
 // be 0x0 even while the interstitial is showing).
-const MODAL_ROOTS = '[role="dialog"], [aria-modal="true"], .modal, [id*="popup" i], [class*="popup" i], [id*="newsletter" i], [class*="newsletter" i]';
+// The pop-ups of outside services say neither: by the service's own classes. Only those we know for sure; a bar such a service puts at the edge is not among them.
+const SERVICE_POPUPS = { Unbounce: '.ub-emb-iframe-wrapper', HubSpot: '.leadinModal', Mailchimp: '.mc-modal' };
+const MODAL_ROOTS = ['[role="dialog"], [aria-modal="true"], .modal, [id*="popup" i], [class*="popup" i], [id*="newsletter" i], [class*="newsletter" i]', ...Object.values(SERVICE_POPUPS)].join(', ');
 const MODAL_CLOSE_CANDIDATES = [
   '[aria-label*="close" i]',
   'button[class*="close" i]',
@@ -2128,7 +2130,17 @@ const MODAL_CLOSE_CANDIDATES = [
   'button:has-text("Close")',
   'button:has-text("No thanks")',
   'button:has-text("No, thanks")',
+  '.ub-emb-close', '.leadinModal-close', '.mc-closeModal',
 ];
+/** What a frame answers, '' when it does not within `ms`: a frame whose page never comes must not hold up the capture. */
+const inTime = (p, ms) => { let t; return Promise.race([p.catch(() => ''), new Promise((ok) => { t = setTimeout(ok, ms, ''); })]).finally(() => clearTimeout(t)); };
+/** The outside service a pop-up with this close control is from, and its words where they stand in a frame, which the page itself cannot read. null = the site's own. */
+async function servicePopup(btn) {
+  const service = await btn.evaluate((e, all) => (all.find(([, css]) => e.closest(css)) || [null])[0], Object.entries(SERVICE_POPUPS)).catch(() => null); if (!service) return null; let says = '';
+  const box = (await btn.evaluateHandle((e, css) => e.closest(css), SERVICE_POPUPS[service]).catch(() => null))?.asElement(); const frames = box ? await box.$$('iframe').catch(() => []) : [];
+  for (const f of frames) { const frame = await f.contentFrame().catch(() => null); if (frame) says += ` ${await inTime(frame.evaluate(() => (document.body ? document.body.innerText : '')), 2000)}`; }
+  return { service, says: says.replace(/\s+/g, ' ').trim().slice(0, 600) };
+}
 
 /** Runs IN THE PAGE: how many close controls show in what may be a pop-up. Cheap: the full look is worth it only when this number moves. */
 function closersInPage([roots, css, words]) {
@@ -2191,10 +2203,10 @@ export function noteCloser(said) {
  * `notes`: on a page of ours, the words of the notes that were closed on the live page. Then only those are closed, by
  * their words, whatever class ours gives them; a note the live page did not have stays. null = by class, as on a live page.
  * Returns { extra: [...], consent: <sel|null>, marketing: [...], notes: [the words of each note that was closed], stuck: [those that show and whose control closed nothing],
- * looks: [when it looked], seen: [{ what: 'extra' | 'consent' | 'note', at: when it was found }] } (times in ms).
+ * popups: [{ service, says }, those of an outside service], looks: [when it looked], seen: [{ what: 'extra' | 'consent' | 'note', at: when it was found }] } (times in ms).
  */
 export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, settleMs = 1500, saveState = true, notes = null } = {}) {
-  await beingDrawn(page); const dismissed = { extra: [], consent: null, marketing: [], notes: [], stuck: [], looks: [Date.now()], seen: [] };
+  await beingDrawn(page); const dismissed = { extra: [], consent: null, marketing: [], notes: [], popups: [], stuck: [], looks: [Date.now()], seen: [] };
   if (notes === null && typeof page.url === 'function') await refuseBlockPage(page, page.url()); // nothing of a CAPTCHA is pressed
 
   for (const sel of extra) {
@@ -2224,12 +2236,13 @@ export async function dismissOverlays(page, { extra = [], lateWindowMs = 6000, s
         try {
           const btn = root.locator(sel).first();
           if (!(await btn.count()) || !(await btn.isVisible())) continue;
-          const at = Date.now(); await btn.evaluate(notesBefore).catch(() => {});
+          const at = Date.now(); await btn.evaluate(notesBefore).catch(() => {}); const from = await servicePopup(btn);
           await btn.click({ timeout: 3000 });
           await page.waitForTimeout(800);
           // verify the interstitial actually went away before crediting the click
           if (!(await btn.isVisible().catch(() => false))) {
-            dismissed.marketing.push(sel); const said = await page.evaluate(noteAfter).catch(() => ''); if (said) dismissed.notes.push(said);
+            dismissed.marketing.push(sel); const said = await page.evaluate(noteAfter).catch(() => '') || (from ? from.says : ''); if (said) dismissed.notes.push(said);
+            if (from) dismissed.popups.push({ service: from.service, says: said });
             dismissed.seen.push({ what: 'note', at }); acted += 1;
           }
           break;
