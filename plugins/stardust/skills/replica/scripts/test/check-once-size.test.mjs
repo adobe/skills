@@ -6,8 +6,8 @@
  * Real Chrome, local servers.   node check-once-size.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { siteFixture } from './lib/check-fixture.mjs';
 
@@ -36,7 +36,12 @@ await t.check('a list of 200: written down once by the crawl of the first part, 
 });
 await t.check('the next freeze: the page it takes and those that were there have their copies, the home page keeps its pictures beside them, and the counts are of 200', async () => {
   const r = await t.freeze(); assert.equal(r.code, 0, r.out); for (const p of ['home', 'one', 'two']) assert.ok(packed(p), `${p}: ${shots(p, 360)}\n${r.out}`); assert.deepEqual([loose('home'), loose('one'), loose('two')], [2, 0, 0]);
-  assert.deepEqual(JSON.parse(t.get('stardust/rollout/progress.json')).counts.captured, { pages: 3, pictures: 6, of: 200 });
+  assert.deepEqual(JSON.parse(t.get('stardust/rollout/progress.json')).counts.captured, { pages: 3, pictures: 6, of: 200 }); assert.doesNotMatch(r.out, /on this machine alone/, 'no repository here');
+});
+await t.check('in a repository where a record is old and not committed: freeze says so in one line, and the check not again at once', async () => {
+  const git = (...a) => spawnSync('git', a, { cwd: t.cwd }).status; assert.equal(git('init', '-q'), 0); const old = Date.now() / 1000 - 3600; utimesSync(join(t.cwd, 'stardust/replica/gates/all-360/one/baseline.json'), old, old);
+  let r = await t.freeze(); assert.equal(r.code, 0, r.out); assert.equal((r.out.match(/^NOW: the live records of 3 page\(s\) are on this machine alone \(3 not committed; the oldest for 6\d min\)/gm) || []).length, 1, r.out); r = await t.run(); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /on this machine alone/);
+  for (const p of ['home', 'one', 'two']) t.put(`content/${p}.html`, `<main><div>${p}, again</div></main>`); utimesSync(join(t.cwd, 'stardust/.work/replica/records-told'), old, old); r = await t.run(); assert.equal(r.code, 0, r.out); assert.equal((r.out.match(/on this machine alone/g) || []).length, 1, r.out);
 });
 await t.check('a check on it: passes with the pictures from their copies, and counts of 200', async () => { const r = await t.run(); assert.equal(r.code, 0, r.out); assert.deepEqual(JSON.parse(t.get('stardust/rollout/progress.json')).counts.judged, { pages: 3, passed: 3, of: 200 }); assert.deepEqual([loose('one'), loose('two')], [0, 0]); });
 await t.check('a freeze that began small: the list becomes known while it runs, by --pages-file, and the page that was ready before has its copies before the freeze ends', async () => {

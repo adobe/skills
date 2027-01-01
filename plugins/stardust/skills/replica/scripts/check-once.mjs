@@ -52,6 +52,7 @@ import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
 import { leavers } from './gone.mjs';
+import { remind } from './records-safe.mjs';
 import { captures, verdicts } from './true-counts.mjs';
 import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
@@ -947,7 +948,7 @@ async function freeze(o) {
     else { bad += 1; const why = last(r.out) || last(r.err); tellChecks(`${p.slug} ${w}`, why || `exit ${r.code}`); say(p, w, `exit ${r.code} ${why}`); }
     return null;
   };
-  const watches = []; const settled = async (p) => { if (liveEnded(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false)).then(() => keepEarlier(o, order))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
+  const watches = []; const settled = async (p) => { if (liveEnded(p.url)) { hold(p.slug, false); return; } try { await errorAgain(o, p, take); await sameState(o, p, take, stays); } finally { watches.push(watchLive(o, p).then(() => keepSmall(o, p.slug)).finally(() => hold(p.slug, false)).then(() => keepEarlier(o, order)).then(() => tellUnsafe(o))); } }; // beside the captures of the other pages: only this one is not judged meanwhile
   const review = async (p) => {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
@@ -2024,7 +2025,7 @@ async function checkNow(o) {
     if (over()) { pages.push(pageRow({ ...file(), pending: String(wait[0]), why: 'not judged here: a newer check of it has begun, that one says how it is' })); console.log(`[${pages.length}/${chosen.size}] ${slug}: a newer check of it has begun, that one says how it is`); log(o, 'looks ended', { slug }); return; }
     await shoot(moved); await judge(slug, { prev, got, again: true });
   };
-  await closeOld(o, chosen); await Promise.all(order.map((slug) => judgeAll(slug).then(() => keepSmall(o, slug, !!pageRow(readJson(pageFile(slug)) || {}).pass)).finally(() => { seenOnce.get(slug).done(); for (const w of o.widths) ended(slug, w); })));
+  await closeOld(o, chosen); await Promise.all(order.map((slug) => judgeAll(slug).then(() => keepSmall(o, slug, !!pageRow(readJson(pageFile(slug)) || {}).pass)).then(() => tellUnsafe(o)).finally(() => { seenOnce.get(slug).done(); for (const w of o.widths) ended(slug, w); })));
   if (looked.length) console.log(`looked again at the live page where a page still failed: ${looked.length} page × width, it had changed on ${looked.filter(Boolean).length}`);
   log(o, 'pictures');
 
@@ -2295,6 +2296,8 @@ async function keepSmall(o, slug, drop = true) {
   const stays = !drop || pathOf(((readJson(o.state) || {}).pages || []).find((p) => p && p.slug === slug)?.url || '') === homeOf(readJson(o.state)) || what.some((d) => basename(dirname(d)) === 'gates');
   const r = await (packing = packing.then(() => run('node', ['--expose-gc', PICTURES, 'keep', ...(stays ? [] : ['--drop']), ...what]))); if (r.code && !keptNot) { keptNot = true; console.log(`NOW: ${last(r.err) || `live-pictures: exit ${r.code}`}. They are not in the repository: on another machine these pages would be loaded again`); }
 }
+/** On a large site, whose live pictures lie in the repository: a line when many of them, or old ones, are on this machine alone (records-safe.mjs). */
+const tellUnsafe = async (o) => { if (isLarge(o)) await remind(); };
 /** Once: the pages that were here before this freeze, or before the site was known to be large, get their small copies now, not at the end of a day: till then they are on this machine alone. */
 let earlier = false; async function keepEarlier(o, order) {
   if (earlier || !isLarge(o)) return; earlier = true; for (const p of order) { const { running, held } = freezeSays(); if (!(running && held[p.slug])) await keepSmall(o, p.slug); } // eslint-disable-line no-await-in-loop
