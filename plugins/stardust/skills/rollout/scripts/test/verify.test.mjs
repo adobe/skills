@@ -105,7 +105,7 @@ test('every script uses the URL of the delivered document (#1091)', async (t) =>
       requested = [];
       const { stdout } = await run(script, flag, base);
       assert.deepEqual(requested.sort(), urls);
-      assert.doesNotMatch(stdout, /404|not_live/);
+      assert.doesNotMatch(stdout, /\b404\b|not_live/); // a status of its own, not a part of the server's port
     });
   }
   await t.test('assemble.mjs', async () => {

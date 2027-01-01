@@ -79,6 +79,7 @@ In `stardust/migration.json`:
 ```
 stardust/
 ├── state.json                        # state machine (state-machine.md)
+├── site-size.json                    # pages of a site of more than 150, from the list the crawl was given
 ├── status.jsonl                      # append-only phase-transition log — every skill appends start/end/blocked lines (run-status.md)
 ├── direction.md                      # resolved intent + reasoning trace
 ├── direction.json                    # direction decisions: divergence, iaPriorities, motion.register, capOverrides (direct; § Beside the design files)
@@ -409,7 +410,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 
 | Path | Tracked | Owner | Notes |
 |---|---|---|---|
-| `state.json`, `status.jsonl`, `journal.md`, `learnings.md`, `direction.md`, `direction.json`, `candidates/**`, `migration.json` | yes | master / all | delivery state and decisions; a clone is dead without `state.json` |
+| `state.json`, `site-size.json`, `status.jsonl`, `journal.md`, `learnings.md`, `direction.md`, `direction.json`, `candidates/**`, `migration.json` | yes | master / all | delivery state and decisions; a clone is dead without `state.json` |
 | `README.md`, `site-index.json` | yes | rollout / deploy | the site guide and the delivered block index |
 | `dynamic-features.md`, `dynamic-features-plan.md`, `dynamics/parity.json`, `trees.json` | yes | dynamics | dispositions and parity checks |
 | `dynamics/` other (`*.generated-plan.*`, `sheets/_sync.json`) | yes | dynamics | small text; drafts superseded by the curated file |
