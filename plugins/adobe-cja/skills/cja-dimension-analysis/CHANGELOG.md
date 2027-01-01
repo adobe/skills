@@ -1,3 +1,10 @@
+## [1.0.5](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.4...cja-dimension-analysis-v1.0.5) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.4 ([#1132](https://github.com/adobe/skills/issues/1132)) ([5541972](https://github.com/adobe/skills/commit/5541972a3abb3d4397f7a43a48a6ca669264e666))
+
 ## [1.0.4](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.3...cja-dimension-analysis-v1.0.4) (2026-12-16)
 
 
