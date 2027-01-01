@@ -52,6 +52,7 @@ import { checkStarts, handNow, wasSaid } from './by-hand.mjs';
 import { FILE as FAILING, trimRows } from './failing-rows.mjs';
 import { brokenFeatures, featureRepairs, featuresBeside } from './features-beside.mjs';
 import { leavers } from './gone.mjs';
+import { captures, verdicts } from './true-counts.mjs';
 import { frameLine, readSide, savedPage, STOOD_STILL } from './page-file.mjs';
 import { drawingsInPage, fieldProblems, fieldsInPage, photoProblems } from './drawings.mjs';
 import { anchorsInPage, asksStill, linksOf, targetsApart, wordlessLine } from './link-names.mjs';
@@ -910,7 +911,8 @@ async function freeze(o) {
     const l = sites.unlike(p); if (!l.length) { await settled(p); return; } asking.set(p.slug, l.length); again.push(...l); readyNow(p, true);
     for (const x of l.filter((y) => y.w)) say(p, x.w, `NOT captured yet: the live page says ${sites.words(x)}. It is asked for again after the others; until then the page is not judged, do not wait for it`);
   };
-  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { left.back(p.slug); await review(p); } };
+  const counted = o.stage === 'prototype' ? () => {} : captures((state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf), o.widths, (slug, w) => !!referenceOf(o, slug, w));
+  const taken = async (p) => { missing.set(p.slug, missing.get(p.slug) - 1); if (!missing.get(p.slug)) { left.back(p.slug); await review(p); counted(p.slug); } };
   const wrong = (j, { host }) => { again.push({ ...j, host, at: Date.now(), tries: [] }); sites.record.put(j.p.slug, j.w, { url: j.p.url, host, tries: [], open: true }); readyNow(j.p, true); };
   let files = null; for (const some of [jobs.filter((j) => firsts.has(j.p.slug)), jobs.filter((j) => !firsts.has(j.p.slug))]) { // what got stuck is taken again before the other pages of a type, not after them all
     const slow = [];
@@ -1766,19 +1768,20 @@ async function checkNow(o) {
   if (second && (opens.length || first.wait.length)) console.log(`no page of these types was judged yet${opens.length ? `, taken along before the second rounds: ${some(opens)}` : ''}${first.wait.length ? `${opens.length ? '; not' : ', and none can be'} judged now: ${some(first.wait.map((x) => `${x.type || 'without a type'} (${x.why})`))}` : ''}`);
   // from here until it is judged, a page passes nowhere
   for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), ...me(), before: undefined, why: undefined });
-  const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
+  const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0; let judgedSome = false;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
   let unfinished = `NOT FINISHED: this check still runs (process ${process.pid})`;
   const features = { broken: [], repairs: [], origin: new URL(buildOf([...chosen.values()][0])).origin }; const readFeatures = async () => { if (o.stage === 'prototype') return; features.broken = await brokenFeatures(features.origin); features.repairs = await featureRepairs(); }; await readFeatures();
   const older = new Set(); // pages that passed and that a check of all pages would judge again
   const fromWhere = (rows) => (o.stage === 'prototype' ? '' : placesLine(rows.flatMap((r) => o.widths.map((w) => (referenceOf(o, r.slug, w)?.base || {}).servedFrom)), pointsHere()));
   const summarize = () => {
-    const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
+    const all = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter(Boolean); if (o.stage !== 'prototype' && judgedSome) verdicts(all.map((p) => ({ slug: p.slug, pending: !!p.pending, pass: pageRow(p).pass })), new Set(((readJson(o.state) || {}).pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf).map((p) => p.slug)));
+    const rows = all.filter((p) => (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map((p) => ({ ...pageRow(p), ...(older.has(p.slug) ? { older: true } : {}) })).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now(); const busy = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).some((f) => judgedNow(readJson(join(out, 'pages', f))));
     const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && existsSync(againFile()) ? { again: readJson(againFile(), []) } : {}), ...(unfinished || busy ? { state: unfinished || 'NOT FINISHED: another check still runs' } : {}), ...(fromWhere(rows) ? { fromWhere: fromWhere(rows) } : {}), ...(features.broken.length ? { features: features.broken } : {}), ...(features.repairs.length ? { featureRepairs: features.repairs } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed(), finalLeft: closed().filter((slug) => !(readJson(pageFile(slug)) || {}).final) } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary)); trimRows(GATES);
   };
-  summarize(); const pages = [];
+  summarize(); const pages = []; judgedSome = true;
   stopped = () => { unfinished = 'NOT FINISHED: this check was stopped'; summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
 
   // 2. the code: judged is only what is here (HELP). Asked when a page has to be loaded at all
