@@ -1,5 +1,5 @@
 /**
- * lib/large.mjs — from how many pages on a site is a large one, and how long a job of one may take. Up to LARGE pages nothing differs: those limits
+ * skills/stardust/scripts/lib/large.mjs — owns from how many pages on a site is a large one, and how long a job of one may take. Up to LARGE pages nothing differs: those limits
  * are proven. Above it a job gets the time its size needs, a day at most (run-bg.mjs takes no more).
  */
 export const LARGE = Number(process.env.STARDUST_LARGE) || 150; // the variable is for tests
