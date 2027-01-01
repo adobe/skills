@@ -8,7 +8,7 @@ import { wouldChange } from './actions-in-page.mjs';
 import { sayApart, wordsApart } from './opened-words.mjs';
 
 // what a control is called, in the languages of most sites
-export const RULES = 28; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 29; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng|(cancel|abbrechen|annuler|cancelar|annulla|annuleren)$)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -218,10 +218,19 @@ const startAt = (live, y) => (live.start || []).filter((m) => y >= m.y - 120 && 
 /** A record that ends where a control left the page (useActions), in words. Pure. */
 export const sayLeft = (r) => `"${r.left.after}" left this page for ${r.left.to}, by a script that no lock stops: nothing was used after it, and ${r.left.lost ? `${r.left.lost} controls are` : 'what it had opened is'} not recorded`;
 /**
+ * A page's own address that stands there to be read or copied (a share field) names the host it was opened on: ours the preview. Compared as what it means, like the address of a link: the same page of the site, with the same
+ * query and fragment, is equal on both; another page is not. `spell(address)` → the page, without a host where it is the site's own. → the record with "own address /the/page" in the place of such a text. Pure.
+ */
+export function withOwnAddress(record, spell) {
+  if (!record?.controls) return record; const said = (r) => { if (!/^https?:\/\/\S+$/i.test(r.t || '')) return r; const to = spell(r.t); if (to !== '' && to[0] !== '/') return r; const { search, hash } = new URL(r.t); return { ...r, t: `own address ${to} ${search} ${hash}`.trim() }; };
+  const all = (list) => list.map((c) => ({ ...c, ...(c.did ? { did: { ...c.did, appeared: c.did.appeared?.map(said), gone: c.did.gone?.map(said) } } : {}), ...(c.inside ? { inside: all(c.inside) } : {}) })); return { ...record, controls: all(record.controls) };
+}
+/**
  * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
  * openedArea, or null: the pictures are not compared. header = the record of the page our header was used on, where that is another one. seen = the texts of the live page's frozen picture (onlyOurs). → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
  */
 export function compareActions(live, build, { place, eyes = null, header = null, width = Infinity, seen = [] }) {
+  [live, build, header] = [withOwnAddress(live, (h) => place(h, 'live')), withOwnAddress(build, (h) => place(h, 'build')), withOwnAddress(header, (h) => place(h, 'build'))]; // eslint-disable-line no-param-reassign
   const problems = []; const notes = []; let compared = 0; if (live.notCome?.length) notes.push({ control: ['the page'], what: 'not compared', detail: sayNotCome(live.notCome) });
   for (const [r, side] of [[live, 'live'], [build, 'our']]) if (r.left) { const c = r.controls.find((x) => nameOf(x) === r.left.after.split(' › ')[0]); problems.push({ control: [r.left.after], what: `left the ${side} page`, detail: sayLeft(r), time: true, left: true, ...(c?.at === 'header' ? { header: true } : {}) }); }
   const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
@@ -235,12 +244,14 @@ export function compareActions(live, build, { place, eyes = null, header = null,
   const sliderOf = (l) => sliders.find((s) => s.of.includes(l) && s.of.some((x) => x.did && !x.did.none));
 
   /** What an action shows, on both sides. */
-  const opened = (l, b, say) => { // the last argument of say = what a second look at the live page is held against (bothSay)
+  const opened = (l, b, say, way) => { // the last argument of say = what a second look at the live page is held against (bothSay)
     const e = b.did; const d = { ...l.did, appeared: asPicture(l.did.appeared, e.appeared, now(b) - now(l)), gone: asPicture(l.did.gone, e.gone) };
     // a word that was there before as well says nothing
     const less = (p, q, r, s) => { const n = new Set(lost(r, s)); return lost(p, q).filter((w) => n.has(w)); };
     const missing = less(bag(d.appeared), bag(e.appeared), net(d.appeared, d.gone), net(e.appeared, e.gone)); const more = less(bag(e.appeared), bag(d.appeared), net(e.appeared, e.gone), net(d.appeared, d.gone));
     if (missing.length) say('words missing', some(missing, 14), { of: missing, instead: more.length }); if (more.length) say('words too many', some(more, 14), { of: more, instead: missing.length });
+    const called = (rows) => rows.filter((r) => r.k === 'field' && r.name).map((r) => words(r.name).join(' ')); const mine = called(e.appeared); const unnamed = called(d.appeared).filter((n) => !mine.includes(n)); // a filled field is read by what stands in it: who cannot see it still hears its name
+    if (unnamed.length) notes.push({ control: way, what: 'a field is not called as on the live page', detail: `${some(unnamed, 4)}${mine.length ? `; ours: ${some(mine, 4)}` : ''}: its aria-label, or a label of its own` });
     const here = addresses(e.appeared, B); const there = addresses(d.appeared, L); const gone = [...there].filter((x) => !here.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5), { of: gone, instead: [...here].filter((x) => !there.has(x)).length });
     const past = pastScreen(l.did.appeared, e.appeared, width); if (past.length) say('ends past the screen', some(past.map(([x, y]) => `"${y.t.slice(0, 40)}" by ${y.x + y.w - width} px, on the live page it fits: ${sizes([x, y])}`), 3, '; '), { of: past.map(([x]) => x.t) });
     // a sign without a word, the cross of a card: new here, while on the other side the card before this one had it already and it stayed. That is the order of the presses and no place. A side that never shows it lacks it
@@ -299,7 +310,7 @@ export function compareActions(live, build, { place, eyes = null, header = null,
     if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
     if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes && stands) { /* the address already named the chapter: the same link was used before */ } else if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
     const hides = CLOSE.test(nameOf(l)); const pct = eyes && d.appeared.length ? openedArea(l, b, eyes) : null;
-    if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say);
+    if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say, way);
     else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
       if (!e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
       // one level up: how much was open below depends on what was used before. What counts is the level it stands on, as it was when it opened (`over`)

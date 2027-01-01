@@ -231,9 +231,9 @@ export function installActions() {
   };
   // ---- what can be seen: words, pictures, fields, players, and layers with a colour of their own
   const row = (e) => {
-    const tag = e.tagName.toLowerCase(); const t = own(e); let k = null; let words = t; let b;
-    if (/^(input|select|textarea)$/.test(tag)) { if (e.type === 'hidden') return null; k = 'field'; // the value a box sends, and the name of a field, no visitor sees
-      words = clean(e.placeholder || e.getAttribute('aria-label') || (tag === 'select' ? e.selectedOptions[0]?.text : /^(checkbox|radio|range|color|file|image|password)$/.test(e.type) ? '' : e.value)); }
+    const tag = e.tagName.toLowerCase(); const t = own(e); let k = null; let words = t; let name = ''; let b;
+    if (/^(input|select|textarea)$/.test(tag)) { if (e.type === 'hidden') return null; k = 'field'; const typed = tag === 'textarea' || (tag === 'input' && !/^(checkbox|radio|range|color|file|image|password|submit|button|reset)$/.test(e.type)) ? e.value : ''; // the value a box sends, and the name of a field, no visitor sees: where something stands in it, that is read, and its hint is gone
+      if (typed) name = clean(e.getAttribute('aria-label') || e.labels?.[0]?.textContent).slice(0, 80); words = clean(typed || e.placeholder || e.getAttribute('aria-label') || (tag === 'select' ? e.selectedOptions[0]?.text : /^(checkbox|radio|range|color|file|image|password)$/.test(e.type) ? '' : e.value)); }
     else if (t) k = 'text';
     else if (/^(img|svg|video|iframe|canvas)$/.test(tag)) { k = tag === 'svg' ? 'img' : tag; words = clean(e.alt || ''); }
     else if (/^(fixed|absolute)$/.test(styleOf(e).position) && !/, 0\)$|transparent/.test(styleOf(e).back) && e.offsetWidth * e.offsetHeight > 6000) k = 'layer';
@@ -241,7 +241,7 @@ export function installActions() {
     if (!shown(e)) return null;
     if (k === 'text') { const range = document.createRange(); range.selectNodeContents(e); b = range.getBoundingClientRect(); if (b.width < 2) b = e.getBoundingClientRect(); } else b = e.getBoundingClientRect();
     const a = link(e); const of = k === 'text' ? drawn(e) : null; // a picture's alternative text can hold all the words of a drawing
-    return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
+    return { id: id(e), k, t: words.slice(0, k === 'img' ? 4000 : 400), ...(of ? { drawn: of } : {}), ...(name ? { name } : {}), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
   };
   S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) { m[r.id] = r; if (pinOf(e)) S.held.add(e); if (grounds.length && !stageOf(e)) again(e, r); } }
     if (stages.size) for (const r of Object.values(m)) if (stageOf(S.els[r.id])) r.s = 1; return m; };
