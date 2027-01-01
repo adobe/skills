@@ -80,6 +80,24 @@ export function fontsLine(names, text = '') {
   const left = names.filter((f) => /\.(woff2?|[ot]tf)$/i.test(f) && !said.includes(family(f))); if (!left.length) return '';
   return `no text in fonts/ says which licence ${left.slice(0, 20).join(', ')}${left.length > 20 ? ` and ${left.length - 20} more` : ''} ${left.length > 1 ? 'have' : 'has'}: a bought font needs its warning, a free one its licence text (deploy/reference/step-4-fonts.md, principle 2)`;
 }
+/**
+ * The feedback services that live pages asked for and whose boxes were kept away (live-session feedbackBox). pages: [{ path, services, dead: [what controls that do nothing there are called] }] → { report, owner }.
+ * A button of the site that only opens such a box did nothing in the record: it is named, and nothing is asked of ours. Pure.
+ */
+export function feedbackLines(pages) {
+  const on = pages.filter((p) => p.services.length); if (!on.length) return { report: [], owner: [] }; const names = [...new Set(on.flatMap((p) => p.services))].sort().join(', '); const dead = on.flatMap((p) => p.dead.map((t) => `"${t}" on ${p.path}`));
+  return { report: [`${on.length} live page(s) ask the feedback service ${names}. The survey boxes it lays over a page are no part of the page: they were kept away from the live pictures, texts and actions. How many pages would have shown one is not known${dead.length ? `. ${dead.length} control(s) that name feedback did nothing on the live page without it, so nobody compared what they open: ${dead.slice(0, 8).join('; ')}${dead.length > 8 ? `; and ${dead.length - 8} more` : ''}` : ''}`],
+    owner: [`the surveys and feedback boxes of ${names} are not on the new site by themselves: they come back with the customer's own tag of that service`] };
+}
+const FEEDBACK_WORDS = /\b(feedback|survey|umfrage|enquête|encuesta|sondaggio|rückmeldung)\b/i;
+/** What the live records say of it, every width of every listed page. */
+function feedbackSeen(pages) {
+  const all = existsSync(GATES) ? readdirSync(GATES) : []; const wide = all.filter((d) => /^all-\d+$/.test(d));
+  return pages.map((p) => {
+    const dirs = [...wide.map((d) => join(GATES, d, p.slug)), ...wide.map((d) => join(GATES, `${p.slug}-${d.slice(4)}`))]; const services = [...new Set(dirs.flatMap((d) => readJson(join(d, 'baseline.json'), {}).feedback || []))];
+    const walk = (l) => (l || []).flatMap((c) => [c, ...walk(c.inside)]); const dead = services.length ? [...new Set(dirs.flatMap((d) => walk(readJson(join(d, 'actions/record.json'), {}).controls)).filter((c) => c.did && c.did.none && FEEDBACK_WORDS.test(`${c.text || ''} ${c.says || ''}`)).map((c) => (c.text || c.says).slice(0, 60)))] : []; return { path: new URL(p.url).pathname, services, dead };
+  });
+}
 /** What the run's browser opened of the live site, from live-session.mjs: the site's visitor figures can hold it, and the owner may want to take it out. rows = [{ at, url }]. → a sentence or null. Pure. */
 export function visitsLine(rows, source) {
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }; const own = rows.filter((r) => r && r.at && host(r.url) === host(source)).sort((a, b) => (a.at < b.at ? -1 : 1)); if (!own.length) return null;
@@ -263,9 +281,10 @@ export async function closeRun(argv, tools = TOOLS) {
   if (old.length) { writeFileSync(MOVE, oldAddressFile(old, arg('source'))); console.log(`for the owner's list — ${beforeMove}`); } else rmSync(MOVE, { force: true });
   const inFonts = existsSync('fonts') ? readdirSync('fonts') : [];
   for (const l of [...staysLines(kept), ...copyLines(kept), ...cdnLines(kept), ...went.owner, ...moved.cdn.map(([from, to]) => `the old address of a page needs a rule at the CDN, the redirects sheet can't match it: ${from} → ${to}`), ...[fontsLine(inFonts, inFonts.filter((f) => /\.(md|txt)$|^[^.]+$/i.test(f)).map((f) => readTextOf(join('fonts', f))).join('\n'))].filter(Boolean)]) console.log(`for the owner's list — ${l}`);
+  const feedback = feedbackLines(feedbackSeen((listed || []).filter((p) => p && p.slug && p.url))); for (const l of feedback.owner) console.log(`for the owner's list — ${l}`);
   const visits = visitsLine(readTextOf('stardust/replica/live-loads.jsonl').split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }), arg('source'));
   const finals = checked.rows.filter((r) => r.pass && r.final).map((r) => r.path); // changed after all their other checks
-  for (const l of [...went.report, ...kept403.report, ...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(alike ? [alike] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
+  for (const l of [...went.report, ...kept403.report, ...feedback.report, ...sister.named, ...(finals.length ? [`passed at its final check: ${finals.join(', ')}`] : []), ...report.results.filter((r) => r.type === 'old-copy').map((r) => r.detail), ...(untimed ? [untimed] : []), ...(alike ? [alike] : []), ...(absent ? [absent] : []), ...looked.nothing.map((x) => x.text), ...(visits ? [visits] : [])]) console.log(`for the report — ${l}`);
   const tagged = report.results.filter((r) => r.type === 'tags'); if (tagged.length) { const { ownerTags } = await import(new URL(`file://${other('dynamics', 'tags-check.mjs')}`).href); for (const l of tagged.flatMap((r) => ownerTags(r, r.host))) console.log(`for the owner's list — ${l}`); }
   let unnamed = []; try { const s = (await import(new URL(`file://${other('dynamics', 'services.mjs')}`).href)).writeServices({ carried: report.results.flatMap((r) => r.carries || []) }); unnamed = s.missing; for (const l of s.silent || []) console.log(`for the report — ${l}`); } catch (e) { console.error(`close-run: the services could not be read: ${e.message}`); }
   for (const l of unnamed) console.log(`not in the feature list — ${l}`);

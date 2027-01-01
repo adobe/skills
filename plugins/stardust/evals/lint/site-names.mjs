@@ -52,6 +52,9 @@ const ALLOW = [
   'adobedtm.com', 'cookielaw.org', 'cookiebot.com', 'googletagmanager.com', 'tiqcdn.com', 'ensighten.com',
   // consent and monitoring vendors live-tags.mjs tells apart (vendors.json rows, used in its tests)
   'cookiehub.eu', 'civiccomputing.com', 'pingdom.net',
+  // feedback and survey services live-session's feedbackBox knows by their address, and the services its test tells apart from them
+  'hotjar.com', 'hotjar.io', 'qualtrics.com', 'kampyle.com', 'medallia.eu', 'usabilla.com', 'survicate.com', 'foresee.com', 'mopinion.com', 'qualaroo.com',
+  'intercom.io', 'hsforms.net', 'surveymonkey.com', 'trustpilot.com', 'googleoptimize.com', 'ubembed.com',
   // Adobe Web SDK hosts: the vendors.json loader pattern and the aem-martech plugin's default edge
   'adoberesources.net', 'adobedc.net',
   // the Internet Archive API spec-inventory and spec-fetch read captures from (--archive)

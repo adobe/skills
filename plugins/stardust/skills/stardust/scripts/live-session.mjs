@@ -1107,6 +1107,7 @@ export async function newLiveContext(browser, {
       route.continue();
     }
   });
+  await withoutFeedback(ctx);
   if (stealthEnabled()) {
     await ctx.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
@@ -1144,6 +1145,25 @@ export function measures(address) {
   let u; try { u = new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}/`); } catch { return false; }
   return MEASURING_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) || MEASURING_PATHS.test(u.host + u.pathname + u.search);
 }
+/**
+ * Services that lay a survey or a feedback box of their own over the page, when they like and not for every visitor. It is no part of the page: it stands over
+ * it in one picture and not in the next, and a page of ours could only draw it. So their script gets an empty answer, on the live page too (newLiveContext):
+ * the box never comes, into no picture, no text and no action. The page still ASKS, so its tag is found. Hosts that serve such scripts alone. A form of the site stays, and so does a survey it has
+ * put into its text, as a frame ('document') or by a service that is used for that (surveymonkey, typeform: not in this list).
+ */
+const FEEDBACK_HOSTS = `hotjar.com hotjar.io siteintercept.qualtrics.com kampyle.com digital-cloud.medallia.com digital-cloud.medallia.eu w.usabilla.com survey.survicate.com gateway.foresee.com deploy.mopinion.com cl.qualaroo.com`.split(/\s+/);
+/** The service whose box this request would bring, or null. `type` = Playwright's resourceType: a frame is the page's own doing. Pure. */
+export function feedbackBox(address, type = 'script') {
+  let u; try { u = new URL(address); } catch { return null; } return type === 'document' || !/^https?:$/.test(u.protocol) ? null : FEEDBACK_HOSTS.find((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) || null;
+}
+const feedbackAsked = new WeakMap(); // live context → Map(service → how often)
+/** For a context of the live page: its feedback services get an answer with nothing in it. */
+export async function withoutFeedback(context) {
+  if (feedbackAsked.has(context)) return; const asked = new Map(); feedbackAsked.set(context, asked);
+  await context.route((u) => !!feedbackBox(u.href), (route) => { const q = route.request(); const service = feedbackBox(q.url(), q.resourceType()); if (!service) return route.fallback(); asked.set(service, (asked.get(service) || 0) + 1); return route.fulfill(nothingAt(q)).catch(() => {}); });
+}
+/** The feedback services a live page of this context asked for, whose boxes were kept away: { service: times }. */
+export const feedbackOf = (context) => Object.fromEntries([...(feedbackAsked.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
 /** An answer with nothing in it: the page goes on as if the service had come and had nothing to do. No failed request, no broken script, no error. */
 function nothingAt(request) {
   const type = request.resourceType(); const origin = request.headers().origin;
@@ -1159,7 +1179,7 @@ const kept = new WeakMap(); // context → Map(host → how often)
  */
 export async function keepIn(context, url) {
   if (!context || typeof context.route !== 'function' || kept.has(context)) return; const asked = new Map(); kept.set(context, asked); const own = new URL(url).origin;
-  await context.route((u) => u.origin !== own && measures(u.href), (route) => { const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
+  await context.route((u) => u.origin !== own && (measures(u.href) || !!feedbackBox(u.href)), (route) => { if (!measures(route.request().url()) && !feedbackBox(route.request().url(), route.request().resourceType())) return route.fallback(); const { host } = new URL(route.request().url()); asked.set(host, (asked.get(host) || 0) + 1); return route.fulfill(nothingAt(route.request())).catch(() => {}); });
 }
 /** The measuring services the pages of this context asked for, none of which got the request: { host: times }. */
 export const keptIn = (context) => Object.fromEntries([...(kept.get(context) || [])].sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -1206,7 +1226,7 @@ export async function attachOriginAuth(context, origin, headerValue) {
   await context.route('**/*', (route) => {
     const u = route.request().url();
     if (u === o || u.startsWith(`${o}/`)) route.continue({ headers: { ...route.request().headers(), authorization: headerValue } });
-    else route.continue();
+    else route.fallback(); // to the context's other routes (newLiveContext, keepIn)
   });
 }
 

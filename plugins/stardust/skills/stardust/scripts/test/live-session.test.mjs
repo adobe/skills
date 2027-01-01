@@ -1924,7 +1924,8 @@ await checkAsync('newLiveContext: the browser-derived or caller UA reaches the c
     const chrome = stubBrowser({ tier: 'chrome' });
     const ctx = await session.newLiveContext(chrome, { locale: 'en', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     assert.deepEqual(chrome.contexts, [{ reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', locale: 'en-US', viewport: { width: 1440, height: 900 } }], 'the derived UA and extras pass through without extraHTTPHeaders');
-    assert.deepEqual([ctx.routes.length, ctx.routes[0].glob, ctx.initScripts], [1, '**/*', 1]);
+    assert.deepEqual([ctx.routes.length, ctx.routes[0].glob, ctx.initScripts], [2, '**/*', 1]); // the second: the feedback services' scripts, and nothing else
+    assert.deepEqual(['https://static.hotjar.com/c/a.js', 'https://www.example.com/a.js'].map((u) => ctx.routes[1].glob(new URL(u))), [true, false]);
     const doc = await drive(ctx);
     assert.equal(doc.headers['user-agent'], 'OwnUA/1', 'the request\'s own UA is kept');
     assert.equal(doc.headers.Accept, session.standardHeaders('en').Accept);

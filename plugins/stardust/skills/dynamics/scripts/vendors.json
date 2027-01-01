@@ -29,7 +29,7 @@
     { "match": "go-mpulse\\.net|mpulse", "class": "T", "role": "RUM: Akamai mPulse" },
     { "match": "pingdom", "class": "T", "role": "RUM: Pingdom" },
     { "match": "datadoghq|sentry\\.io|sentry-cdn|bugsnag|rollbar", "class": "T", "role": "RUM: error monitoring" },
-    { "match": "verint|opinionlab|qualtrics|medallia|survicate|usabilla|getfeedback", "class": "T", "role": "feedback: survey / VoC badge" },
+    { "match": "verint|opinionlab|qualtrics|medallia|kampyle|foresee|mopinion|qualaroo|survicate|usabilla|getfeedback", "class": "T", "role": "feedback: survey / VoC badge" },
     { "match": "doubleclick|googlesyndication|adsrvr|criteo|bing\\.com/bat|bat\\.bing|facebook\\.net|connect\\.facebook|linkedin\\.com/px|snap\\.licdn|ads\\.linkedin|ads-twitter|analytics\\.twitter|redditstatic|reddit\\.com|amazon-adsystem|yimg\\.jp|yahoo\\.co\\.jp|everesttech|tiktok\\.com|analytics\\.tiktok|pinterest|adnxs|rubiconproject|taboola|outbrain|quantserve|quantcount", "class": "T", "role": "marketing: ad / retargeting pixel" },
     { "match": "trustpilot|feefo|bazaarvoice|yotpo|reviews\\.io|powerreviews|tripadvisor\\.com/.*widget|ekomi", "class": "T", "role": "social proof: reviews widget" },
     { "match": "elfsight", "class": "T", "role": "social proof: embedded feed widget" },

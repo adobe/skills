@@ -24,7 +24,7 @@
 import { readdirSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  CLASS_NAMES, arg, flag, list, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, stopOnSetupError, vendorFor, registrable, sameSite, pathPattern, settlePage, slug,
+  CLASS_NAMES, arg, flag, list, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, withoutFeedback, goto, stopOnSetupError, vendorFor, registrable, sameSite, pathPattern, settlePage, slug,
 } from './lib.mjs';
 await import(new URL('../../stardust/scripts/printed.mjs', import.meta.url)).catch(() => import(new URL('../stardust/printed.mjs', import.meta.url))).then((m) => m.count(import.meta.url), () => {}); // how much this call prints
 
@@ -184,7 +184,7 @@ const add = (f) => {
 for (const url of URLS) {
   const { host, origin } = new URL(url);
   const path = new URL(url).pathname || '/';
-  const ctx = await newContext(browser, { viewport: { width: WIDTH, height: 900 }, locale: 'en-US' });
+  const ctx = await newContext(browser, { viewport: { width: WIDTH, height: 900 }, locale: 'en-US' }); await withoutFeedback(ctx); // a survey box over the page is none of its features; its tag is asked for all the same
   await ctx.addInitScript(() => { window.__sdDomAfterLoad = 0; let loaded = false; window.addEventListener('load', () => setTimeout(() => { loaded = true; }, 300)); document.addEventListener('DOMContentLoaded', () => new MutationObserver((ms) => { if (loaded) for (const m of ms) window.__sdDomAfterLoad += m.addedNodes.length; }).observe(document.documentElement, { childList: true, subtree: true })); });
   const page = await ctx.newPage();
   const hosts = {}; const scripts = new Set(); const firstPartyApi = new Map(); const thirdPartyXhr = new Set(); const postBodies = [];

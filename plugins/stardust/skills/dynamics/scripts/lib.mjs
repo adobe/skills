@@ -59,6 +59,7 @@ const viaFrontDoor = (name) => async (...args) => (await frontDoor())[name](...a
 export const loadPlaywright = viaFrontDoor('loadPlaywright');
 export const openBrowser = viaFrontDoor('openBrowser');
 export const newContext = viaFrontDoor('newContext');
+export const withoutFeedback = viaFrontDoor('withoutFeedback');
 export const newPage = viaFrontDoor('newPage');
 export const goto = viaFrontDoor('goto');
 
