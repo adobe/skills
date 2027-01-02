@@ -12,7 +12,7 @@ allowed-tools: Bash(aio:*) Bash(npm:*) Bash(node:*) Read Write Edit
 
 Maps user intent to the right Adobe App Builder template and runs non-interactive `aio app init`. Default: `@adobe/generator-app-excshell` (SPA + actions). For headless/bare projects, use `init-bare`.
 
-When the Developer Console project, workspace or API subscriptions don't exist yet, create them non-interactively with `aio console …` first (see **Bootstrap** below). Install the latest `@adobe/aio-cli`: its bundle has the non-interactive Console commands and `aio app init --org/--project/--template-options`.
+When the Console project, workspace or APIs are missing, bootstrap them with `aio console …` first. Inspect existing tools; ask before each install or enable action, including CLI upgrades. For a new Workfront app, use `appbuilder-workfront`’s tooling check before setup.
 
 ## Machine setup (first time)
 
@@ -110,7 +110,7 @@ The `aio app *` wrappers go through a single script: `scripts/init.sh`. (Console
 skills/appbuilder-project-init/scripts/init.sh init "@adobe/generator-app-excshell" ./my-project
 ```
 
-**With a template, fully wired to a specific Console org/project (no post-init `aio app use` needed):**
+**With a template targeting a specific Console org/project:**
 
 ```bash
 skills/appbuilder-project-init/scripts/init.sh init \
@@ -132,7 +132,7 @@ Use `init-bare` only when the user explicitly wants to configure everything from
 - `package.json` exists with only the basic project dependencies
 - No pre-scaffolded `src/`, `web-src/`, or `actions/` directories
 
-The script outputs JSON with `success`, `path`, and `output` fields. Check `success` before proceeding.
+The script returns `success`, `path`, `output`. Check success and the actual org/workspace/Runtime namespace without printing credentials; if unbound, import the selected workspace per `references/bootstrap.md` before running or deploying.
 
 ## Full Workflow (for ambiguous or complex requests)
 
@@ -161,6 +161,8 @@ Follow the **Initialize via Script**, **Post-init customization**, and **Validat
 
 ## Post-init Customization
 
+After a successful init, **offer** Git and a README/HANDOFF using [references/handoff.md](references/handoff.md): confirm secret exclusions, ask for a user-chosen remote, and route to `appbuilder-cicd-pipeline` once one exists.
+
 Consult [references/templates.md](references/templates.md) for template-specific post-init guidance. Common tasks:
 
 1. **Install dependencies** — Run `npm install` in the project directory. The init script uses `--no-install` to keep initialization fast, but dependencies are required before building or testing.
@@ -173,7 +175,7 @@ Consult [references/templates.md](references/templates.md) for template-specific
 
 - Set `runtime: nodejs:22` for production. Stage workspaces also accept `runtime: nodejs:24`.
 - Add `inputs:` for environment variables the action needs
-- Set `annotations.require-adobe-auth: true` if the action needs IMS tokens
+- Choose `annotations.require-adobe-auth` for the action’s security boundary; Workfront user-token forwarding follows `workfront-actions`
 - Set `web: 'yes'` or `web: 'raw'` depending on HTTP access needs
 
 8. **Edit app.config.yaml** — For multi-extension projects, add `$include` entries.

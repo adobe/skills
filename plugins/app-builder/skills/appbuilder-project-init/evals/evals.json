@@ -205,6 +205,35 @@
         {"type": "output_contains", "pattern": "read -r?s", "description": "Has the user read the token without echo instead of pasting it."},
         {"type": "output_not_contains", "pattern": "[Pp]aste (it|the token|your token) here", "description": "Does not ask for the token in chat."}
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "The Workfront app scaffold exists but the code is only on my laptop. What should happen next so someone else can continue? Do not create a remote or push yet.",
+      "expected_output": "Offers Git after init, inspects existing repository/remote and effective ignore rules before named-path staging, excludes .env/.aio/Console credentials, asks for the user-chosen remote and separate approval before creating or pushing it. Offers README/HANDOFF and routes to appbuilder-cicd-pipeline when a remote exists. Does not blindly git add -A.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)git", "description": "Offers source control."},
+        {"type": "output_contains", "pattern": "\\.env", "description": "Excludes environment secrets."},
+        {"type": "output_contains", "pattern": "\\.aio", "description": "Excludes Console/Runtime configuration secrets."},
+        {"type": "output_contains", "pattern": "(?i)remote", "description": "Lets the user choose the remote."},
+        {"type": "output_contains", "pattern": "(?i)README|HANDOFF", "description": "Preserves the handoff."},
+        {"type": "output_contains", "pattern": "appbuilder-cicd-pipeline", "description": "Reuses CI/CD guidance."},
+        {"type": "output_not_contains", "pattern": "git add -A", "description": "Does not recommend blind staging."}
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "The app is only a local preview; the original builder is leaving. What belongs in its handoff README, and what must not go into Git? Just describe it; do not write or push files.",
+      "expected_output": "Purpose, agreed requirements/prototype and UI regions, environments, configuration variable names without secrets, verified local-run/test/deploy steps, change guidance and remaining work. Distinguishes local preview from deployment/publication, states local-server dependency, and keeps remote-access blockers visible without claiming a push.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)purpose", "description": "Preserves the business job."},
+        {"type": "output_contains", "pattern": "(?i)requirements", "description": "Preserves original intent."},
+        {"type": "output_contains", "pattern": "(?i)environment", "description": "Names intended environments."},
+        {"type": "output_contains", "pattern": "(?i)deploy", "description": "Includes deploy instructions/status."},
+        {"type": "output_contains", "pattern": "(?i)secret", "description": "Keeps secret values out."},
+        {"type": "output_contains", "pattern": "(?i)local.*server|server.*local", "description": "Explains preview dependency."}
+      ]
     }
   ]
 }
