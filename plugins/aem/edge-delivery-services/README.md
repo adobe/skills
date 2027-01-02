@@ -18,6 +18,7 @@ Skills for developing sites on AEM Edge Delivery Services: blocks, content model
 | `testing-blocks` | Browser testing and validation |
 | `aem-layout-view` | Keep blocks editable in Experience Workspace layout view |
 | `aem-block-library` | Add a block to the block library authors use |
+| `da-app` | Build, test and register Experience Workspace (da.live) apps and library plugins |
 | `content-modeling` | Design author-friendly content models |
 | `code-review` | Self-review and PR review |
 

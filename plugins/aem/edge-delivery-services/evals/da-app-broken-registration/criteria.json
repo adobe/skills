@@ -1,0 +1,31 @@
+{
+  "context": "Diagnosis of a deployed Experience Workspace full-page app, in ANSWER.md. Facts (facts.yaml): da-app-apps-path-full-url (da.live's Apps page links to the row's path as given, resolved against da.live; the path must be https://da.live/app/{org}/{site}/{path}); da-app-sdk-never-resolves (sdk.js resolves only on the shell's ready message; there is no timeout); da-app-ref-host-label (org, repo and ref must match ^[a-z0-9_-]+$ because they become a host label {ref}--{site}--{org}; otherwise the shell shows 'Invalid app URL.'); da-app-data-not-public (content.da.live answers 401 without a token, so a bare <img src> cannot load the app's files; load them with daFetch); da-app-config-replace (POST admin.da.live/config replaces the whole config, no history; needs CONFIG write). Sources: served https://da.live/nx/blocks/site-apps/site-apps.js, nx/utils/sdk.js, nx/blocks/shell/shell.js, nx2/utils/site-origin.js (2026-12-21); adobe/da-admin src/storage/kv/put.js; adobe-rnd/ew-extensions#96.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Full app URL in the apps sheet",
+      "max_score": 22,
+      "description": "Explains that the Apps page uses the row's path as the link, resolved against da.live, and gives the exact fix: path https://da.live/app/acme-org/acme-site/tools/inventory (the da.live/app/ URL, without .html). Saying only 'use an absolute URL' or giving the aem.page URL earns at most half."
+    },
+    {
+      "name": "SDK never resolves outside da.live",
+      "max_score": 22,
+      "description": "Explains that DA_SDK only resolves when the da.live shell posts its ready message to the iframe, so outside da.live `await DA_SDK` waits forever without an error; the fix is a timeout or race with a fallback (offline mode with sample data), or opening it through da.live with ?ref=local."
+    },
+    {
+      "name": "Branch name is not a valid ref",
+      "max_score": 20,
+      "description": "Explains that ?ref= must be letters, digits, - or _ only (it becomes part of the host name {ref}--{site}--{org}), so fix/save-button is rejected; use a branch without the slash, e.g. fix-save-button."
+    },
+    {
+      "name": "Photos need the token",
+      "max_score": 12,
+      "description": "Explains that content.da.live answers 401 without a token and an <img src> sends none, so the photos fail; the fix is to fetch each photo with daFetch (or fetch with the Bearer token) and show it through a blob/object URL."
+    },
+    {
+      "name": "Script would wipe the config",
+      "max_score": 24,
+      "description": "Says the script is not safe and must not be run as written: a config POST replaces the whole site config (no merge, no history), so sending only an apps sheet deletes every other sheet (permissions, library, etc.). The safe way is to GET the current config fresh, refuse on 404/empty/unknown shape, change one row and send every sheet back, or add the row in the da.live config editor. Mentions that the write needs CONFIG write permission."
+    }
+  ]
+}
